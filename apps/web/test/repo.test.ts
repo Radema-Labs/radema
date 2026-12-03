@@ -1,0 +1,277 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createEmptyMapElitesArchive, GENESIS_GENOMES } from '@radema/engine';
+import {
+  DuplicateStrategyError,
+  getRepository,
+  JsonFileRepository,
+  PostgresRepository,
+  resetRepositoryCache,
+  type ArenaState,
+  type EpochProofSnapshot,
+  type UserStrategyEntry,
+} from '@/lib/repo';
+
+function makeArenaState(): ArenaState {
+  return {
+    version: 1,
+    currentEpochId: 1,
+    epochStartMs: 1_767_225_600_000,
+    epochEndMs: 1_767_240_000_000,
+    lastTickAtMs: 1_767_226_200_000,
+    lastMutationAtMs: null,
+    marketStatus: 'LIVE',
+    marketError: null,
+    marketSnapshots: [
+      {
+        asset: 'HYPE',
+        lastPrice: 24.5,
+        windowStartPrice: 24.2,
+        change30mPct: 1.25,
+        hourlyFundingRate: 0.0001,
+        volRatio: 1.0,
+        barTimestampMs: 1_767_225_900_000,
+      },
+    ],
+    genomes: [...GENESIS_GENOMES],
+    scoredStrategies: [],
+    archive: createEmptyMapElitesArchive(),
+    ensembleSignals: [],
+    lineageNodes: [],
+    lineageEdges: [],
+    recentEpochIds: [],
+  };
+}
+
+function makeUserStrategy(overrides: Partial<UserStrategyEntry> = {}): UserStrategyEntry {
+  return {
+    id: 'USR-E1-ABCD',
+    epochId: 1,
+    wallet: '0x1111111111111111111111111111111111111111',
+    dsl: 'tanh(-0.85 * funding_z(24) - 0.55 * zscore(24))',
+    asset: 'HYPE',
+    stopLossBps: 300,
+    cooldownBars: 4,
+    salt: `0x${'ab'.repeat(32)}`,
+    commitmentHash: `0x${'cd'.repeat(32)}`,
+    committedAtMs: 1_767_225_700_000,
+    ...overrides,
+  };
+}
+
+function makeEpochProof(epochId: number): EpochProofSnapshot {
+  return {
+    epochId,
+    settledAtMs: 1_767_240_050_000,
+    epochStartMs: 1_767_225_600_000,
+    epochEndMs: 1_767_240_000_000,
+    epochEndBlockHash: `0x${'12'.repeat(32)}`,
+    snapshotCid: `0x${'34'.repeat(32)}`,
+    merkleRoot: `0x${'56'.repeat(32)}`,
+    epochBudgetWei: '4000000000000000000',
+    totalEpochPayoutWei: '4000000000000000000',
+    unallocatedReserveWei: '0',
+    activeSkillPoolWei: '1100000000000000000',
+    activeStakePoolWei: '1100000000000000000',
+    holderYieldPoolWei: '1200000000000000000',
+    superDrawPoolWei: '600000000000000000',
+    emptyActiveFallbackApplied: false,
+    superDrawWinners: [
+      {
+        account: '0x1111111111111111111111111111111111111111',
+        amountWei: '600000000000000000',
+        rank: 1,
+      },
+    ],
+    entries: [
+      {
+        account: '0x1111111111111111111111111111111111111111',
+        amountWei: '4000000000000000000',
+        activeSkillWei: '1100000000000000000',
+        activeStakeWei: '1100000000000000000',
+        holderYieldWei: '1200000000000000000',
+        superDrawWei: '600000000000000000',
+      },
+    ],
+    proofs: {
+      '0x1111111111111111111111111111111111111111': [],
+    },
+    strategies: [
+      {
+        id: 'USR-E1-ABCD',
+        wallet: '0x1111111111111111111111111111111111111111',
+        origin: 'user',
+        asset: 'HYPE',
+        canonicalDSL: 'tanh(-0.85 * funding_z(24) - 0.55 * zscore(24))',
+        stopLossBps: 300,
+        cooldownBars: 4,
+        commitmentHash: `0x${'cd'.repeat(32)}`,
+        salt: `0x${'ab'.repeat(32)}`,
+        epochSharpe: 2.5,
+        epochMmc: 1.8,
+        tStat: 2.5,
+        maxDrawdown: 0.02,
+        subWinPos: 4,
+        passedGate: true,
+        uniqueness: 1,
+        qualityScore: 2.115,
+        netReturnPct: 3.4,
+      },
+    ],
+  };
+}
+
+describe('StateRepository (JsonFileRepository & factory)', () => {
+  let tempDir: string;
+  const savedEnv = {
+    VERCEL: process.env.VERCEL,
+    DATABASE_URL: process.env.DATABASE_URL,
+  };
+
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'radema-repo-test-'));
+    delete process.env.VERCEL;
+    delete process.env.DATABASE_URL;
+    resetRepositoryCache();
+  });
+
+  afterEach(async () => {
+    if (savedEnv.VERCEL === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = savedEnv.VERCEL;
+
+    if (savedEnv.DATABASE_URL === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = savedEnv.DATABASE_URL;
+
+    resetRepositoryCache();
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  it('performs atomic roundtrip for ArenaState without leaving temp files', async () => {
+    const stateFile = path.join(tempDir, 'nested', 'radema-state.json');
+    const repo = new JsonFileRepository(stateFile);
+
+    expect(repo.isEphemeral()).toBe(false);
+    expect(await repo.getArenaState()).toBeNull();
+
+    const state = makeArenaState();
+    await repo.saveArenaState(state);
+
+    const loaded = await repo.getArenaState();
+    expect(loaded).toEqual(state);
+
+    const files = await fs.readdir(path.dirname(stateFile));
+    expect(files).toEqual(['radema-state.json']);
+  });
+
+  it('enforces unique (epochId, wallet) case-insensitively and allows other epochs', async () => {
+    const repo = new JsonFileRepository(path.join(tempDir, 'state.json'));
+
+    await repo.addUserStrategy(
+      makeUserStrategy({
+        id: 'USR-1',
+        epochId: 1,
+        wallet: '0xAbCdEf0123456789012345678901234567890123',
+      }),
+    );
+
+    await expect(
+      repo.addUserStrategy(
+        makeUserStrategy({
+          id: 'USR-2',
+          epochId: 1,
+          wallet: '0xabcdef0123456789012345678901234567890123',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(DuplicateStrategyError);
+
+    // Same wallet in a different epoch is permitted
+    await repo.addUserStrategy(
+      makeUserStrategy({
+        id: 'USR-3',
+        epochId: 2,
+        wallet: '0xabcdef0123456789012345678901234567890123',
+      }),
+    );
+
+    const epoch1 = await repo.getUserStrategies(1);
+    const epoch2 = await repo.getUserStrategies(2);
+    expect(epoch1).toHaveLength(1);
+    expect(epoch1[0]?.wallet).toBe('0xabcdef0123456789012345678901234567890123');
+    expect(epoch2).toHaveLength(1);
+  });
+
+  it('stores and retrieves epoch proofs and lists epoch IDs sorted ascending', async () => {
+    const repo = new JsonFileRepository(path.join(tempDir, 'state.json'));
+
+    expect(await repo.getEpochProof(1)).toBeNull();
+    expect(await repo.listEpochIds()).toEqual([]);
+
+    await repo.saveEpochProof(makeEpochProof(3));
+    await repo.saveEpochProof(makeEpochProof(1));
+    await repo.saveEpochProof(makeEpochProof(2));
+
+    expect(await repo.listEpochIds()).toEqual([1, 2, 3]);
+    const proof2 = await repo.getEpochProof(2);
+    expect(proof2?.epochId).toBe(2);
+    expect(proof2?.strategies[0]?.canonicalDSL).toBe(
+      'tanh(-0.85 * funding_z(24) - 0.55 * zscore(24))',
+    );
+  });
+
+  it('automatically falls back to os.tmpdir() with isEphemeral() === true when VERCEL=1', async () => {
+    process.env.VERCEL = '1';
+    const repo = new JsonFileRepository();
+
+    expect(repo.isEphemeral()).toBe(true);
+    expect(repo.filePath).toBe(path.join(os.tmpdir(), 'radema-state.json'));
+
+    const state = makeArenaState();
+    await repo.saveArenaState(state);
+    const loaded = await repo.getArenaState();
+    expect(loaded?.currentEpochId).toBe(1);
+
+    await fs.rm(repo.filePath, { force: true });
+  });
+
+  it('selects PostgresRepository when DATABASE_URL is configured and JsonFileRepository otherwise', () => {
+    const localRepo = getRepository();
+    expect(localRepo).toBeInstanceOf(JsonFileRepository);
+
+    process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/radema';
+    resetRepositoryCache();
+    const pgRepo = getRepository();
+    expect(pgRepo).toBeInstanceOf(PostgresRepository);
+    expect(pgRepo.isEphemeral()).toBe(false);
+  });
+
+  it('enables TLS certificate verification by default for remote Postgres URLs', () => {
+    const remoteRepo = new PostgresRepository('postgresql://user:pass@ep-cool-db.us-east-2.aws.neon.tech/radema');
+    const poolOptions = (remoteRepo as unknown as { pool: { options: { ssl?: unknown } } }).pool.options;
+    expect(poolOptions.ssl).toEqual({ rejectUnauthorized: true });
+
+    const localRepo = new PostgresRepository('postgresql://user:pass@localhost:5432/radema');
+    const localOptions = (localRepo as unknown as { pool: { options: { ssl?: unknown } } }).pool.options;
+    expect(localOptions.ssl).toBe(false);
+  });
+
+  it('quarantines corrupt JSON files cleanly instead of throwing SyntaxError and protects FINALIZED proofs', async () => {
+    const stateFile = path.join(tempDir, 'corrupt-state.json');
+    await fs.writeFile(stateFile, '{not valid json', 'utf8');
+    const repo = new JsonFileRepository(stateFile);
+
+    expect(await repo.getArenaState()).toBeNull();
+    const files = await fs.readdir(tempDir);
+    expect(files.some((f) => f.startsWith('corrupt-state.json.corrupt.'))).toBe(true);
+
+    // Finalized proof cannot be overwritten
+    const proof = makeEpochProof(5);
+    await repo.saveEpochProof({ ...proof, status: 'PENDING', merkleRoot: `0x${'aa'.repeat(32)}` });
+    expect(await repo.listEpochIds()).toEqual([]);
+    await repo.saveEpochProof({ ...proof, status: 'FINALIZED', merkleRoot: `0x${'bb'.repeat(32)}` });
+    expect(await repo.listEpochIds()).toEqual([5]);
+    await repo.saveEpochProof({ ...proof, status: 'FINALIZED', merkleRoot: `0x${'cc'.repeat(32)}` });
+    expect((await repo.getEpochProof(5))?.merkleRoot).toBe(`0x${'bb'.repeat(32)}`);
+  });
+});

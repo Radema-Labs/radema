@@ -1,0 +1,567 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useAccount, useSignMessage } from 'wagmi';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
+import type { AssetSymbol } from '@radema/engine';
+import type {
+  ArenaApiResponse,
+  ArenaRosterTab,
+  CloneTemplate,
+  TerminalTab,
+  VaultApiResponse,
+} from '@/lib/api-types';
+import { useHyperCoreStream } from '@/lib/hooks/useHyperCoreStream';
+import { useLiveArenaMetrics } from '@/lib/hooks/useLiveArenaMetrics';
+import { VIEW_VARIANTS } from '@/lib/motion';
+import { formatCountdown, formatHypeWei, formatSignedPct } from '@/lib/format';
+import { TelemetryRibbon } from '@/components/TelemetryRibbon';
+import { HowItWorksModal } from '@/components/HowItWorksModal';
+import { useTxToast } from '@/components/TxToastProvider';
+import { ArenaView } from '@/components/arena/ArenaView';
+import { StrategyForgeView } from '@/components/forge/StrategyForgeView';
+import { VaultYieldView } from '@/components/vault/VaultYieldView';
+import { VerificationProofsView } from '@/components/proofs/VerificationProofsView';
+
+export type { ArenaApiResponse, ArenaRosterTab, CloneTemplate, TerminalTab, VaultApiResponse };
+
+export interface TerminalSlotContext {
+  arena: ArenaApiResponse | undefined;
+  vault: VaultApiResponse | undefined;
+  isArenaLoading: boolean;
+  isVaultLoading: boolean;
+  activeAsset: AssetSymbol;
+  onSelectAsset: (asset: AssetSymbol) => void;
+  onNavigateTab: (tab: TerminalTab) => void;
+  onOpenNextRound: () => void;
+  cloneTemplate: CloneTemplate | null;
+  onClearCloneTemplate: () => void;
+  refreshAll: () => void;
+}
+
+export interface TerminalShellProps {
+  initialTab?: TerminalTab;
+  renderForgeView?: (ctx: TerminalSlotContext) => ReactNode;
+  renderVaultView?: (ctx: TerminalSlotContext) => ReactNode;
+  renderProofsView?: (ctx: TerminalSlotContext) => ReactNode;
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return (
+    tag === 'input' ||
+    tag === 'textarea' ||
+    tag === 'select' ||
+    target.isContentEditable
+  );
+}
+
+export function TerminalShell({
+  initialTab = 'arena',
+  renderForgeView,
+  renderVaultView,
+  renderProofsView,
+}: TerminalShellProps) {
+  const [activeTab, setActiveTab] = useState<TerminalTab>(initialTab);
+  const [activeAsset, setActiveAsset] = useState<AssetSymbol>('HYPE');
+  const [selectedGenomeId, setSelectedGenomeId] = useState<string | null>(null);
+  const [arenaRosterTab, setArenaRosterTab] = useState<ArenaRosterTab>('cards');
+  const [cloneTemplate, setCloneTemplate] = useState<CloneTemplate | null>(null);
+  const [isHowItWorksOpen, setIsHowItWorksOpen] = useState<boolean>(false);
+  const [isVerifyingStaker, setIsVerifyingStaker] = useState<boolean>(false);
+  const [mounted, setMounted] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const loggingOutRef = useRef<boolean>(false);
+
+  const { address } = useAccount();
+  const { signMessageAsync } = useSignMessage();
+  const { pushToast } = useTxToast();
+  const stream = useHyperCoreStream(activeAsset);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'arena') return;
+    setNowMs(Date.now());
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, [activeTab]);
+
+  const arenaQuery = useQuery<ArenaApiResponse>({
+    queryKey: ['radema-arena', address ?? 'public'],
+    queryFn: () => fetchJson<ArenaApiResponse>('/api/arena'),
+    refetchInterval: 30_000,
+  });
+
+  const vaultQuery = useQuery<VaultApiResponse>({
+    queryKey: ['radema-vault', address ?? 'public'],
+    queryFn: () =>
+      fetchJson<VaultApiResponse>(
+        address ? `/api/vault?wallet=${encodeURIComponent(address)}` : '/api/vault',
+      ),
+    refetchInterval: 15_000,
+  });
+
+  const refreshAll = useCallback(() => {
+    void arenaQuery.refetch();
+    void vaultQuery.refetch();
+  }, [arenaQuery, vaultQuery]);
+
+  // Clear verified staker session cookie cleanly when wallet disconnects or switches address.
+  useEffect(() => {
+    const sessionWallet = arenaQuery.data?.sessionWallet;
+    if (!sessionWallet) return;
+    const mismatch = !address || sessionWallet.toLowerCase() !== address.toLowerCase();
+    if (!mismatch || loggingOutRef.current) return;
+
+    loggingOutRef.current = true;
+    void fetch('/api/auth/logout', { method: 'POST' })
+      .catch(() => undefined)
+      .finally(() => {
+        loggingOutRef.current = false;
+        void arenaQuery.refetch();
+      });
+  }, [address, arenaQuery]);
+
+  const handleVerifyStaker = useCallback(async () => {
+    if (!address || isVerifyingStaker) return;
+    setIsVerifyingStaker(true);
+    try {
+      const nonceRes = await fetch('/api/auth/nonce', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet: address }),
+      });
+      const nonceData = (await nonceRes.json().catch(() => ({}))) as {
+        message?: string;
+        nonceToken?: string;
+        error?: string;
+      };
+      if (!nonceRes.ok || !nonceData.message || !nonceData.nonceToken) {
+        throw new Error(nonceData.error ?? 'Failed to initialize staker challenge');
+      }
+
+      const signature = await signMessageAsync({ message: nonceData.message });
+
+      const verifyRes = await fetch('/api/auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet: address,
+          nonceToken: nonceData.nonceToken,
+          signature,
+        }),
+      });
+      const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        unlocked?: boolean;
+        error?: string;
+      };
+      if (!verifyRes.ok || !verifyData.ok) {
+        throw new Error(verifyData.error ?? 'Signature verification failed');
+      }
+
+      await arenaQuery.refetch();
+      pushToast({
+        status: 'confirmed',
+        title: verifyData.unlocked ? 'Staker Signals Unlocked' : 'Wallet Verified',
+        description: verifyData.unlocked
+          ? 'Exact AI signal weights and contributors are now active for your session.'
+          : 'Signature verified. Stake at least 10,000 $RDMA to unlock exact AI signal weights.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.slice(0, 140) : 'Verification cancelled';
+      pushToast({
+        status: 'error',
+        title: 'Staker Verification Failed',
+        description: msg,
+      });
+    } finally {
+      setIsVerifyingStaker(false);
+    }
+  }, [address, arenaQuery, isVerifyingStaker, pushToast, signMessageAsync]);
+
+  const handleOpenNextRound = useCallback(() => {
+    setArenaRosterTab('queue');
+    setActiveTab('arena');
+  }, []);
+
+  const handleCloneAgent = useCallback((template: CloneTemplate) => {
+    setCloneTemplate(template);
+    setActiveAsset(template.asset);
+    setActiveTab('forge');
+  }, []);
+
+  const handleClearCloneTemplate = useCallback(() => {
+    setCloneTemplate(null);
+  }, []);
+
+  // Keyboard shortcuts: 1-4 switch views, Esc closes modal or Inspector Drawer
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (isHowItWorksOpen) {
+          setIsHowItWorksOpen(false);
+        } else {
+          setSelectedGenomeId(null);
+        }
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableTarget(event.target)) return;
+
+      if (event.key === '1') setActiveTab('arena');
+      else if (event.key === '2') setActiveTab('forge');
+      else if (event.key === '3') setActiveTab('vault');
+      else if (event.key === '4') setActiveTab('proofs');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHowItWorksOpen]);
+
+  const arena = arenaQuery.data;
+  const vault = vaultQuery.data;
+
+  const currentEpochId = vault?.configured
+    ? vault.currentEpochId
+    : (arena?.currentEpochId ?? 0);
+
+  const epochEndMs =
+    vault && vault.configured && vault.epochEndSec > 0
+      ? vault.epochEndSec * 1000
+      : arena?.epochEndMs ?? null;
+
+  const countdownLabel =
+    mounted && epochEndMs !== null && epochEndMs > 0
+      ? formatCountdown(epochEndMs - nowMs)
+      : '--:--:--';
+
+  const liveMetrics = useLiveArenaMetrics(arena, stream.mids);
+  const {
+    metricsById: shellMetricsById,
+    liveRankedIds: shellLiveRankedIds,
+    benchmarkLive: shellBenchmarkLive,
+  } = liveMetrics;
+
+  const topAgent = useMemo(() => {
+    const list = arena?.scoredStrategies ?? [];
+    if (list.length === 0) return null;
+    const topId = shellLiveRankedIds[0];
+    if (topId) {
+      const match = list.find((s) => s.genome.id === topId);
+      if (match) return match;
+    }
+    return list[0] ?? null;
+  }, [arena?.scoredStrategies, shellLiveRankedIds]);
+
+  const topAgentLiveReturnPct = topAgent
+    ? (shellMetricsById[topAgent.genome.id]?.liveReturnPct ?? topAgent.simulation.netReturnPct)
+    : null;
+
+  const hypeSnapshot = useMemo(
+    () => (arena?.marketSnapshots ?? []).find((s) => s.asset === 'HYPE') ?? null,
+    [arena?.marketSnapshots],
+  );
+
+  const hypeLiveChangePct =
+    shellBenchmarkLive?.returnPct ??
+    hypeSnapshot?.change30mPct ??
+    hypeSnapshot?.change4hPct ??
+    null;
+
+  const canVerifyStaker = Boolean(
+    mounted && address && vault?.user?.unlocked && !arena?.unlocked,
+  );
+
+  const isApiStale =
+    arenaQuery.isError ||
+    vaultQuery.isError ||
+    arena?.marketStatus === 'STALE';
+
+  const slotContext = useMemo<TerminalSlotContext>(
+    () => ({
+      arena,
+      vault,
+      isArenaLoading: arenaQuery.isLoading,
+      isVaultLoading: vaultQuery.isLoading,
+      activeAsset,
+      onSelectAsset: setActiveAsset,
+      onNavigateTab: setActiveTab,
+      onOpenNextRound: handleOpenNextRound,
+      cloneTemplate,
+      onClearCloneTemplate: handleClearCloneTemplate,
+      refreshAll,
+    }),
+    [
+      activeAsset,
+      arena,
+      arenaQuery.isLoading,
+      cloneTemplate,
+      handleClearCloneTemplate,
+      handleOpenNextRound,
+      refreshAll,
+      vault,
+      vaultQuery.isLoading,
+    ],
+  );
+
+  return (
+    <div className="relative z-10 flex min-h-screen flex-col">
+      {/* Sticky Single-Row Smoked-Glass Navigation Header */}
+      <TelemetryRibbon
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onLogoClick={() => setActiveTab('arena')}
+        onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
+        wsStatus={stream.status}
+        wsRetryExhausted={stream.retryExhausted}
+        onWsRetry={stream.retry}
+        hypeMid={stream.mids.HYPE}
+        marketSnapshots={arena?.marketSnapshots ?? []}
+        isApiStale={isApiStale}
+      />
+
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-6 px-4 pt-6 pb-16 sm:px-6 lg:px-8">
+        {/* Subtle Upstream Warning Only When Actually Stale */}
+        {isApiStale && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FF4D6D]/30 bg-[#FF4D6D]/[0.08] px-4 py-2.5 text-xs text-[#FF4D6D]">
+            <span className="inline-flex items-center gap-2 font-mono">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              Market feed temporarily stale — displaying last verified live snapshot.
+            </span>
+            <button
+              type="button"
+              onClick={refreshAll}
+              disabled={arenaQuery.isFetching || vaultQuery.isFetching}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-2.5 py-1 font-mono text-[11px] text-[#F5F2EB] transition-colors hover:bg-[#FF4D6D]/20 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${
+                  arenaQuery.isFetching || vaultQuery.isFetching ? 'animate-spin' : ''
+                }`}
+              />
+              Refresh
+            </button>
+          </div>
+        )}
+
+        {/* Editorial Hero Banner + 3-Figure Summary Strip (Arena Tab Only) */}
+        {activeTab === 'arena' && (
+          <section className="flex flex-col gap-4">
+            {/* Unobstructed Official RADEMA Banner with Obsidian Edge Fades */}
+            <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-[#050608] shadow-[inset_0_1px_0_rgba(245,242,235,0.08),0_26px_64px_-32px_rgba(0,0,0,0.95)]">
+              <div className="relative h-[164px] w-full sm:h-[192px] lg:h-[212px]">
+                <img
+                  src="/brand/banner.jpg"
+                  alt="RADEMA — Autonomous Agent Arena"
+                  className="h-full w-full object-cover object-center"
+                />
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, rgba(5,6,8,0.48) 0%, rgba(5,6,8,0.02) 14%, rgba(5,6,8,0.02) 86%, rgba(5,6,8,0.48) 100%)',
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(5,6,8,0.18) 0%, rgba(5,6,8,0.0) 35%, rgba(5,6,8,0.0) 70%, rgba(5,6,8,0.52) 100%)',
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Spacious 3-Column Luxury KPI Summary Strip */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {/* KPI 1: Live HYPE Prize Pool */}
+              <div className="radema-card flex flex-col justify-between rounded-2xl p-5 sm:p-6">
+                <span className="text-xs font-medium text-[#8F98AD]">Live HYPE Prize Pool</span>
+                <div className="mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
+                  {vaultQuery.isLoading ? (
+                    <span className="radema-shimmer inline-block h-7 w-36 rounded-md" />
+                  ) : vault?.configured ? (
+                    <>
+                      {formatHypeWei(vault.vaultBalanceWei, 2)}{' '}
+                      <span className="text-base font-medium text-[#FFD166]">HYPE</span>
+                    </>
+                  ) : (
+                    <span className="font-display text-lg font-medium text-[#FFD166]">
+                      Awaiting Vault Launch
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-[#8F98AD]">70% of Montra trading fees</p>
+              </div>
+
+              {/* KPI 2: Top Agent (30m Live) */}
+              <div className="radema-card flex flex-col justify-between rounded-2xl p-5 sm:p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#8F98AD]">Top Agent (30m Live)</span>
+                  {topAgent && (
+                    <span className="max-w-[160px] truncate font-mono text-[11px] text-[#9FA8BE]">
+                      {topAgent.genome.name}
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums ${
+                    topAgentLiveReturnPct === null
+                      ? 'text-[#F5F2EB]'
+                      : topAgentLiveReturnPct >= 0
+                        ? 'text-[#2EE59D]'
+                        : 'text-[#F43F5E]'
+                  }`}
+                >
+                  {arenaQuery.isLoading ? (
+                    <span className="radema-shimmer inline-block h-7 w-28 rounded-md" />
+                  ) : topAgentLiveReturnPct !== null ? (
+                    formatSignedPct(topAgentLiveReturnPct, 2)
+                  ) : (
+                    '—'
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-[#8F98AD]">
+                  vs HYPE-PERP{' '}
+                  <span className="font-mono tabular-nums text-[#C5CCD9]">
+                    {formatSignedPct(hypeLiveChangePct, 2)}
+                  </span>
+                </p>
+              </div>
+
+              {/* KPI 3: Next HYPE Payout + Primary CTAs */}
+              <div className="radema-card-amber flex flex-col justify-between rounded-2xl p-5 sm:p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#FFD166]">Next HYPE Payout</span>
+                  <span className="font-mono text-[11px] tabular-nums text-[#9FA8BE]">
+                    Round #{currentEpochId > 0 ? currentEpochId : '—'}
+                  </span>
+                </div>
+                <div className="mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
+                  {countdownLabel}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('forge')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
+                  >
+                    Enter Arena
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('vault')}
+                    className="text-xs font-medium text-[#C5CCD9] transition-colors hover:text-[#FFD166]"
+                  >
+                    Earn HYPE →
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Active Workspace View */}
+        <AnimatePresence mode="wait">
+          {activeTab === 'arena' && (
+            <motion.div
+              key="view-arena"
+              variants={VIEW_VARIANTS}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              <ArenaView
+                arena={arena}
+                isLoading={arenaQuery.isLoading}
+                activeAsset={activeAsset}
+                onSelectAsset={setActiveAsset}
+                selectedGenomeId={selectedGenomeId}
+                onSelectGenome={setSelectedGenomeId}
+                rosterTab={arenaRosterTab}
+                onSelectRosterTab={setArenaRosterTab}
+                currentEpochId={currentEpochId}
+                epochEndMs={epochEndMs}
+                onOpenForge={() => setActiveTab('forge')}
+                onOpenVault={() => setActiveTab('vault')}
+                canVerifyStaker={canVerifyStaker}
+                isVerifyingStaker={isVerifyingStaker}
+                onVerifyStaker={() => void handleVerifyStaker()}
+                onCloneAgent={handleCloneAgent}
+                mids={stream.mids}
+                orderbook={stream.orderbook}
+                liveMetrics={liveMetrics}
+                nowMs={nowMs}
+                mounted={mounted}
+              />
+            </motion.div>
+          )}
+
+          {activeTab === 'forge' && (
+            <motion.div
+              key="view-forge"
+              variants={VIEW_VARIANTS}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              {renderForgeView ? renderForgeView(slotContext) : <StrategyForgeView ctx={slotContext} />}
+            </motion.div>
+          )}
+
+          {activeTab === 'vault' && (
+            <motion.div
+              key="view-vault"
+              variants={VIEW_VARIANTS}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              {renderVaultView ? renderVaultView(slotContext) : <VaultYieldView ctx={slotContext} />}
+            </motion.div>
+          )}
+
+          {activeTab === 'proofs' && (
+            <motion.div
+              key="view-proofs"
+              variants={VIEW_VARIANTS}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              {renderProofsView ? (
+                renderProofsView(slotContext)
+              ) : (
+                <VerificationProofsView ctx={slotContext} />
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </main>
+
+      {/* 10-Second How It Works Blurred-Glass Modal */}
+      <HowItWorksModal
+        open={isHowItWorksOpen}
+        onClose={() => setIsHowItWorksOpen(false)}
+        onNavigateTab={setActiveTab}
+      />
+    </div>
+  );
+}

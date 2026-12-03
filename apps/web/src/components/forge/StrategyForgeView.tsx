@@ -1,0 +1,1942 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import {
+  useAccount,
+  useChainId,
+  usePublicClient,
+  useSwitchChain,
+  useWriteContract,
+} from 'wagmi';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Dna,
+  ExternalLink,
+  Loader2,
+  Lock,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  ASSETS,
+  canonicalPrint,
+  computeCommitmentHash,
+  DSL_MAX_BYTES,
+  DSL_MAX_DEPTH,
+  DSL_MAX_NODES,
+  DslParseError,
+  GENESIS_GENOMES,
+  parseRademaDSL,
+  type AssetSymbol,
+  type MutationCandidate,
+} from '@radema/engine';
+import type { TerminalSlotContext } from '@/components/TerminalShell';
+import type { PreviewSimulationResult } from '@/lib/runtime/tick-service';
+import { RADEMA_VAULT_ABI } from '@/lib/vault-abi';
+import { getActiveChain, getExplorerUrl } from '@/lib/chains';
+import { formatSignedPct, formatUtcTime, truncateHash } from '@/lib/format';
+import { PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS, RADEMA_EASE } from '@/lib/motion';
+import { useTxToast } from '@/components/TxToastProvider';
+
+interface MutateApiResponse {
+  candidate: MutationCandidate;
+  canonicalDSL: string;
+  astStats: {
+    nodes: number;
+    depth: number;
+  };
+  diagnosticBadge: string;
+  preview: PreviewSimulationResult | null;
+  previewError: string | null;
+}
+
+interface CommitReceiptState {
+  epochId: number;
+  commitmentHash: `0x${string}`;
+  canonicalDSL: string;
+  asset: AssetSymbol;
+  txHash: `0x${string}`;
+}
+
+interface PendingCommitPayload {
+  epochId: number;
+  wallet: `0x${string}`;
+  canonicalDSL: string;
+  asset: AssetSymbol;
+  stopLossBps: number;
+  cooldownBars: number;
+  salt: `0x${string}`;
+  commitmentHash: `0x${string}`;
+  txHash: `0x${string}`;
+  name?: string;
+  lastError?: string;
+}
+
+const PENDING_COMMIT_STORAGE_KEY = 'radema:pending-commits-v2';
+const LEGACY_PENDING_COMMIT_KEY = 'radema:pending-strategy-commit';
+const COMMIT_RETRY_DELAYS_MS = [1200, 2500] as const;
+const ZERO_BYTES32 = `0x${'00'.repeat(32)}`;
+
+const PRESET_COPY: Record<string, { title: string; summary: string }> = {
+  'GEN-001': {
+    title: 'Funding Reversal',
+    summary: 'Fades extreme HYPE funding & short-term price stretches',
+  },
+  'GEN-002': {
+    title: 'Volume Breakout',
+    summary: 'Rides HYPE volume spikes with candle buying pressure',
+  },
+  'GEN-003': {
+    title: 'Volatility Trend',
+    summary: 'Follows calm BTC trends and throttles down during shocks',
+  },
+  'GEN-004': {
+    title: 'BTC Spread Hedge',
+    summary: 'Trades HYPE price gaps relative to BTC moves',
+  },
+  'GEN-005': {
+    title: 'Funding Shock',
+    summary: 'Reverses sudden SOL funding spikes, trends in calm markets',
+  },
+  'GEN-006': {
+    title: 'Vol Scalper',
+    summary: 'Pairs ETH trend with quick volatility-sized pullbacks',
+  },
+};
+
+function isValidPendingCommit(parsed: Partial<PendingCommitPayload>): parsed is PendingCommitPayload {
+  return (
+    typeof parsed.epochId === 'number' &&
+    typeof parsed.wallet === 'string' &&
+    typeof parsed.canonicalDSL === 'string' &&
+    typeof parsed.asset === 'string' &&
+    typeof parsed.stopLossBps === 'number' &&
+    typeof parsed.cooldownBars === 'number' &&
+    typeof parsed.salt === 'string' &&
+    typeof parsed.commitmentHash === 'string' &&
+    typeof parsed.txHash === 'string'
+  );
+}
+
+function pendingCommitKey(wallet: string, epochId: number): string {
+  return `${wallet.toLowerCase()}:${epochId}`;
+}
+
+function readPendingCommitsMap(): Record<string, PendingCommitPayload> {
+  if (typeof window === 'undefined') return {};
+  const map: Record<string, PendingCommitPayload> = {};
+  try {
+    const raw = window.localStorage.getItem(PENDING_COMMIT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, Partial<PendingCommitPayload>>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v && isValidPendingCommit(v)) {
+            map[k] = v;
+          }
+        }
+      }
+    }
+    // Migrate legacy sessionStorage record if present.
+    const legacy = window.sessionStorage.getItem(LEGACY_PENDING_COMMIT_KEY);
+    if (legacy) {
+      const parsedLegacy = JSON.parse(legacy) as Partial<PendingCommitPayload>;
+      if (isValidPendingCommit(parsedLegacy)) {
+        const key = pendingCommitKey(parsedLegacy.wallet, parsedLegacy.epochId);
+        if (!map[key]) {
+          map[key] = parsedLegacy;
+        }
+      }
+      window.sessionStorage.removeItem(LEGACY_PENDING_COMMIT_KEY);
+    }
+  } catch {
+    return {};
+  }
+  return map;
+}
+
+function writePendingCommitsMap(map: Record<string, PendingCommitPayload>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (Object.keys(map).length === 0) {
+      window.localStorage.removeItem(PENDING_COMMIT_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_COMMIT_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Storage unavailable (private browsing quota)
+  }
+}
+
+function upsertPendingCommitInStorage(payload: PendingCommitPayload): void {
+  const map = readPendingCommitsMap();
+  map[pendingCommitKey(payload.wallet, payload.epochId)] = payload;
+  writePendingCommitsMap(map);
+}
+
+function removePendingCommitFromStorage(wallet: string, epochId: number): void {
+  const map = readPendingCommitsMap();
+  const key = pendingCommitKey(wallet, epochId);
+  if (key in map) {
+    delete map[key];
+    writePendingCommitsMap(map);
+  }
+}
+
+function findMatchingPendingCommit(
+  wallet: string | undefined,
+  minEpochId: number,
+): PendingCommitPayload | null {
+  if (!wallet) return null;
+  const map = readPendingCommitsMap();
+  const walletLower = wallet.toLowerCase();
+  let mutated = false;
+  let best: PendingCommitPayload | null = null;
+
+  for (const [key, item] of Object.entries(map)) {
+    if (minEpochId > 0 && item.epochId < minEpochId) {
+      delete map[key];
+      mutated = true;
+      continue;
+    }
+    if (item.wallet.toLowerCase() === walletLower) {
+      if (!best || item.epochId > best.epochId) {
+        best = item;
+      }
+    }
+  }
+
+  if (mutated) {
+    writePendingCommitsMap(map);
+  }
+  return best;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface ReferenceChip {
+  label: string;
+  snippet: string;
+  kind: 'feature' | 'operator';
+  hint: string;
+}
+
+const REFERENCE_CHIPS: readonly ReferenceChip[] = [
+  { label: 'ret(n)', snippet: 'ret(12)', kind: 'feature', hint: 'N-bar simple price return (1m bars)' },
+  { label: 'ema(n)', snippet: 'ema(18)', kind: 'feature', hint: 'Normalized EMA distance over N bars' },
+  { label: 'zscore(n)', snippet: 'zscore(24)', kind: 'feature', hint: 'Rolling price z-score over N bars' },
+  { label: 'vol(n)', snippet: 'vol(24)', kind: 'feature', hint: 'Realized return volatility over N bars' },
+  { label: 'volume_z(n)', snippet: 'volume_z(24)', kind: 'feature', hint: 'Rolling volume z-score over N bars' },
+  { label: 'hl_range(n)', snippet: 'hl_range(12)', kind: 'feature', hint: 'High-low price range estimator' },
+  { label: 'pressure(n)', snippet: 'pressure(6)', kind: 'feature', hint: 'Candle close-location buying pressure' },
+  { label: 'funding()', snippet: 'funding()', kind: 'feature', hint: 'Current Hyperliquid hourly funding rate' },
+  { label: 'funding_z(n)', snippet: 'funding_z(24)', kind: 'feature', hint: 'Rolling hourly funding z-score' },
+  { label: 'funding_delta(n)', snippet: 'funding_delta(4)', kind: 'feature', hint: 'Change in funding rate over N hours' },
+  { label: 'beta_spread(BTC, n)', snippet: 'beta_spread(BTC, 24)', kind: 'feature', hint: 'Price move relative to BTC rolling beta' },
+  { label: 'tanh', snippet: 'tanh()', kind: 'operator', hint: 'Smooth position sizing to (-1, 1)' },
+  { label: 'clip', snippet: 'clip(, -1, 1)', kind: 'operator', hint: 'Clamp expression to [lo, hi]' },
+  { label: 'if_gt', snippet: 'if_gt(, 0, 1, -1)', kind: 'operator', hint: 'Conditional branch: if_gt(a, b, then, else)' },
+];
+
+const CHART_W = 540;
+const CHART_H = 216;
+const PAD_L = 48;
+const PAD_R = 18;
+const PAD_T = 16;
+const PAD_B = 26;
+const PLOT_W = CHART_W - PAD_L - PAD_R;
+const PLOT_H = CHART_H - PAD_T - PAD_B;
+
+const TEXT_ENCODER = new TextEncoder();
+
+function generateRandomBytes32(): `0x${string}` {
+  const bytes = new Uint8Array(32);
+  window.crypto.getRandomValues(bytes);
+  let hex = '0x';
+  for (const b of bytes) {
+    hex += b.toString(16).padStart(2, '0');
+  }
+  return hex as `0x${string}`;
+}
+
+function getReadableError(err: unknown): string {
+  if (err instanceof Error) {
+    const shortMatch = err.message.match(/Details:\s*([^\n]+)/i);
+    if (shortMatch?.[1]) return shortMatch[1].trim().slice(0, 160);
+    return err.message.slice(0, 160);
+  }
+  return 'Unexpected error occurred';
+}
+
+function formatPctInputFromBps(bps: number): string {
+  const pct = bps / 100;
+  return Number.isInteger(pct * 10) ? pct.toFixed(1) : pct.toFixed(2);
+}
+
+function DiagnosticEquitySvg({
+  preview,
+  isRunning,
+}: {
+  preview: PreviewSimulationResult | null;
+  isRunning: boolean;
+}) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+
+  const model = useMemo(() => {
+    if (!preview || preview.equityCurve.length < 2) return null;
+    // Normalize strictly against initial equity 1.0 so the curve endpoint matches netReturnPct identically.
+    const pctPoints = preview.equityCurve.map((v) => (v - 1) * 100);
+    let minVal = 0;
+    let maxVal = 0;
+    for (const p of pctPoints) {
+      if (p < minVal) minVal = p;
+      if (p > maxVal) maxVal = p;
+    }
+    const rawSpan = Math.max(0.4, maxVal - minVal);
+    const pad = rawSpan * 0.16;
+    const minY = minVal - pad;
+    const maxY = maxVal + pad;
+    const spanY = Math.max(0.25, maxY - minY);
+    const len = pctPoints.length;
+    const denomX = Math.max(1, len - 1);
+
+    const coords: string[] = [];
+    for (let i = 0; i < len; i += 1) {
+      const x = PAD_L + (i / denomX) * PLOT_W;
+      const y = PAD_T + ((maxY - (pctPoints[i] ?? 0)) / spanY) * PLOT_H;
+      coords.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`);
+    }
+    const linePath = coords.join(' ');
+    const lastX = PAD_L + PLOT_W;
+    const bottomY = PAD_T + PLOT_H;
+    const areaPath = `${linePath} L${lastX.toFixed(2)},${bottomY.toFixed(2)} L${PAD_L.toFixed(2)},${bottomY.toFixed(2)} Z`;
+
+    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => maxY - t * (maxY - minY));
+
+    return {
+      pctPoints,
+      timestamps: preview.timestamps,
+      minY,
+      maxY,
+      spanY,
+      len,
+      linePath,
+      areaPath,
+      yTicks,
+      finalPct: pctPoints[len - 1] ?? 0,
+    };
+  }, [preview]);
+
+  const handlePointer = useCallback(
+    (clientX: number) => {
+      if (!svgRef.current || !model) return;
+      const rect = svgRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const svgX = ((clientX - rect.left) / rect.width) * CHART_W;
+      const ratio = Math.max(0, Math.min(1, (svgX - PAD_L) / PLOT_W));
+      setHoverIdx(Math.round(ratio * (model.len - 1)));
+    },
+    [model],
+  );
+
+  if (isRunning) {
+    return <div className="radema-shimmer h-[216px] w-full rounded-xl border border-white/[0.06]" />;
+  }
+
+  if (!model) {
+    return (
+      <div className="flex h-[216px] flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/70 px-4 text-center">
+        <Activity className="h-5 w-5 text-[#F5A623]/75" />
+        <p className="mt-2 font-display text-sm font-medium text-[#F5F2EB]">
+          Ready to Test on Past 6h
+        </p>
+        <p className="mt-1 max-w-xs text-xs text-[#8F98AD]">
+          Simulates live Hyperliquid 1-minute prices including trading fees, slippage, and hourly funding.
+        </p>
+      </div>
+    );
+  }
+
+  const getY = (val: number) => PAD_T + ((model.maxY - val) / model.spanY) * PLOT_H;
+  const getX = (idx: number) => PAD_L + (idx / Math.max(1, model.len - 1)) * PLOT_W;
+
+  const isPositive = model.finalPct >= 0;
+  const strokeColor = isPositive ? '#F5A623' : '#FF4D6D';
+  const activeIdx = hoverIdx !== null ? Math.min(model.len - 1, Math.max(0, hoverIdx)) : null;
+  const activeVal = activeIdx !== null ? (model.pctPoints[activeIdx] ?? 0) : null;
+  const activeTs = activeIdx !== null ? model.timestamps[activeIdx] : undefined;
+
+  return (
+    <div className="relative select-none rounded-xl border border-white/[0.06] bg-[#050608]/65 p-3">
+      <div className="mb-1.5 flex items-center justify-between px-1 font-mono text-[10px]">
+        <span className="text-[#8F98AD]">
+          {activeIdx !== null && activeTs
+            ? `${formatUtcTime(activeTs)} · Bar ${activeIdx + 1}/${model.len}`
+            : `Last 6h · ${model.len} one-minute bars`}
+        </span>
+        <span
+          className={`tabular-nums font-semibold ${
+            (activeVal ?? model.finalPct) >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+          }`}
+        >
+          {formatSignedPct(activeVal ?? model.finalPct, 2)}
+        </span>
+      </div>
+
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+        className="h-[196px] w-full overflow-visible"
+        onMouseMove={(e) => handlePointer(e.clientX)}
+        onMouseLeave={() => setHoverIdx(null)}
+        onTouchMove={(e) => {
+          const touch = e.touches[0];
+          if (touch) handlePointer(touch.clientX);
+        }}
+        onTouchEnd={() => setHoverIdx(null)}
+      >
+        <defs>
+          <linearGradient id="forge-diag-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.24" />
+            <stop offset="80%" stopColor={strokeColor} stopOpacity="0.02" />
+            <stop offset="100%" stopColor={strokeColor} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {model.yTicks.map((tick, idx) => {
+          const y = getY(tick);
+          return (
+            <g key={idx}>
+              <line
+                x1={PAD_L}
+                x2={CHART_W - PAD_R}
+                y1={y}
+                y2={y}
+                stroke="rgba(245, 242, 235, 0.05)"
+                strokeWidth="1"
+              />
+              <text
+                x={PAD_L - 8}
+                y={y + 3.5}
+                textAnchor="end"
+                className="fill-[#8F98AD] font-mono text-[9.5px] tabular-nums"
+              >
+                {tick > 0 ? `+${tick.toFixed(2)}%` : `${tick.toFixed(2)}%`}
+              </text>
+            </g>
+          );
+        })}
+
+        {model.minY <= 0 && model.maxY >= 0 && (
+          <line
+            x1={PAD_L}
+            x2={CHART_W - PAD_R}
+            y1={getY(0)}
+            y2={getY(0)}
+            stroke="rgba(245, 242, 235, 0.16)"
+            strokeWidth="1"
+            strokeDasharray="2 4"
+          />
+        )}
+
+        <path d={model.areaPath} fill="url(#forge-diag-fill)" />
+
+        <motion.path
+          key={model.linePath.slice(0, 48)}
+          d={model.linePath}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          initial={prefersReducedMotion ? false : { pathLength: 0.15, opacity: 0.6 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: 0.55, ease: RADEMA_EASE }}
+        />
+
+        {activeIdx !== null && activeVal !== null && (
+          <g>
+            <line
+              x1={getX(activeIdx)}
+              x2={getX(activeIdx)}
+              y1={PAD_T}
+              y2={PAD_T + PLOT_H}
+              stroke="rgba(245, 166, 35, 0.35)"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+            />
+            <circle
+              cx={getX(activeIdx)}
+              cy={getY(activeVal)}
+              r="4.5"
+              fill="#050608"
+              stroke={strokeColor}
+              strokeWidth="2"
+            />
+          </g>
+        )}
+
+        {model.timestamps.length >= 2 && (
+          <>
+            <text
+              x={PAD_L}
+              y={CHART_H - 6}
+              textAnchor="start"
+              className="fill-[#8F98AD] font-mono text-[9.5px]"
+            >
+              {formatUtcTime(model.timestamps[0]!)}
+            </text>
+            <text
+              x={CHART_W - PAD_R}
+              y={CHART_H - 6}
+              textAnchor="end"
+              className="fill-[#8F98AD] font-mono text-[9.5px]"
+            >
+              {formatUtcTime(model.timestamps[model.timestamps.length - 1]!)}
+            </text>
+          </>
+        )}
+      </svg>
+    </div>
+  );
+}
+
+export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
+  const {
+    arena,
+    vault,
+    activeAsset,
+    onSelectAsset,
+    onOpenNextRound,
+    cloneTemplate,
+    onClearCloneTemplate,
+    refreshAll,
+  } = ctx;
+  const defaultSeed = GENESIS_GENOMES[0]!;
+
+  const [dsl, setDsl] = useState<string>(cloneTemplate?.dsl ?? defaultSeed.dsl);
+  const [asset, setAsset] = useState<AssetSymbol>(
+    cloneTemplate?.asset ?? activeAsset ?? defaultSeed.asset,
+  );
+  const [stopLossBps, setStopLossBps] = useState<number>(
+    cloneTemplate?.stopLossBps ?? defaultSeed.stopLossBps,
+  );
+  const [stopLossPctInput, setStopLossPctInput] = useState<string>(
+    formatPctInputFromBps(cloneTemplate?.stopLossBps ?? defaultSeed.stopLossBps),
+  );
+  const [cooldownBars, setCooldownBars] = useState<number>(
+    cloneTemplate?.cooldownBars ?? defaultSeed.cooldownBars,
+  );
+  const [cooldownMinInput, setCooldownMinInput] = useState<string>(
+    String(cloneTemplate?.cooldownBars ?? defaultSeed.cooldownBars),
+  );
+  const [strategyName, setStrategyName] = useState<string>(
+    cloneTemplate ? `${cloneTemplate.sourceName} v2` : '',
+  );
+  const [activePresetId, setActivePresetId] = useState<string | null>(
+    cloneTemplate ? null : defaultSeed.id,
+  );
+  const [showReference, setShowReference] = useState<boolean>(false);
+  const [showMoreStats, setShowMoreStats] = useState<boolean>(false);
+
+  const [preview, setPreview] = useState<PreviewSimulationResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [isPreviewing, setIsPreviewing] = useState<boolean>(false);
+
+  const [mutationResult, setMutationResult] = useState<MutateApiResponse | null>(null);
+  const [isMutating, setIsMutating] = useState<boolean>(false);
+
+  const [isCommitting, setIsCommitting] = useState<boolean>(false);
+  const [isRetryingPreimage, setIsRetryingPreimage] = useState<boolean>(false);
+  const [pendingCommit, setPendingCommit] = useState<PendingCommitPayload | null>(null);
+  const [commitReceipt, setCommitReceipt] = useState<CommitReceiptState | null>(null);
+  const [copiedHash, setCopiedHash] = useState<boolean>(false);
+  const [copiedBackup, setCopiedBackup] = useState<boolean>(false);
+
+  const [mounted, setMounted] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeChain = useMemo(() => getActiveChain(), []);
+  const explorerBase = useMemo(() => getExplorerUrl().replace(/\/$/, ''), []);
+  const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: activeChain.id });
+  const { writeContractAsync } = useWriteContract();
+  const { switchChainAsync } = useSwitchChain();
+  const { pushToast, updateToast } = useTxToast();
+
+  const wrongChain = mounted && isConnected && chainId !== activeChain.id;
+  const vaultConfigured = Boolean(vault?.configured && vault.vaultAddress);
+
+  const currentEpochId = vault?.configured
+    ? vault.currentEpochId
+    : (arena?.currentEpochId ?? 0);
+  const nextEpochId = currentEpochId + 1;
+
+  // Load wallet-scoped pending commits (pruning expired epochs) and auto-clear if already queued.
+  useEffect(() => {
+    if (!mounted) return;
+    if (!address) {
+      setPendingCommit(null);
+      return;
+    }
+    const candidate = findMatchingPendingCommit(address, currentEpochId);
+    if (!candidate) {
+      setPendingCommit(null);
+      return;
+    }
+    const alreadyQueued = (arena?.queuedStrategies ?? []).some(
+      (q) =>
+        q.wallet.toLowerCase() === candidate.wallet.toLowerCase() &&
+        q.epochId === candidate.epochId &&
+        q.commitmentHash.toLowerCase() === candidate.commitmentHash.toLowerCase(),
+    );
+    if (alreadyQueued) {
+      removePendingCommitFromStorage(candidate.wallet, candidate.epochId);
+      setPendingCommit(null);
+      return;
+    }
+    setPendingCommit(candidate);
+  }, [address, arena?.queuedStrategies, currentEpochId, mounted]);
+
+  // Live byte count & local AST validation
+  const byteLength = useMemo(() => TEXT_ENCODER.encode(dsl).byteLength, [dsl]);
+  const liveParse = useMemo(() => {
+    if (dsl.trim().length === 0) {
+      return {
+        valid: false as const,
+        error: 'Formula cannot be empty',
+        pos: 0,
+        nodes: 0,
+        depth: 0,
+        canonical: null as string | null,
+      };
+    }
+    try {
+      const parsed = parseRademaDSL(dsl);
+      const canonical = canonicalPrint(parsed.ast);
+      return {
+        valid: true as const,
+        error: null,
+        pos: undefined,
+        nodes: parsed.nodes,
+        depth: parsed.depth,
+        canonical,
+      };
+    } catch (err) {
+      if (err instanceof DslParseError) {
+        return {
+          valid: false as const,
+          error: err.message,
+          pos: err.pos,
+          nodes: 0,
+          depth: 0,
+          canonical: null,
+        };
+      }
+      return {
+        valid: false as const,
+        error: 'Invalid strategy formula syntax',
+        pos: undefined,
+        nodes: 0,
+        depth: 0,
+        canonical: null,
+      };
+    }
+  }, [dsl]);
+
+  const appliedCloneRef = useRef<typeof cloneTemplate>(cloneTemplate);
+  useEffect(() => {
+    if (!cloneTemplate || appliedCloneRef.current === cloneTemplate) return;
+    appliedCloneRef.current = cloneTemplate;
+    setDsl(cloneTemplate.dsl);
+    setAsset(cloneTemplate.asset);
+    onSelectAsset(cloneTemplate.asset);
+    setStopLossBps(cloneTemplate.stopLossBps);
+    setStopLossPctInput(formatPctInputFromBps(cloneTemplate.stopLossBps));
+    setCooldownBars(cloneTemplate.cooldownBars);
+    setCooldownMinInput(String(cloneTemplate.cooldownBars));
+    setStrategyName(`${cloneTemplate.sourceName} v2`);
+    setActivePresetId(null);
+    setMutationResult(null);
+    setPreviewError(null);
+  }, [cloneTemplate, onSelectAsset]);
+
+  const handleLoadPreset = (genomeId: string) => {
+    const preset = GENESIS_GENOMES.find((g) => g.id === genomeId);
+    if (!preset) return;
+    const copy = PRESET_COPY[preset.id];
+    setDsl(preset.dsl);
+    setAsset(preset.asset);
+    onSelectAsset(preset.asset);
+    setStopLossBps(preset.stopLossBps);
+    setStopLossPctInput(formatPctInputFromBps(preset.stopLossBps));
+    setCooldownBars(preset.cooldownBars);
+    setCooldownMinInput(String(preset.cooldownBars));
+    setStrategyName(copy ? `${copy.title} Agent` : `${preset.name} Fork`);
+    setActivePresetId(preset.id);
+    setPreviewError(null);
+    setMutationResult(null);
+    if (cloneTemplate) {
+      onClearCloneTemplate();
+    }
+  };
+
+  const handleInsertChip = (snippet: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setDsl((prev) => (prev.trim().length > 0 ? `${prev} ${snippet}` : snippet));
+      setActivePresetId(null);
+      return;
+    }
+    const start = el.selectionStart ?? dsl.length;
+    const end = el.selectionEnd ?? dsl.length;
+    const nextValue = `${dsl.slice(0, start)}${snippet}${dsl.slice(end)}`;
+    setDsl(nextValue);
+    setActivePresetId(null);
+
+    requestAnimationFrame(() => {
+      el.focus();
+      const caretOffset = snippet.endsWith('()')
+        ? snippet.length - 1
+        : snippet.startsWith('clip(') || snippet.startsWith('if_gt(')
+          ? snippet.indexOf('(') + 1
+          : snippet.length;
+      const nextPos = start + caretOffset;
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  };
+
+  const handleRunPreview = useCallback(async () => {
+    if (!liveParse.valid) return;
+    setIsPreviewing(true);
+    setPreviewError(null);
+    try {
+      const res = await fetch('/api/strategies/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dsl,
+          asset,
+          stopLossBps,
+          cooldownBars,
+        }),
+      });
+      const data = (await res.json()) as PreviewSimulationResult & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Test failed (HTTP ${res.status})`);
+      }
+      setPreview(data);
+    } catch (err) {
+      const message = getReadableError(err);
+      setPreviewError(message);
+      pushToast({
+        status: 'error',
+        title: '6h Backtest Failed',
+        description: message,
+      });
+    } finally {
+      setIsPreviewing(false);
+    }
+  }, [asset, cooldownBars, dsl, liveParse.valid, pushToast, stopLossBps]);
+
+  const initializedRef = useRef(false);
+  useEffect(() => {
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void handleRunPreview();
+    }
+  }, [handleRunPreview]);
+
+  const handleMutate = async () => {
+    setIsMutating(true);
+    try {
+      const res = await fetch('/api/strategies/mutate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dsl: liveParse.valid ? dsl : undefined,
+          asset,
+          stopLossBps,
+          cooldownBars,
+        }),
+      });
+      const data = (await res.json()) as MutateApiResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Auto-mutation failed (HTTP ${res.status})`);
+      }
+      setMutationResult(data);
+      pushToast({
+        status: 'confirmed',
+        title: `AI Mutation Ready`,
+        description: data.candidate.diffSummary.slice(0, 120),
+      });
+    } catch (err) {
+      pushToast({
+        status: 'error',
+        title: 'Auto-Mutation Failed',
+        description: getReadableError(err),
+      });
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleAdoptMutation = () => {
+    if (!mutationResult) return;
+    const { candidate, canonicalDSL, preview: mutPreview } = mutationResult;
+    setDsl(canonicalDSL);
+    setAsset(candidate.genome.asset);
+    onSelectAsset(candidate.genome.asset);
+    setStopLossBps(candidate.genome.stopLossBps);
+    setStopLossPctInput(formatPctInputFromBps(candidate.genome.stopLossBps));
+    setCooldownBars(candidate.genome.cooldownBars);
+    setCooldownMinInput(String(candidate.genome.cooldownBars));
+    setStrategyName(candidate.genome.name);
+    setActivePresetId(null);
+    if (mutPreview) {
+      setPreview(mutPreview);
+      setPreviewError(null);
+    }
+    setMutationResult(null);
+  };
+
+  const registerPreimageWithRetry = useCallback(
+    async (payload: PendingCommitPayload): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const maxAttempts = COMMIT_RETRY_DELAYS_MS.length + 1;
+      let lastError = 'Preimage registration failed';
+
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (attempt > 0) {
+          await sleepMs(COMMIT_RETRY_DELAYS_MS[attempt - 1]!);
+        }
+        try {
+          const apiRes = await fetch('/api/strategies/commit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              epochId: payload.epochId,
+              wallet: payload.wallet,
+              dsl: payload.canonicalDSL,
+              asset: payload.asset,
+              stopLossBps: payload.stopLossBps,
+              cooldownBars: payload.cooldownBars,
+              salt: payload.salt,
+              name: payload.name,
+            }),
+          });
+          const apiData = (await apiRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+          };
+          if (apiRes.ok) {
+            return { ok: true };
+          }
+          lastError = apiData.error ?? `Preimage registration failed (HTTP ${apiRes.status})`;
+          const shouldRetry = apiRes.status === 409 || apiRes.status >= 500;
+          if (!shouldRetry) {
+            return { ok: false, error: lastError };
+          }
+        } catch (err) {
+          lastError = getReadableError(err);
+        }
+      }
+      return { ok: false, error: lastError };
+    },
+    [],
+  );
+
+  const handleRetryPendingCommit = async () => {
+    if (!pendingCommit) return;
+    setIsRetryingPreimage(true);
+    const toastId = pushToast({
+      status: 'pending',
+      title: `Retrying Registration · Round #${pendingCommit.epochId}`,
+      description: 'Verifying your on-chain commitment hash and activating your agent for the next round.',
+      txHash: pendingCommit.txHash,
+    });
+    try {
+      const result = await registerPreimageWithRetry(pendingCommit);
+      if (!result.ok) {
+        const updated: PendingCommitPayload = { ...pendingCommit, lastError: result.error };
+        setPendingCommit(updated);
+        upsertPendingCommitInStorage(updated);
+        updateToast(toastId, {
+          status: 'error',
+          title: 'Registration Still Pending',
+          description: `${result.error} — your secret salt is safely preserved; retry in a moment.`,
+          txHash: pendingCommit.txHash,
+        });
+        return;
+      }
+
+      removePendingCommitFromStorage(pendingCommit.wallet, pendingCommit.epochId);
+      setPendingCommit(null);
+      setCommitReceipt({
+        epochId: pendingCommit.epochId,
+        commitmentHash: pendingCommit.commitmentHash,
+        canonicalDSL: pendingCommit.canonicalDSL,
+        asset: pendingCommit.asset,
+        txHash: pendingCommit.txHash,
+      });
+      updateToast(toastId, {
+        status: 'confirmed',
+        title: `Entered Round #${pendingCommit.epochId}`,
+        description: `Your ${pendingCommit.asset} agent is locked on-chain and queued to start.`,
+        txHash: pendingCommit.txHash,
+      });
+      refreshAll();
+    } finally {
+      setIsRetryingPreimage(false);
+    }
+  };
+
+  const handleDismissPendingCommit = () => {
+    if (!pendingCommit) return;
+    removePendingCommitFromStorage(pendingCommit.wallet, pendingCommit.epochId);
+    setPendingCommit(null);
+  };
+
+  const handleCopyBackupJson = async () => {
+    if (!pendingCommit) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(pendingCommit, null, 2));
+      setCopiedBackup(true);
+      setTimeout(() => setCopiedBackup(false), 1800);
+    } catch {
+      pushToast({
+        status: 'error',
+        title: 'Clipboard Unavailable',
+        description: 'Copy failed in this browser context.',
+      });
+    }
+  };
+
+  const handleCommitToNextEpoch = async () => {
+    if (!vaultConfigured || !vault?.vaultAddress) return;
+    if (!liveParse.valid || !liveParse.canonical) {
+      pushToast({
+        status: 'error',
+        title: 'Fix Formula Before Committing',
+        description: liveParse.error ?? 'Formula must be valid before entering the next round.',
+      });
+      return;
+    }
+    if (!isConnected || !address) {
+      pushToast({
+        status: 'error',
+        title: 'Wallet Required',
+        description: 'Connect your wallet in the top bar to enter the next 30-minute round.',
+      });
+      return;
+    }
+    if (!publicClient) {
+      pushToast({
+        status: 'error',
+        title: 'Connecting to Elysium',
+        description: 'Wait a moment for the network client to finish initializing.',
+      });
+      return;
+    }
+
+    if (wrongChain) {
+      try {
+        await switchChainAsync({ chainId: activeChain.id });
+      } catch (err) {
+        pushToast({
+          status: 'error',
+          title: `Switch to ${activeChain.name} Required`,
+          description: getReadableError(err),
+        });
+        return;
+      }
+    }
+
+    setIsCommitting(true);
+
+    // Fetch live on-chain currentEpochId & commitment state immediately before signing so stale cache
+    // can never target an already-started or already-committed round.
+    let targetEpochId = nextEpochId;
+    try {
+      const liveCurrentEpochBig = await publicClient.readContract({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'currentEpochId',
+      });
+      targetEpochId = Number(liveCurrentEpochBig) + 1;
+
+      const existingOnChainCommitment = await publicClient.readContract({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'commitments',
+        args: [BigInt(targetEpochId), address],
+      });
+      if (existingOnChainCommitment.toLowerCase() !== ZERO_BYTES32) {
+        setIsCommitting(false);
+        pushToast({
+          status: 'error',
+          title: `Already Committed to Round #${targetEpochId}`,
+          description: 'Your wallet already has a sealed strategy locked on-chain for this round.',
+        });
+        return;
+      }
+    } catch (err) {
+      setIsCommitting(false);
+      pushToast({
+        status: 'error',
+        title: 'Failed to Verify Live Round State',
+        description: getReadableError(err),
+      });
+      return;
+    }
+
+    const toastId = pushToast({
+      status: 'pending',
+      title: `Entering Round #${targetEpochId}`,
+      description: 'Confirm in your wallet to seal your agent on-chain before the round starts.',
+    });
+
+    try {
+      const salt = generateRandomBytes32();
+      const commitmentHash = computeCommitmentHash({
+        canonicalDSL: liveParse.canonical,
+        asset,
+        stopLossBps,
+        cooldownBars,
+        salt,
+      });
+
+      const txHash = await writeContractAsync({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'commitStrategy',
+        args: [BigInt(targetEpochId), commitmentHash],
+        chainId: activeChain.id,
+      });
+
+      const pendingPayload: PendingCommitPayload = {
+        epochId: targetEpochId,
+        wallet: address,
+        canonicalDSL: liveParse.canonical,
+        asset,
+        stopLossBps,
+        cooldownBars,
+        salt,
+        commitmentHash,
+        txHash,
+        name: strategyName.trim() || undefined,
+      };
+      // Persist salt + payload immediately after broadcast so transient errors or reloads never strand the round.
+      setPendingCommit(pendingPayload);
+      upsertPendingCommitInStorage(pendingPayload);
+
+      updateToast(toastId, {
+        status: 'pending',
+        title: `Confirming on Elysium · Round #${targetEpochId}`,
+        description: 'Transaction broadcast. Waiting for finality to register your sealed agent.',
+        txHash,
+      });
+
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== 'success') {
+        removePendingCommitFromStorage(address, targetEpochId);
+        setPendingCommit(null);
+        throw new Error('On-chain commitStrategy transaction reverted');
+      }
+
+      const registration = await registerPreimageWithRetry(pendingPayload);
+      if (!registration.ok) {
+        const failedPayload: PendingCommitPayload = {
+          ...pendingPayload,
+          lastError: registration.error,
+        };
+        setPendingCommit(failedPayload);
+        upsertPendingCommitInStorage(failedPayload);
+        updateToast(toastId, {
+          status: 'error',
+          title: 'On-Chain Lock Confirmed · Registration Pending',
+          description: `${registration.error} Use "Retry Preimage Registration" below — your salt is preserved.`,
+          txHash,
+        });
+        return;
+      }
+
+      removePendingCommitFromStorage(address, targetEpochId);
+      setPendingCommit(null);
+      setCommitReceipt({
+        epochId: targetEpochId,
+        commitmentHash,
+        canonicalDSL: liveParse.canonical,
+        asset,
+        txHash,
+      });
+
+      updateToast(toastId, {
+        status: 'confirmed',
+        title: `Agent Locked for Round #${targetEpochId}`,
+        description: `Your ${asset} agent is sealed on-chain and queued for the next round.`,
+        txHash,
+      });
+      refreshAll();
+    } catch (err) {
+      updateToast(toastId, {
+        status: 'error',
+        title: 'Commit Failed',
+        description: getReadableError(err),
+      });
+    } finally {
+      setIsCommitting(false);
+    }
+  };
+
+  const handleCopyHash = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedHash(true);
+      setTimeout(() => setCopiedHash(false), 1800);
+    } catch {
+      // Clipboard unavailable in insecure context
+    }
+  };
+
+  const effectiveDepth = liveParse.valid ? liveParse.depth : (preview?.astStats.depth ?? 0);
+  const effectiveNodes = liveParse.valid ? liveParse.nodes : (preview?.astStats.nodes ?? 0);
+
+  return (
+    <motion.div
+      variants={PANEL_CONTAINER_VARIANTS}
+      initial="hidden"
+      animate="visible"
+      className="flex flex-col gap-6"
+    >
+      {/* Clean 1-Line Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#F5F2EB]">
+            Build Your Trading Agent
+          </h1>
+          <p className="mt-1 text-sm text-[#8F98AD]">
+            Test a strategy on the last 6 hours of live Hyperliquid 1m data, then enter the next 30-minute HYPE round.
+          </p>
+        </div>
+
+        <span className="rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-3 py-1 font-mono text-xs tabular-nums text-[#FFD166]">
+          Next Entry: Round #{nextEpochId}
+        </span>
+      </div>
+
+      {/* Clone & Beat Context Banner */}
+      <AnimatePresence>
+        {cloneTemplate && (
+          <motion.div
+            key="clone-template-banner"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: RADEMA_EASE }}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F5A623]/40 bg-[#F5A623]/[0.09] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,209,102,0.2)]"
+          >
+            <div className="flex items-center gap-2.5 text-xs text-[#F5F2EB]">
+              <Sparkles className="h-4 w-4 shrink-0 text-[#F5A623]" />
+              <span>
+                Cloning <strong className="text-[#FFD166]">{cloneTemplate.sourceName}</strong> — customize the rules, test on 6h data, and enter Round #{nextEpochId}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                appliedCloneRef.current = null;
+                onClearCloneTemplate();
+              }}
+              aria-label="Dismiss clone banner"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#F5A623]/30 bg-[#050608]/60 px-2.5 py-1 font-mono text-[10.5px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/60 hover:text-[#F5F2EB]"
+            >
+              <X className="h-3 w-3" />
+              Clear
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Main 2-Column Workspace */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Left Column: Step 1 (Design) + Step 3 (Enter Next Round) */}
+        <motion.section
+          variants={PANEL_VARIANTS}
+          className="radema-card flex flex-col gap-6 rounded-2xl p-5 sm:p-6 xl:col-span-7"
+        >
+          {/* Step 1: Pick a Starting Strategy or Auto-Mutate */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#F5A623]/40 bg-[#F5A623]/15 font-mono text-xs font-semibold text-[#FFD166]">
+                  1
+                </span>
+                <h2 className="font-display text-sm font-semibold text-[#F5F2EB]">
+                  Pick a Starting Strategy or Auto-Mutate
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => void handleMutate()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/12 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/65 hover:bg-[#F5A623]/20 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isMutating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Dna className="h-3.5 w-3.5" />
+                )}
+                Auto-Mutate with AI
+              </button>
+            </div>
+
+            <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {GENESIS_GENOMES.map((genome) => {
+                const selected = activePresetId === genome.id;
+                const copy = PRESET_COPY[genome.id] ?? {
+                  title: genome.name,
+                  summary: genome.description,
+                };
+                return (
+                  <button
+                    key={genome.id}
+                    type="button"
+                    onClick={() => handleLoadPreset(genome.id)}
+                    className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]/70 ${
+                      selected
+                        ? 'border-[#F5A623]/50 bg-[#F5A623]/12 shadow-[inset_0_1px_0_rgba(255,209,102,0.2)]'
+                        : 'border-white/[0.07] bg-[#050608]/70 hover:border-[#F5A623]/30 hover:bg-white/[0.03]'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="font-display text-xs font-semibold text-[#F5F2EB]">
+                        {copy.title}
+                      </span>
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#FFD166]">
+                        {genome.asset}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-[#8F98AD]">
+                      {copy.summary}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Evolutionary Mutator Candidate Card */}
+          <AnimatePresence>
+            {mutationResult && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25, ease: RADEMA_EASE }}
+                className="radema-card-amber rounded-xl p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-[#F5A623]" />
+                    <span className="font-display text-xs font-semibold text-[#F5F2EB]">
+                      AI Suggestion · {mutationResult.candidate.genome.name}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAdoptMutation}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#2EE59D]/40 bg-[#2EE59D]/15 px-3 py-1 font-display text-xs font-semibold text-[#2EE59D] transition-colors hover:bg-[#2EE59D]/25"
+                  >
+                    Use This Formula
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+
+                <p className="mt-2 text-xs leading-relaxed text-[#C5CCD9]">
+                  {mutationResult.candidate.rationale}
+                </p>
+
+                <div className="mt-3 rounded-lg border border-white/[0.06] bg-[#050608]/80 p-3 font-mono text-[11px] text-[#2EE59D] break-all">
+                  {mutationResult.canonicalDSL}
+                </div>
+
+                {mutationResult.preview && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-4 font-mono text-[11px] tabular-nums text-[#8F98AD]">
+                    <span>
+                      6h Return:{' '}
+                      <strong
+                        className={
+                          mutationResult.preview.metrics.netReturnPct >= 0
+                            ? 'text-[#2EE59D]'
+                            : 'text-[#FF4D6D]'
+                        }
+                      >
+                        {formatSignedPct(mutationResult.preview.metrics.netReturnPct, 2)}
+                      </strong>
+                    </span>
+                    <span>
+                      Sharpe:{' '}
+                      <strong className="text-[#F5F2EB]">
+                        {mutationResult.preview.metrics.epochSharpe.toFixed(2)}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Strategy Formula Editor + Collapsible Formula Reference */}
+          <div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="radema-dsl-editor"
+                  className="text-xs font-medium text-[#C5CCD9]"
+                >
+                  Strategy Formula
+                </label>
+                {liveParse.valid ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2EE59D]">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Valid
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#FF4D6D]">
+                    <AlertTriangle className="h-3 w-3" />
+                    Check Syntax
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    byteLength > DSL_MAX_BYTES ? 'text-[#FF4D6D]' : 'text-[#8F98AD]'
+                  }`}
+                >
+                  {byteLength} / {DSL_MAX_BYTES} B
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowReference((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1 text-[11px] font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+                >
+                  Formula Reference
+                  {showReference ? (
+                    <ChevronUp className="h-3 w-3 text-[#F5A623]" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 text-[#8F98AD]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              id="radema-dsl-editor"
+              ref={textareaRef}
+              value={dsl}
+              onChange={(e) => {
+                setDsl(e.target.value);
+                setActivePresetId(null);
+              }}
+              spellCheck={false}
+              rows={3}
+              placeholder="tanh(-0.85 * funding_z(24) - 0.55 * zscore(24) - 0.3 * funding())"
+              className={`w-full resize-y rounded-xl border bg-[#050608]/90 px-4 py-3 font-mono text-[13px] leading-relaxed text-[#F5F2EB] placeholder:text-[#8F98AD]/45 focus:outline-none focus-visible:ring-1 ${
+                liveParse.valid
+                  ? 'border-white/[0.09] focus:border-[#F5A623]/55 focus-visible:ring-[#F5A623]/60'
+                  : 'border-[#FF4D6D]/50 focus:border-[#FF4D6D] focus-visible:ring-[#FF4D6D]/60'
+              }`}
+            />
+
+            <AnimatePresence>
+              {!liveParse.valid && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="mt-2 flex items-start gap-2 rounded-lg border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-3 py-2 font-mono text-[11px] text-[#FF4D6D]"
+                >
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span>{liveParse.error}</span>
+                    {liveParse.pos !== undefined && (
+                      <span className="ml-2 rounded bg-[#FF4D6D]/20 px-1.5 py-0.5 text-[10px]">
+                        col {liveParse.pos + 1}
+                      </span>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Collapsible Reference Chips */}
+            <AnimatePresence initial={false}>
+              {showReference && (
+                <motion.div
+                  key="formula-reference-chips"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2, ease: RADEMA_EASE }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-3 rounded-xl border border-white/[0.06] bg-[#050608]/70 p-3">
+                    <p className="mb-2 text-[11px] text-[#8F98AD]">
+                      Click any market signal or math function to insert at your cursor:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {REFERENCE_CHIPS.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          title={chip.hint}
+                          onClick={() => handleInsertChip(chip.snippet)}
+                          className={`rounded-md border px-2 py-1 font-mono text-[11px] transition-colors ${
+                            chip.kind === 'operator'
+                              ? 'border-[#F5A623]/25 bg-[#F5A623]/[0.08] text-[#FFD166] hover:border-[#F5A623]/55 hover:bg-[#F5A623]/15'
+                              : 'border-white/[0.08] bg-[#0B0D12] text-[#C5CCD9] hover:border-[#F5A623]/40 hover:text-[#F5F2EB]'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Market, Name & Human-Friendly Risk Controls */}
+          <div className="grid grid-cols-1 gap-5 rounded-xl border border-white/[0.06] bg-[#050608]/60 p-4 sm:grid-cols-12">
+            <div className="sm:col-span-5">
+              <span className="block text-xs font-medium text-[#C5CCD9]">Target Market</span>
+              <div className="mt-2 grid grid-cols-4 gap-1.5">
+                {ASSETS.map((sym) => {
+                  const isSelected = asset === sym;
+                  return (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => {
+                        setAsset(sym);
+                        onSelectAsset(sym);
+                      }}
+                      className={`rounded-lg border py-1.5 font-mono text-xs font-medium transition-all ${
+                        isSelected
+                          ? 'border-[#F5A623]/55 bg-[#F5A623]/15 text-[#FFD166]'
+                          : 'border-white/[0.07] bg-[#0B0D12] text-[#8F98AD] hover:border-white/[0.16] hover:text-[#F5F2EB]'
+                      }`}
+                    >
+                      {sym}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3.5">
+                <label
+                  htmlFor="forge-strategy-name"
+                  className="block text-xs font-medium text-[#C5CCD9]"
+                >
+                  Agent Name <span className="text-[#8F98AD]">(optional)</span>
+                </label>
+                <input
+                  id="forge-strategy-name"
+                  type="text"
+                  maxLength={64}
+                  value={strategyName}
+                  onChange={(e) => setStrategyName(e.target.value)}
+                  placeholder="e.g. Funding Reversal V1"
+                  className="mt-1.5 w-full rounded-lg border border-white/[0.08] bg-[#0B0D12] px-3 py-1.5 text-xs text-[#F5F2EB] placeholder:text-[#8F98AD]/45 focus:border-[#F5A623]/50 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-4 sm:col-span-7">
+              {/* Stop-Loss (%) */}
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="forge-stoploss" className="font-medium text-[#C5CCD9]">
+                    Stop-Loss (%)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-[#F5F2EB]">
+                    {(stopLossBps / 100).toFixed(2)}%
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <input
+                    id="forge-stoploss"
+                    type="range"
+                    min={0.5}
+                    max={10}
+                    step={0.25}
+                    value={stopLossBps / 100}
+                    onChange={(e) => {
+                      const pct = Number(e.target.value);
+                      const bps = Math.max(50, Math.min(1000, Math.round(pct * 100)));
+                      setStopLossBps(bps);
+                      setStopLossPctInput(formatPctInputFromBps(bps));
+                    }}
+                    className="h-1.5 flex-1 cursor-pointer appearance-none rounded-lg bg-white/[0.1] accent-[#F5A623]"
+                  />
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={10}
+                      step={0.1}
+                      aria-label="Stop-loss percentage"
+                      value={stopLossPctInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setStopLossPctInput(raw);
+                        if (raw.trim() === '') return;
+                        const pct = Number(raw);
+                        if (Number.isFinite(pct) && pct >= 0.5 && pct <= 10) {
+                          setStopLossBps(Math.round(pct * 100));
+                        }
+                      }}
+                      onBlur={() => {
+                        const pct = Number(stopLossPctInput);
+                        const clampedPct = Number.isFinite(pct)
+                          ? Math.max(0.5, Math.min(10, pct))
+                          : stopLossBps / 100;
+                        const bps = Math.max(50, Math.min(1000, Math.round(clampedPct * 100)));
+                        setStopLossBps(bps);
+                        setStopLossPctInput(formatPctInputFromBps(bps));
+                      }}
+                      className="w-20 rounded-lg border border-white/[0.08] bg-[#0B0D12] py-1 pr-5 pl-2 text-right font-mono text-xs tabular-nums text-[#F5F2EB] focus:border-[#F5A623]/50 focus:outline-none"
+                    />
+                    <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[10px] text-[#8F98AD]">
+                      %
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Cooldown (min) */}
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="forge-cooldown" className="font-medium text-[#C5CCD9]">
+                    Cooldown After Stop (min)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-[#F5F2EB]">
+                    {cooldownBars} min
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <input
+                    id="forge-cooldown"
+                    type="range"
+                    min={0}
+                    max={30}
+                    step={1}
+                    value={cooldownBars}
+                    onChange={(e) => {
+                      const bars = Math.max(0, Math.min(30, Math.round(Number(e.target.value))));
+                      setCooldownBars(bars);
+                      setCooldownMinInput(String(bars));
+                    }}
+                    className="h-1.5 flex-1 cursor-pointer appearance-none rounded-lg bg-white/[0.1] accent-[#F5A623]"
+                  />
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={30}
+                      step={1}
+                      aria-label="Cooldown minutes"
+                      value={cooldownMinInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCooldownMinInput(raw);
+                        if (raw.trim() === '') return;
+                        const mins = Number(raw);
+                        if (Number.isFinite(mins) && mins >= 0 && mins <= 30) {
+                          setCooldownBars(Math.round(mins));
+                        }
+                      }}
+                      onBlur={() => {
+                        const mins = Number(cooldownMinInput);
+                        const clampedMins = Number.isFinite(mins)
+                          ? Math.max(0, Math.min(30, Math.round(mins)))
+                          : cooldownBars;
+                        setCooldownBars(clampedMins);
+                        setCooldownMinInput(String(clampedMins));
+                      }}
+                      className="w-20 rounded-lg border border-white/[0.08] bg-[#0B0D12] py-1 pr-7 pl-2 text-right font-mono text-xs tabular-nums text-[#F5F2EB] focus:border-[#F5A623]/50 focus:outline-none"
+                    />
+                    <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[10px] text-[#8F98AD]">
+                      m
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Step 2 & Step 3 Primary Actions */}
+          <div className="flex flex-col gap-3 border-t border-white/[0.06] pt-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={!liveParse.valid || isPreviewing}
+                onClick={() => void handleRunPreview()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 font-display text-xs font-semibold text-[#F5F2EB] transition-all hover:border-[#F5A623]/45 hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.08] font-mono text-[10px] text-[#FFD166]">
+                  2
+                </span>
+                {isPreviewing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F5A623]" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 text-[#F5A623]" />
+                )}
+                Run 6h Test
+              </button>
+
+              <button
+                type="button"
+                disabled={!vaultConfigured || !liveParse.valid || isCommitting}
+                onClick={() => void handleCommitToNextEpoch()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-3 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+              >
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/15 font-mono text-[10px]">
+                  3
+                </span>
+                {isCommitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                {wrongChain
+                  ? `Switch & Commit to Round #${nextEpochId}`
+                  : `Commit to Round #${nextEpochId}`}
+              </button>
+            </div>
+
+            {!vaultConfigured && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F5A623]/25 bg-[#F5A623]/[0.07] px-3.5 py-2.5 text-xs text-[#FFD166]">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <ShieldCheck className="h-4 w-4 text-[#F5A623]" />
+                  6h Backtest &amp; AI Mutator are live now
+                </span>
+                <span className="text-[11px] text-[#9FA8BE]">
+                  On-chain Round #{nextEpochId} entry unlocks once RademaVault deploys.
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Pending Preimage Registration Recovery Card (Zero-Lockout Protection) */}
+          <AnimatePresence>
+            {pendingCommit && !isCommitting && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="rounded-xl border border-[#F5A623]/40 bg-[#F5A623]/[0.09] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-display text-xs font-semibold text-[#FFD166]">
+                    <AlertTriangle className="h-4 w-4 text-[#F5A623]" />
+                    On-Chain Commit Saved · Registration Pending (Round #{pendingCommit.epochId})
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isRetryingPreimage}
+                      onClick={() => void handleRetryPendingCommit()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-[#F5A623] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105 disabled:opacity-50"
+                    >
+                      {isRetryingPreimage ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      Retry Preimage Registration
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyBackupJson()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#050608]/80 px-2.5 py-1.5 font-mono text-[11px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                    >
+                      {copiedBackup ? (
+                        <Check className="h-3 w-3 text-[#2EE59D]" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedBackup ? 'Copied JSON' : 'Copy Backup JSON'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDismissPendingCommit}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[11px] text-[#8F98AD] transition-colors hover:border-white/[0.22] hover:text-[#F5F2EB]"
+                    >
+                      <X className="h-3 w-3" />
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-[#C5CCD9]">
+                  Your strategy hash and secret salt are safely preserved in local storage for this wallet so your Round #{pendingCommit.epochId} slot is never lost.
+                  {pendingCommit.lastError ? ` Last error: ${pendingCommit.lastError}` : ''}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#050608]/80 px-3 py-2 font-mono text-[11px]">
+                  <span className="truncate text-[#C5CCD9]">
+                    hash: {truncateHash(pendingCommit.commitmentHash, 14, 12)} · {pendingCommit.asset}
+                  </span>
+                  <a
+                    href={`${explorerBase}/tx/${pendingCommit.txHash}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[#FFD166] hover:text-[#F5A623]"
+                  >
+                    View Tx
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Celebratory Molten-Amber Confirmation Banner + 1-Click Jump to Next Round Queue */}
+          <AnimatePresence>
+            {commitReceipt && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="radema-card-amber rounded-xl p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[#FFD166]">
+                    <CheckCircle2 className="h-4 w-4 text-[#2EE59D]" />
+                    Agent Locked for Round #{commitReceipt.epochId} ({commitReceipt.asset})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenNextRound}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105"
+                  >
+                    View Your Agent in Next Round
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#050608]/80 px-3 py-2 font-mono text-[11px]">
+                  <span className="truncate text-[#C5CCD9]">
+                    Commitment: {truncateHash(commitReceipt.commitmentHash, 14, 12)}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyHash(commitReceipt.commitmentHash)}
+                      className="inline-flex items-center gap-1 text-[#FFD166] hover:text-[#F5A623]"
+                    >
+                      {copiedHash ? <Check className="h-3 w-3 text-[#2EE59D]" /> : <Copy className="h-3 w-3" />}
+                      {copiedHash ? 'Copied' : 'Copy'}
+                    </button>
+                    <a
+                      href={`${explorerBase}/tx/${commitReceipt.txHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#C5CCD9] hover:text-[#FFD166]"
+                    >
+                      Tx
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.section>
+
+        {/* Right Column: Step 2 Results Panel */}
+        <motion.section
+          variants={PANEL_VARIANTS}
+          className="radema-card-amber flex flex-col gap-5 rounded-2xl p-5 sm:p-6 xl:col-span-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/[0.06] pb-4">
+            <div>
+              <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
+                6-Hour Test Results
+              </h2>
+              <p className="mt-0.5 text-xs text-[#8F98AD]">
+                Simulated on live Hyperliquid {asset} 1m prices with fees &amp; funding.
+              </p>
+            </div>
+            <span className="inline-flex items-center rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[10px] font-medium text-[#FFD166]">
+              6h Backtest Preview · Not Scored
+            </span>
+          </div>
+
+          <DiagnosticEquitySvg preview={preview} isRunning={isPreviewing} />
+
+          {previewError && (
+            <div className="flex items-center gap-2 rounded-lg border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-3 py-2 font-mono text-[11px] text-[#FF4D6D]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{previewError}</span>
+            </div>
+          )}
+
+          {/* Clean 4 Primary Metrics */}
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              {
+                label: '6h Return',
+                value: preview ? formatSignedPct(preview.metrics.netReturnPct, 2) : '—',
+                tone:
+                  preview && preview.metrics.netReturnPct > 0
+                    ? 'text-[#2EE59D]'
+                    : preview && preview.metrics.netReturnPct < 0
+                      ? 'text-[#FF4D6D]'
+                      : 'text-[#F5F2EB]',
+              },
+              {
+                label: 'Max Drawdown',
+                value: preview ? `-${(preview.metrics.maxDrawdown * 100).toFixed(2)}%` : '—',
+                tone:
+                  preview && preview.metrics.maxDrawdown > 0.08
+                    ? 'text-[#FF4D6D]'
+                    : 'text-[#F5F2EB]',
+              },
+              {
+                label: 'Sharpe',
+                value: preview ? preview.metrics.epochSharpe.toFixed(2) : '—',
+                tone:
+                  preview && preview.metrics.epochSharpe >= 0.5
+                    ? 'text-[#2EE59D]'
+                    : 'text-[#F5F2EB]',
+              },
+              {
+                label: 'Consistency',
+                value: preview ? `${preview.metrics.subWinPos} / 4 windows` : '—',
+                tone:
+                  preview && preview.metrics.subWinPos >= 3 ? 'text-[#2EE59D]' : 'text-[#F5F2EB]',
+              },
+            ].map((metric) => (
+              <div
+                key={metric.label}
+                className="rounded-xl border border-white/[0.07] bg-[#050608]/75 px-4 py-3.5"
+              >
+                <div className="text-[11px] text-[#8F98AD]">{metric.label}</div>
+                <div className={`mt-1.5 font-mono text-lg font-semibold tabular-nums ${metric.tone}`}>
+                  {metric.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Qualification Readiness + Collapsible Technical Details */}
+          <div className="mt-auto flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#050608]/65 px-4 py-3 text-xs">
+              <span className="text-[#9FA8BE]">
+                Arena Readiness:{' '}
+                {preview ? (
+                  <strong className={preview.metrics.passedGate ? 'text-[#2EE59D]' : 'text-[#FFD166]'}>
+                    {preview.metrics.passedGate ? 'Passes Quality Gate' : 'Below Quality Gate'}
+                  </strong>
+                ) : (
+                  <strong className="text-[#8F98AD]">Pending</strong>
+                )}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setShowMoreStats((prev) => !prev)}
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8F98AD] transition-colors hover:text-[#F5F2EB]"
+              >
+                {showMoreStats ? 'Hide details' : 'More details'}
+                {showMoreStats ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </button>
+            </div>
+
+            <AnimatePresence initial={false}>
+              {showMoreStats && (
+                <motion.div
+                  key="more-diagnostic-details"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2, ease: RADEMA_EASE }}
+                  className="overflow-hidden"
+                >
+                  <div className="grid grid-cols-3 gap-2 rounded-xl border border-white/[0.06] bg-[#050608]/65 p-3 font-mono text-[11px] tabular-nums">
+                    <div>
+                      <div className="text-[10px] text-[#8F98AD]">Ann. Sharpe</div>
+                      <div className="mt-0.5 text-[#F5F2EB]">
+                        {preview ? preview.metrics.annualizedSharpe.toFixed(2) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#8F98AD]">t-Stat</div>
+                      <div className="mt-0.5 text-[#F5F2EB]">
+                        {preview ? preview.metrics.tStat.toFixed(2) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#8F98AD]">Turnover</div>
+                      <div className="mt-0.5 text-[#F5F2EB]">
+                        {preview ? `${preview.metrics.totalTurnover.toFixed(2)}×` : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#8F98AD]">Active Bars</div>
+                      <div className="mt-0.5 text-[#F5F2EB]">
+                        {preview ? preview.metrics.activeBars : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#8F98AD]">Stop Triggers</div>
+                      <div className="mt-0.5 text-[#F5F2EB]">
+                        {preview ? preview.metrics.stopLossTriggers : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#8F98AD]">Formula Size</div>
+                      <div className="mt-0.5 text-[#F5F2EB]">
+                        {effectiveNodes}/{DSL_MAX_NODES} · d{effectiveDepth}/{DSL_MAX_DEPTH}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </motion.section>
+      </div>
+    </motion.div>
+  );
+}

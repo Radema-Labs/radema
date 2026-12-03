@@ -1,0 +1,1290 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { motion } from 'framer-motion';
+import {
+  useAccount,
+  useChainId,
+  usePublicClient,
+  useSwitchChain,
+  useWriteContract,
+} from 'wagmi';
+import { formatEther, formatUnits, isAddress, parseUnits, type Address } from 'viem';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Award,
+  CheckCircle2,
+  Clock,
+  Coins,
+  ExternalLink,
+  Loader2,
+  LockOpen,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trophy,
+  Wallet,
+} from 'lucide-react';
+import type { TerminalSlotContext } from '@/components/TerminalShell';
+import type { VaultClaimsApiResponse } from '@/lib/api-types';
+import type { EpochProofPayoutEntry } from '@/lib/repo/types';
+import { ERC20_ABI, RADEMA_VAULT_ABI } from '@/lib/vault-abi';
+import { getActiveChain, getExplorerUrl } from '@/lib/chains';
+import { formatCountdown, formatHypeWei, truncateAddress } from '@/lib/format';
+import { NAV_PILL_SPRING, PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS, RADEMA_EASE } from '@/lib/motion';
+import { useTxToast } from '@/components/TxToastProvider';
+
+type StakeMode = 'stake' | 'unstake';
+
+interface ClaimableEpochRow {
+  epochId: number;
+  amountWei: string;
+  proof: `0x${string}`[];
+  entry: EpochProofPayoutEntry;
+  claimedOnChain: boolean;
+  claimStatusUnknown: boolean;
+}
+
+interface LiveWalletReads {
+  wallet: Address;
+  rdmaWalletBalanceWei: bigint;
+  rdmaAllowanceWei: bigint;
+  stakedBalanceWei: bigint;
+  weightedEntryTimeSec: number;
+  maturityBps: number;
+  totalStakedWei: bigint;
+}
+
+const DWELL_MATURITY_SEC = 14_400; // 4h linear hold loyalty ramp
+const UNLOCK_THRESHOLD_RDMA = 10_000;
+const UNLOCK_THRESHOLD_WEI = 10_000n * 10n ** 18n;
+const CLAIMS_MULTICALL_CHUNK = 100;
+
+function safeBigInt(val: string | undefined | null): bigint {
+  if (!val) return 0n;
+  try {
+    return BigInt(val);
+  } catch {
+    return 0n;
+  }
+}
+
+function formatTokenAmount(weiStr: string | undefined | null, maxDecimals = 2): string {
+  const wei = safeBigInt(weiStr);
+  if (wei === 0n) return '0';
+  const num = Number(formatEther(wei));
+  if (!Number.isFinite(num)) return '0';
+  if (num >= 1_000_000) {
+    return `${(num / 1_000_000).toLocaleString('en-US', { maximumFractionDigits: 2 })}M`;
+  }
+  if (num >= 1_000) {
+    return num.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  }
+  return num.toLocaleString('en-US', { maximumFractionDigits: maxDecimals });
+}
+
+function formatInputFromWei(wei: bigint): string {
+  if (wei <= 0n) return '';
+  const str = formatUnits(wei, 18);
+  const [intPart, fracPart] = str.split('.');
+  if (!fracPart) return intPart ?? '0';
+  const trimmedFrac = fracPart.slice(0, 6).replace(/0+$/, '');
+  return trimmedFrac.length > 0 ? `${intPart}.${trimmedFrac}` : (intPart ?? '0');
+}
+
+function formatExactFromWei(wei: bigint): string {
+  if (wei <= 0n) return '0';
+  const str = formatUnits(wei, 18);
+  if (!str.includes('.')) return str;
+  const trimmed = str.replace(/0+$/, '').replace(/\.$/, '');
+  return trimmed.length > 0 ? trimmed : '0';
+}
+
+function parseInputToWei(raw: string): bigint | null {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (cleaned.length === 0) return 0n;
+  if (!/^\d*(\.\d{0,18})?$/.test(cleaned)) return null;
+  try {
+    return parseUnits(cleaned, 18);
+  } catch {
+    return null;
+  }
+}
+
+function getReadableError(err: unknown): string {
+  if (err instanceof Error) {
+    const shortMatch = err.message.match(/Details:\s*([^\n]+)/i);
+    if (shortMatch?.[1]) return shortMatch[1].trim().slice(0, 160);
+    return err.message.slice(0, 160);
+  }
+  return 'Transaction failed';
+}
+
+export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
+  const { arena, vault, isVaultLoading, refreshAll } = ctx;
+  const [mode, setMode] = useState<StakeMode>('stake');
+  const [amountInput, setAmountInput] = useState<string>('');
+  const [liveReads, setLiveReads] = useState<LiveWalletReads | null>(null);
+  const [isSubmittingTx, setIsSubmittingTx] = useState<boolean>(false);
+  const [claimingEpochId, setClaimingEpochId] = useState<number | 'all' | null>(null);
+  const [mounted, setMounted] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const readSeqRef = useRef<number>(0);
+
+  const activeChain = useMemo(() => getActiveChain(), []);
+  const explorerBase = useMemo(
+    () => (vault?.explorerUrl ?? getExplorerUrl()).replace(/\/$/, ''),
+    [vault?.explorerUrl],
+  );
+  const queryClient = useQueryClient();
+  const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: activeChain.id });
+  const { writeContractAsync } = useWriteContract();
+  const { switchChainAsync } = useSwitchChain();
+  const { pushToast, updateToast } = useTxToast();
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    setAmountInput('');
+  }, [address, mode]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const wrongChain = mounted && isConnected && chainId !== activeChain.id;
+  const vaultConfigured = Boolean(vault?.configured && vault.vaultAddress);
+  const stakeReady = Boolean(vaultConfigured && vault?.configLocked);
+
+  const teamTreasuryAddress: Address | null = useMemo(() => {
+    const raw = process.env.NEXT_PUBLIC_TEAM_TREASURY_ADDRESS?.trim();
+    return raw && isAddress(raw) ? raw : null;
+  }, []);
+
+  const montraTradeUrl = useMemo(() => {
+    if (vault?.rdmaTokenAddress) {
+      return `https://montramarkets.xyz/token/${vault.rdmaTokenAddress}`;
+    }
+    return 'https://montramarkets.xyz';
+  }, [vault?.rdmaTokenAddress]);
+
+  const refreshLiveWalletReads = useCallback(async () => {
+    const seq = (readSeqRef.current += 1);
+    if (!publicClient || !vault?.configured || !vault.vaultAddress || !address) {
+      setLiveReads(null);
+      return;
+    }
+    const vaultAddr = vault.vaultAddress;
+    const tokenAddr = vault.rdmaTokenAddress;
+    try {
+      const [dwellResult, totalStakedOnChain, walletBal, allowance] = await Promise.all([
+        publicClient.readContract({
+          address: vaultAddr,
+          abi: RADEMA_VAULT_ABI,
+          functionName: 'currentDwellProgress',
+          args: [address],
+        }),
+        publicClient.readContract({
+          address: vaultAddr,
+          abi: RADEMA_VAULT_ABI,
+          functionName: 'totalStaked',
+        }),
+        tokenAddr
+          ? publicClient
+              .readContract({
+                address: tokenAddr,
+                abi: ERC20_ABI,
+                functionName: 'balanceOf',
+                args: [address],
+              })
+              .catch(() => 0n)
+          : Promise.resolve(0n),
+        tokenAddr
+          ? publicClient
+              .readContract({
+                address: tokenAddr,
+                abi: ERC20_ABI,
+                functionName: 'allowance',
+                args: [address, vaultAddr],
+              })
+              .catch(() => 0n)
+          : Promise.resolve(0n),
+      ]);
+
+      if (seq !== readSeqRef.current) return;
+      const [stakedBal, weightedEntryTime, maturityBps] = dwellResult;
+      setLiveReads({
+        wallet: address,
+        rdmaWalletBalanceWei: BigInt(walletBal),
+        rdmaAllowanceWei: BigInt(allowance),
+        stakedBalanceWei: BigInt(stakedBal),
+        weightedEntryTimeSec: Number(weightedEntryTime),
+        maturityBps: Number(maturityBps),
+        totalStakedWei: BigInt(totalStakedOnChain),
+      });
+    } catch {
+      // Fall back silently to /api/vault snapshot if direct RPC read fails transiently
+    }
+  }, [address, publicClient, vault?.configured, vault?.rdmaTokenAddress, vault?.vaultAddress]);
+
+  useEffect(() => {
+    setLiveReads(null);
+    void refreshLiveWalletReads();
+  }, [refreshLiveWalletReads]);
+
+  const activeLiveReads =
+    liveReads && address && liveReads.wallet.toLowerCase() === address.toLowerCase()
+      ? liveReads
+      : null;
+
+  const userWalletBalanceWei = activeLiveReads
+    ? activeLiveReads.rdmaWalletBalanceWei
+    : safeBigInt(vault?.user?.rdmaWalletBalanceWei);
+  const userStakedWei = activeLiveReads
+    ? activeLiveReads.stakedBalanceWei
+    : safeBigInt(vault?.user?.stakedBalanceWei);
+  const userAllowanceWei = activeLiveReads
+    ? activeLiveReads.rdmaAllowanceWei
+    : safeBigInt(vault?.user?.rdmaAllowanceWei);
+  const userWeightedEntryTimeSec = activeLiveReads
+    ? activeLiveReads.weightedEntryTimeSec
+    : (vault?.user?.weightedEntryTimeSec ?? 0);
+  const userMaturityBps = activeLiveReads
+    ? activeLiveReads.maturityBps
+    : (vault?.user?.maturityBps ?? 0);
+  const totalStakedWei = activeLiveReads
+    ? activeLiveReads.totalStakedWei
+    : safeBigInt(vault?.totalStakedWei);
+  const availableReserveWei = safeBigInt(vault?.availableReserveWei);
+  const ewmrReleasableWei =
+    vault?.ewmrReleasableWei !== undefined
+      ? safeBigInt(vault.ewmrReleasableWei)
+      : (availableReserveWei * 1_000n) / 10_000n;
+  const jackpotEstimateWei = (ewmrReleasableWei * 1_500n) / 10_000n;
+
+  // Live 1-second interpolated hold loyalty progress
+  const liveMaturityPct = useMemo(() => {
+    if (userStakedWei === 0n) return 0;
+    if (mounted && userWeightedEntryTimeSec > 0) {
+      const nowSec = Math.floor(nowMs / 1000);
+      const elapsed = Math.max(0, nowSec - userWeightedEntryTimeSec);
+      const clamped = Math.min(DWELL_MATURITY_SEC, elapsed);
+      return (clamped / DWELL_MATURITY_SEC) * 100;
+    }
+    return Math.min(100, Math.max(0, userMaturityBps / 100));
+  }, [mounted, nowMs, userMaturityBps, userStakedWei, userWeightedEntryTimeSec]);
+
+  const remainingDwellMs = useMemo(() => {
+    if (!mounted || userStakedWei === 0n || userWeightedEntryTimeSec <= 0) {
+      return 0;
+    }
+    const targetMs = (userWeightedEntryTimeSec + DWELL_MATURITY_SEC) * 1000;
+    return Math.max(0, targetMs - nowMs);
+  }, [mounted, nowMs, userStakedWei, userWeightedEntryTimeSec]);
+
+  // Jackpot win probability estimate
+  const estimatedWinProbPct = useMemo(() => {
+    if (userStakedWei === 0n || totalStakedWei === 0n) return 0;
+    const maturityScaled = BigInt(Math.round(liveMaturityPct * 100));
+    const effectiveUserWeight = (userStakedWei * maturityScaled) / 10_000n;
+    if (effectiveUserWeight === 0n) return 0;
+    const denom = totalStakedWei > effectiveUserWeight ? totalStakedWei : effectiveUserWeight;
+    const bps = Number((effectiveUserWeight * 10_000n) / denom);
+    return Math.min(100, bps / 100);
+  }, [liveMaturityPct, totalStakedWei, userStakedWei]);
+
+  const epochEndMs =
+    vault && vault.configured && vault.epochEndSec > 0
+      ? vault.epochEndSec * 1000
+      : arena?.epochEndMs ?? null;
+
+  const countdownLabel =
+    mounted && epochEndMs && epochEndMs > 0 ? formatCountdown(epochEndMs - nowMs) : '--:--:--';
+
+  const claimableQuery = useQuery<ClaimableEpochRow[]>({
+    queryKey: [
+      'radema-claimable-epochs',
+      address ?? 'none',
+      vault?.vaultAddress ?? 'unconfigured',
+      vault?.lastFinalizedEpoch ?? 0,
+    ],
+    enabled: Boolean(address),
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      if (!address) return [];
+      const res = await fetch(
+        `/api/vault/claims?wallet=${encodeURIComponent(address)}`,
+        { cache: 'no-store' },
+      );
+      if (!res.ok) {
+        throw new Error(`Failed to load claims (HTTP ${res.status})`);
+      }
+      const data = (await res.json()) as VaultClaimsApiResponse;
+      const claims = (data.claims ?? []).filter((c) => safeBigInt(c.amountWei) > 0n);
+      if (claims.length === 0) return [];
+
+      const statusByEpoch = new Map<number, { claimed: boolean; unknown: boolean }>();
+      if (vault?.vaultAddress && publicClient) {
+        const vaultAddr = vault.vaultAddress;
+        for (let i = 0; i < claims.length; i += CLAIMS_MULTICALL_CHUNK) {
+          const chunk = claims.slice(i, i + CLAIMS_MULTICALL_CHUNK);
+          try {
+            const results = await publicClient.multicall({
+              contracts: chunk.map((item) => ({
+                address: vaultAddr,
+                abi: RADEMA_VAULT_ABI,
+                functionName: 'claimed' as const,
+                args: [BigInt(item.epochId), address] as const,
+              })),
+              allowFailure: true,
+            });
+            for (let j = 0; j < chunk.length; j += 1) {
+              const item = chunk[j]!;
+              const outcome = results[j];
+              if (outcome && outcome.status === 'success') {
+                statusByEpoch.set(item.epochId, {
+                  claimed: Boolean(outcome.result),
+                  unknown: false,
+                });
+              } else {
+                statusByEpoch.set(item.epochId, { claimed: false, unknown: true });
+              }
+            }
+          } catch {
+            // Fall back to direct per-epoch reads before marking status unknown.
+            await Promise.all(
+              chunk.map(async (item) => {
+                try {
+                  const isClaimed = await publicClient.readContract({
+                    address: vaultAddr,
+                    abi: RADEMA_VAULT_ABI,
+                    functionName: 'claimed',
+                    args: [BigInt(item.epochId), address],
+                  });
+                  statusByEpoch.set(item.epochId, {
+                    claimed: Boolean(isClaimed),
+                    unknown: false,
+                  });
+                } catch {
+                  statusByEpoch.set(item.epochId, { claimed: false, unknown: true });
+                }
+              }),
+            );
+          }
+        }
+      } else if (vault?.vaultAddress) {
+        for (const item of claims) {
+          statusByEpoch.set(item.epochId, { claimed: false, unknown: true });
+        }
+      }
+
+      return claims.map((item): ClaimableEpochRow => {
+        const st = statusByEpoch.get(item.epochId);
+        return {
+          epochId: item.epochId,
+          amountWei: item.amountWei,
+          proof: item.proof,
+          entry: item.entry,
+          claimedOnChain: st ? st.claimed : false,
+          claimStatusUnknown: st ? st.unknown : false,
+        };
+      });
+    },
+  });
+
+  const claimRows = claimableQuery.data ?? [];
+  const unclaimedRows = useMemo(
+    () => claimRows.filter((row) => !row.claimedOnChain && !row.claimStatusUnknown),
+    [claimRows],
+  );
+  const totalClaimableWei = useMemo(
+    () => unclaimedRows.reduce((acc, row) => acc + safeBigInt(row.amountWei), 0n),
+    [unclaimedRows],
+  );
+
+  const activeMaxWei = mode === 'stake' ? userWalletBalanceWei : userStakedWei;
+  const effectiveAmountWei = useMemo(() => parseInputToWei(amountInput), [amountInput]);
+  const amountTooHigh = effectiveAmountWei !== null && effectiveAmountWei > activeMaxWei;
+  const needsApproval =
+    mode === 'stake' &&
+    effectiveAmountWei !== null &&
+    effectiveAmountWei > 0n &&
+    effectiveAmountWei > userAllowanceWei;
+
+  const handleQuickPct = (pct: number) => {
+    if (activeMaxWei === 0n) {
+      setAmountInput('0');
+      return;
+    }
+    if (pct === 100) {
+      setAmountInput(formatExactFromWei(activeMaxWei));
+      return;
+    }
+    const val = (activeMaxWei * BigInt(pct)) / 100n;
+    setAmountInput(formatInputFromWei(val));
+  };
+
+  const ensureCorrectChain = async (): Promise<boolean> => {
+    if (!wrongChain) return true;
+    try {
+      await switchChainAsync({ chainId: activeChain.id });
+      return true;
+    } catch (err) {
+      pushToast({
+        status: 'error',
+        title: `Switch to ${activeChain.name} Failed`,
+        description: getReadableError(err),
+      });
+      return false;
+    }
+  };
+
+  const handleStakeOrUnstake = async () => {
+    if (!vaultConfigured || !vault?.vaultAddress) return;
+    if (mode === 'stake' && !stakeReady) {
+      pushToast({
+        status: 'error',
+        title: 'Vault Setup Pending',
+        description: 'Staking opens once RademaVault finishes locking its Montra $RDMA token config.',
+      });
+      return;
+    }
+    if (!isConnected || !address) {
+      pushToast({
+        status: 'error',
+        title: 'Wallet Required',
+        description: 'Connect your wallet in the top bar to stake or unstake $RDMA.',
+      });
+      return;
+    }
+    if (!publicClient) {
+      pushToast({
+        status: 'error',
+        title: 'Connecting to Elysium',
+        description: 'Wait a moment for the network client to finish initializing.',
+      });
+      return;
+    }
+    const wasWrongChain = wrongChain;
+    if (!(await ensureCorrectChain())) return;
+    if (wasWrongChain && (effectiveAmountWei === null || effectiveAmountWei <= 0n)) {
+      return;
+    }
+
+    if (effectiveAmountWei === null || effectiveAmountWei <= 0n) {
+      pushToast({
+        status: 'error',
+        title: 'Enter a Valid Amount',
+        description: 'Specify a positive $RDMA amount to continue.',
+      });
+      return;
+    }
+    if (amountTooHigh) {
+      pushToast({
+        status: 'error',
+        title: mode === 'stake' ? 'Insufficient $RDMA Balance' : 'Insufficient Staked Balance',
+        description: 'Entered amount exceeds your available balance.',
+      });
+      return;
+    }
+
+    setIsSubmittingTx(true);
+
+    if (needsApproval) {
+      if (!vault.rdmaTokenAddress) {
+        setIsSubmittingTx(false);
+        pushToast({
+          status: 'error',
+          title: '$RDMA Token Not Configured',
+          description: 'RademaVault has not locked its Montra $RDMA token address yet.',
+        });
+        return;
+      }
+
+      const toastId = pushToast({
+        status: 'pending',
+        title: 'Approving $RDMA Spend',
+        description: 'Confirm ERC-20 approval in your wallet so RademaVault can stake your $RDMA.',
+      });
+      try {
+        const txHash = await writeContractAsync({
+          address: vault.rdmaTokenAddress,
+          abi: ERC20_ABI,
+          functionName: 'approve',
+          args: [vault.vaultAddress, effectiveAmountWei],
+          chainId: activeChain.id,
+        });
+        updateToast(toastId, {
+          status: 'pending',
+          title: 'Awaiting Approval Confirmation',
+          txHash,
+        });
+        if (publicClient) {
+          const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+          if (receipt.status !== 'success') throw new Error('Approval transaction reverted');
+        }
+        await refreshLiveWalletReads();
+        updateToast(toastId, {
+          status: 'confirmed',
+          title: '$RDMA Approved',
+          description: 'Allowance confirmed on Elysium. Click Stake $RDMA to complete.',
+          txHash,
+        });
+        refreshAll();
+      } catch (err) {
+        updateToast(toastId, {
+          status: 'error',
+          title: '$RDMA Approval Failed',
+          description: getReadableError(err),
+        });
+      } finally {
+        setIsSubmittingTx(false);
+      }
+      return;
+    }
+
+    const fnName = mode === 'stake' ? 'stake' : 'unstake';
+    const toastId = pushToast({
+      status: 'pending',
+      title: mode === 'stake' ? 'Staking $RDMA' : 'Unstaking $RDMA (Zero Lockup)',
+      description: `Confirm RademaVault.${fnName}() in your wallet.`,
+    });
+
+    try {
+      const txHash = await writeContractAsync({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: fnName,
+        args: [effectiveAmountWei],
+        chainId: activeChain.id,
+      });
+      updateToast(toastId, {
+        status: 'pending',
+        title: mode === 'stake' ? 'Confirming Stake on Elysium' : 'Confirming Unstake on Elysium',
+        txHash,
+      });
+      if (publicClient) {
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+        if (receipt.status !== 'success') throw new Error(`Transaction ${fnName} reverted`);
+      }
+      await refreshLiveWalletReads();
+      updateToast(toastId, {
+        status: 'confirmed',
+        title: mode === 'stake' ? '$RDMA Staked Successfully' : '$RDMA Returned to Wallet',
+        description: `${formatTokenAmount(effectiveAmountWei.toString(), 4)} $RDMA ${mode === 'stake' ? 'now earning HYPE yield & Jackpot entries' : 'unstaked immediately'}.`,
+        txHash,
+      });
+      setAmountInput('');
+      refreshAll();
+    } catch (err) {
+      updateToast(toastId, {
+        status: 'error',
+        title: mode === 'stake' ? 'Stake Failed' : 'Unstake Failed',
+        description: getReadableError(err),
+      });
+    } finally {
+      setIsSubmittingTx(false);
+    }
+  };
+
+  const handleClaimSingle = async (row: ClaimableEpochRow) => {
+    if (!vaultConfigured || !vault?.vaultAddress || !address) return;
+    if (!publicClient) {
+      pushToast({
+        status: 'error',
+        title: 'Connecting to Elysium',
+        description: 'Wait a moment for the network client to finish initializing.',
+      });
+      return;
+    }
+    if (!(await ensureCorrectChain())) return;
+
+    setClaimingEpochId(row.epochId);
+    const toastId = pushToast({
+      status: 'pending',
+      title: `Claiming Round #${row.epochId} HYPE`,
+      description: `Submit Merkle proof for ${formatHypeWei(row.amountWei, 4)} HYPE.`,
+    });
+
+    try {
+      const txHash = await writeContractAsync({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'claimEpochReward',
+        args: [BigInt(row.epochId), BigInt(row.amountWei), row.proof],
+        chainId: activeChain.id,
+      });
+      updateToast(toastId, {
+        status: 'pending',
+        title: `Confirming Round #${row.epochId} Claim`,
+        txHash,
+      });
+      if (publicClient) {
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+        if (receipt.status !== 'success') throw new Error('claimEpochReward transaction reverted');
+      }
+      updateToast(toastId, {
+        status: 'confirmed',
+        title: `Claimed ${formatHypeWei(row.amountWei, 4)} HYPE`,
+        description: `Round #${row.epochId} reward sent directly to your wallet.`,
+        txHash,
+      });
+      refreshAll();
+      void queryClient.invalidateQueries({ queryKey: ['radema-claimable-epochs'] });
+    } catch (err) {
+      updateToast(toastId, {
+        status: 'error',
+        title: `Claim Round #${row.epochId} Failed`,
+        description: getReadableError(err),
+      });
+    } finally {
+      setClaimingEpochId(null);
+    }
+  };
+
+  const handleClaimAll = async () => {
+    if (!vaultConfigured || !vault?.vaultAddress || !address || unclaimedRows.length === 0) return;
+    if (!publicClient) {
+      pushToast({
+        status: 'error',
+        title: 'Connecting to Elysium',
+        description: 'Wait a moment for the network client to finish initializing.',
+      });
+      return;
+    }
+    if (unclaimedRows.length === 1) {
+      await handleClaimSingle(unclaimedRows[0]!);
+      return;
+    }
+    if (!(await ensureCorrectChain())) return;
+
+    setClaimingEpochId('all');
+    const toastId = pushToast({
+      status: 'pending',
+      title: `Claiming ${unclaimedRows.length} Rounds`,
+      description: `Claiming ${formatHypeWei(totalClaimableWei.toString(), 4)} HYPE in one transaction.`,
+    });
+
+    try {
+      const txHash = await writeContractAsync({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'claimEpochRewards',
+        args: [
+          unclaimedRows.map((r) => BigInt(r.epochId)),
+          unclaimedRows.map((r) => BigInt(r.amountWei)),
+          unclaimedRows.map((r) => r.proof),
+        ],
+        chainId: activeChain.id,
+      });
+      updateToast(toastId, {
+        status: 'pending',
+        title: 'Confirming Batch HYPE Claim',
+        txHash,
+      });
+      if (publicClient) {
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+        if (receipt.status !== 'success') throw new Error('claimEpochRewards transaction reverted');
+      }
+      updateToast(toastId, {
+        status: 'confirmed',
+        title: `Claimed ${formatHypeWei(totalClaimableWei.toString(), 4)} HYPE`,
+        description: `${unclaimedRows.length} rounds settled in a single transaction.`,
+        txHash,
+      });
+      refreshAll();
+      void queryClient.invalidateQueries({ queryKey: ['radema-claimable-epochs'] });
+    } catch (err) {
+      updateToast(toastId, {
+        status: 'error',
+        title: 'Batch Claim Failed',
+        description: getReadableError(err),
+      });
+    } finally {
+      setClaimingEpochId(null);
+    }
+  };
+
+  const unlockProgressPct = Math.min(
+    100,
+    Number((userStakedWei * 100n) / UNLOCK_THRESHOLD_WEI),
+  );
+  const isUnlocked = activeLiveReads
+    ? activeLiveReads.stakedBalanceWei >= UNLOCK_THRESHOLD_WEI
+    : Boolean(vault?.user?.unlocked || userStakedWei >= UNLOCK_THRESHOLD_WEI);
+
+  return (
+    <motion.div
+      variants={PANEL_CONTAINER_VARIANTS}
+      initial="hidden"
+      animate="visible"
+      className="flex flex-col gap-6"
+    >
+      {/* Clean 1-Line Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#F5F2EB]">
+            Earn Native HYPE
+          </h1>
+          <p className="mt-1 text-sm text-[#8F98AD]">
+            Stake $RDMA to share 70% of Montra trading fees every 30 minutes, plus automatic entry into the HYPE Jackpot.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-3 py-1 font-mono text-[10.5px] font-medium text-[#2EE59D]">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Immutable Vault · Zero Owner Sweep
+          </span>
+
+          <a
+            href={montraTradeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5A623]/45 bg-[#F5A623]/15 px-3.5 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/80 hover:bg-[#F5A623]/25"
+          >
+            Trade $RDMA on Montra
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </div>
+
+      {/* Fee Split Transparency + Safe Vault Reserve Overview */}
+      <motion.section
+        variants={PANEL_VARIANTS}
+        className="radema-card-amber rounded-2xl p-5 sm:p-6"
+      >
+        <div className="rounded-xl border border-white/[0.06] bg-[#050608]/75 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-[#FFD166]">
+              70% Reward Vault (Immutable)
+            </span>
+            <span className="text-[#8F98AD]">
+              30% Team &amp; Compute Treasury
+            </span>
+          </div>
+
+          <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full border border-white/[0.08] bg-[#0B0D12]">
+            <div
+              className="h-full bg-gradient-to-r from-[#D9880F] via-[#F5A623] to-[#FFD166]"
+              style={{ width: '70%' }}
+            />
+            <div className="h-full border-l border-[#050608] bg-white/[0.14]" style={{ width: '30%' }} />
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-[11px]">
+            {[
+              { label: 'Reward Vault (70%)', addr: vault?.vaultAddress },
+              { label: 'Montra FeeSplitter', addr: vault?.splitterAddress },
+              { label: '$RDMA Token', addr: vault?.rdmaTokenAddress },
+              ...(teamTreasuryAddress
+                ? [{ label: 'Team Treasury (30%)', addr: teamTreasuryAddress }]
+                : []),
+            ].map((item) =>
+              item.addr ? (
+                <a
+                  key={item.label}
+                  href={`${explorerBase}/address/${item.addr}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[#C5CCD9] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
+                >
+                  <span className="text-[10px] text-[#8F98AD]">{item.label}:</span>
+                  <span className="tabular-nums">{truncateAddress(item.addr)}</span>
+                  <ExternalLink className="h-3 w-3 text-[#F5A623]" />
+                </a>
+              ) : (
+                <span
+                  key={item.label}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1 text-[#8F98AD]"
+                >
+                  <span className="text-[10px]">{item.label}:</span>
+                  <span className="text-[10px]">Awaiting Launch</span>
+                </span>
+              ),
+            )}
+          </div>
+        </div>
+
+        {/* Clean 4-Card Vault Numbers */}
+        {isVaultLoading ? (
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="radema-shimmer h-[84px] rounded-xl border border-white/[0.05]" />
+            ))}
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+              <div className="text-[11px] text-[#8F98AD]">Vault HYPE Balance</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
+                {vaultConfigured ? `${formatHypeWei(vault?.vaultBalanceWei, 3)} HYPE` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#8F98AD]">
+                Unclaimed: {vaultConfigured ? `${formatHypeWei(vault?.totalUnclaimedAllocatedWei, 3)} HYPE` : '—'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#F5A623]/25 bg-[#F5A623]/[0.06] px-4 py-3.5">
+              <div className="text-[11px] text-[#FFD166]">Next Round Pool (10%)</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
+                {vaultConfigured ? `${formatHypeWei(ewmrReleasableWei.toString(), 3)} HYPE` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#9FA8BE]">
+                10% released per 30m round · 15% on-chain cap
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+              <div className="text-[11px] text-[#8F98AD]">Pending Montra Fees</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#2EE59D]">
+                {vaultConfigured ? `${formatHypeWei(vault?.pendingMontraFeesWei, 4)} HYPE` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#8F98AD]">Ready to stream into vault</div>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+              <div className="text-[11px] text-[#8F98AD]">Total Staked $RDMA</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
+                {vaultConfigured ? `${formatTokenAmount(totalStakedWei.toString())} $RDMA` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#8F98AD]">Zero lockup · Unstake anytime</div>
+            </div>
+          </div>
+        )}
+      </motion.section>
+
+      {/* Main Two-Column Console */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Left Column: Stake / Unstake $RDMA */}
+        <motion.section
+          variants={PANEL_VARIANTS}
+          className="radema-card flex flex-col gap-5 rounded-2xl p-5 sm:p-6 xl:col-span-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#F5F2EB]">
+                Stake / Unstake $RDMA
+              </h2>
+              <p className="mt-0.5 text-xs text-[#8F98AD]">
+                Non-custodial staking with zero lockup and instant withdrawals.
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl border border-white/[0.08] bg-[#050608]/85 p-1">
+              {(['stake', 'unstake'] as const).map((tab) => {
+                const active = mode === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => {
+                      setMode(tab);
+                      setAmountInput('');
+                    }}
+                    className={`relative rounded-lg px-4 py-1.5 font-display text-xs font-semibold capitalize transition-colors ${
+                      active ? 'text-[#050608]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="vault-stake-mode"
+                        transition={NAV_PILL_SPRING}
+                        className="absolute inset-0 rounded-lg bg-gradient-to-b from-[#FFD166] to-[#F5A623]"
+                      />
+                    )}
+                    <span className="relative z-10">{tab}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Wallet Balances */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/75 p-4">
+              <div className="flex items-center justify-between text-xs text-[#8F98AD]">
+                <span>Wallet $RDMA</span>
+                <Wallet className="h-3.5 w-3.5 text-[#8F98AD]" />
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
+                {mounted && isConnected && vaultConfigured
+                  ? formatTokenAmount(userWalletBalanceWei.toString(), 4)
+                  : '—'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#F5A623]/20 bg-[#F5A623]/[0.05] p-4">
+              <div className="flex items-center justify-between text-xs text-[#FFD166]">
+                <span>Your Staked $RDMA</span>
+                <Coins className="h-3.5 w-3.5 text-[#F5A623]" />
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
+                {mounted && isConnected && vaultConfigured
+                  ? formatTokenAmount(userStakedWei.toString(), 4)
+                  : '—'}
+              </div>
+            </div>
+          </div>
+
+          {/* Amount Input + Quick % Buttons */}
+          <div className="rounded-xl border border-white/[0.08] bg-[#050608]/85 p-4">
+            <div className="flex items-center justify-between text-xs text-[#8F98AD]">
+              <label htmlFor="vault-amount-input">
+                {mode === 'stake' ? 'Amount to Stake' : 'Amount to Unstake'}
+              </label>
+              <span className="font-mono tabular-nums">
+                Available:{' '}
+                <strong className="text-[#F5F2EB]">
+                  {mounted && isConnected && vaultConfigured
+                    ? formatTokenAmount(activeMaxWei.toString(), 4)
+                    : '0'}
+                </strong>
+              </span>
+            </div>
+
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                id="vault-amount-input"
+                type="text"
+                inputMode="decimal"
+                value={amountInput}
+                onChange={(e) => {
+                  setAmountInput(e.target.value);
+                }}
+                placeholder="0.00"
+                disabled={!mounted || !vaultConfigured || !isConnected || (mode === 'stake' && !stakeReady)}
+                className="w-full bg-transparent font-mono text-2xl font-semibold tabular-nums text-[#F5F2EB] placeholder:text-[#8F98AD]/35 focus:outline-none disabled:opacity-50"
+              />
+              <span className="shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-mono text-xs font-semibold text-[#FFD166]">
+                $RDMA
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              {[25, 50, 75, 100].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  disabled={!mounted || !vaultConfigured || !isConnected || activeMaxWei === 0n || (mode === 'stake' && !stakeReady)}
+                  onClick={() => handleQuickPct(pct)}
+                  className="rounded-lg border border-white/[0.08] bg-white/[0.03] py-1.5 font-mono text-[11px] font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {pct === 100 ? 'MAX' : `${pct}%`}
+                </button>
+              ))}
+            </div>
+
+            {amountTooHigh && (
+              <p className="mt-2 font-mono text-[11px] text-[#FF4D6D]">
+                Amount exceeds your available {mode === 'stake' ? '$RDMA wallet balance' : 'staked $RDMA'}.
+              </p>
+            )}
+          </div>
+
+          {/* Primary Action CTA (Preserves enabled Switch Chain behavior even with empty amount) */}
+          <button
+            type="button"
+            disabled={
+              !vaultConfigured ||
+              (mode === 'stake' && !stakeReady) ||
+              !mounted ||
+              !isConnected ||
+              isSubmittingTx ||
+              (!wrongChain &&
+                (amountTooHigh ||
+                  effectiveAmountWei === null ||
+                  effectiveAmountWei <= 0n))
+            }
+            onClick={() => void handleStakeOrUnstake()}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-3 font-display text-sm font-semibold tracking-wide text-[#050608] shadow-[0_10px_28px_-10px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+          >
+            {isSubmittingTx ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : mode === 'unstake' ? (
+              <LockOpen className="h-4 w-4" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            {!vaultConfigured
+              ? 'Vault Awaiting Launch'
+              : mode === 'stake' && !stakeReady
+                ? 'Awaiting Token Configuration'
+                : !mounted || !isConnected
+                  ? 'Connect Wallet in Top Bar'
+                  : wrongChain
+                    ? `Switch to ${activeChain.name}`
+                    : needsApproval
+                      ? 'Approve $RDMA'
+                      : mode === 'stake'
+                        ? 'Stake $RDMA'
+                        : 'Unstake $RDMA (Instant)'}
+          </button>
+
+          {/* Hold Loyalty Boost (0% -> 100% over 4h) */}
+          <div className="rounded-xl border border-white/[0.07] bg-[#050608]/75 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="h-3.5 w-3.5 text-[#F5A623]" />
+                <span className="text-xs font-medium text-[#F5F2EB]">
+                  Hold Loyalty Boost (0% → 100% over 4h)
+                </span>
+              </div>
+              <span className="font-mono text-xs font-semibold tabular-nums text-[#FFD166]">
+                {liveMaturityPct.toFixed(1)}%
+                {remainingDwellMs > 0 && userStakedWei > 0n && (
+                  <span className="ml-2 text-[10px] font-normal text-[#8F98AD]">
+                    ({formatCountdown(remainingDwellMs)} left)
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full border border-white/[0.06] bg-white/[0.05]">
+              <motion.div
+                className="h-full rounded-full bg-gradient-to-r from-[#D9880F] via-[#F5A623] to-[#FFD166]"
+                initial={false}
+                animate={{ width: `${Math.min(100, Math.max(0, liveMaturityPct))}%` }}
+                transition={{ duration: 0.45, ease: RADEMA_EASE }}
+              />
+            </div>
+
+            <p className="mt-2.5 text-xs leading-relaxed text-[#8F98AD]">
+              Your reward weight ramps smoothly to 100% over 4 hours of staking — prevents flash-staking while keeping withdrawals instant anytime.
+            </p>
+
+            {/* Live AI Signal Unlock Progress */}
+            <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs">
+              <span className="text-[#8F98AD]">Live AI Signal Weights Unlock</span>
+              {isUnlocked ? (
+                <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#2EE59D]">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Unlocked (≥ 10,000 $RDMA)
+                </span>
+              ) : (
+                <span className="font-mono tabular-nums text-[#FFD166]">
+                  {formatTokenAmount(userStakedWei.toString(), 0)} / {UNLOCK_THRESHOLD_RDMA.toLocaleString()} $RDMA ({unlockProgressPct}%)
+                </span>
+              )}
+            </div>
+          </div>
+        </motion.section>
+
+        {/* Right Column: HYPE Jackpot & Claimable HYPE Rewards */}
+        <div className="flex flex-col gap-6 xl:col-span-6">
+          {/* HYPE Jackpot Card */}
+          <motion.section
+            variants={PANEL_VARIANTS}
+            className="radema-card-amber rounded-2xl p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-[#F5A623]" />
+                  <h2 className="font-display text-base font-semibold text-[#F5F2EB]">
+                    HYPE Jackpot
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-[#8F98AD]">
+                  Every staked $RDMA automatically enters the 30-minute native HYPE draw (15% of round pool).
+                </p>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/30 bg-[#050608]/80 px-3 py-1.5 font-mono text-xs tabular-nums text-[#FFD166]">
+                <Clock className="h-3.5 w-3.5 text-[#F5A623]" />
+                {countdownLabel}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#F5A623]/25 bg-[#050608]/80 p-4">
+                <div className="text-xs text-[#8F98AD]">Est. Next Jackpot</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#FFD166]">
+                  {vaultConfigured ? `${formatHypeWei(jackpotEstimateWei.toString(), 4)} HYPE` : '—'}
+                </div>
+                <div className="mt-1 text-[11px] text-[#8F98AD]">
+                  Split 60% / 25% / 15% across 3 winners
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.08] bg-[#050608]/80 p-4">
+                <div className="text-xs text-[#8F98AD]">Your Estimated Win Odds</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#2EE59D]">
+                  {mounted && isConnected && vaultConfigured
+                    ? `${estimatedWinProbPct.toFixed(2)}%`
+                    : '0.00%'}
+                </div>
+                <div className="mt-1 text-[11px] text-[#8F98AD]">
+                  Verifiable on-chain blockhash draw
+                </div>
+              </div>
+            </div>
+          </motion.section>
+
+          {/* Claimable HYPE Rewards Table */}
+          <motion.section
+            variants={PANEL_VARIANTS}
+            className="radema-card flex flex-1 flex-col rounded-2xl p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Award className="h-4 w-4 text-[#F5A623]" />
+                  <h2 className="font-display text-base font-semibold text-[#F5F2EB]">
+                    Claimable HYPE Rewards
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-[#8F98AD]">
+                  Rewards from staking yield, Jackpot wins, and winning trading agents.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  !mounted ||
+                  !vaultConfigured ||
+                  !isConnected ||
+                  unclaimedRows.length === 0 ||
+                  claimingEpochId !== null
+                }
+                onClick={() => void handleClaimAll()}
+                className="inline-flex items-center gap-2 rounded-xl border border-[#2EE59D]/40 bg-[#2EE59D]/15 px-3.5 py-2 font-display text-xs font-semibold text-[#2EE59D] transition-all hover:bg-[#2EE59D]/25 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.03] disabled:text-[#8F98AD]"
+              >
+                {claimingEpochId === 'all' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Coins className="h-3.5 w-3.5" />
+                )}
+                Claim All ({unclaimedRows.length})
+                {totalClaimableWei > 0n && (
+                  <span className="font-mono tabular-nums">
+                    · {formatHypeWei(totalClaimableWei.toString(), 3)} HYPE
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className="mt-4 flex-1">
+              {!mounted || !isConnected ? (
+                <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/65 px-4 text-center">
+                  <Wallet className="h-5 w-5 text-[#F5A623]/75" />
+                  <p className="mt-2 font-display text-sm font-medium text-[#F5F2EB]">
+                    Connect Wallet to Check Your HYPE Rewards
+                  </p>
+                  <p className="mt-1 max-w-sm text-xs text-[#8F98AD]">
+                    Your staking yield, Jackpot wins, and winning agent payouts load automatically after each round.
+                  </p>
+                </div>
+              ) : claimableQuery.isLoading ? (
+                <div className="flex flex-col gap-2.5">
+                  <div className="radema-shimmer h-14 w-full rounded-xl" />
+                  <div className="radema-shimmer h-14 w-full rounded-xl" />
+                </div>
+              ) : claimRows.length === 0 ? (
+                <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/65 px-4 text-center">
+                  <ShieldCheck className="h-5 w-5 text-[#8F98AD]" />
+                  <p className="mt-2 font-display text-sm font-medium text-[#F5F2EB]">
+                    No Claimable Rewards Yet
+                  </p>
+                  <p className="mt-1 max-w-sm text-xs text-[#8F98AD]">
+                    {vaultConfigured
+                      ? `No finalized HYPE payouts found for ${truncateAddress(address ?? '')} across all settled rounds. Stake $RDMA or enter an agent to earn HYPE.`
+                      : 'Rewards settle every 30-minute round once RademaVault finishes its first round on Elysium.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#050608]/75">
+                  <table className="w-full text-left font-mono text-xs">
+                    <thead>
+                      <tr className="border-b border-white/[0.06] text-[10px] tracking-[0.08em] text-[#8F98AD] uppercase">
+                        <th className="px-3.5 py-2.5">Round</th>
+                        <th className="px-3.5 py-2.5">Source</th>
+                        <th className="px-3.5 py-2.5 text-right">HYPE</th>
+                        <th className="px-3.5 py-2.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05]">
+                      {claimRows.map((row) => {
+                        const isRowClaiming = claimingEpochId === row.epochId;
+                        return (
+                          <tr key={row.epochId} className="hover:bg-white/[0.02]">
+                            <td className="px-3.5 py-3 font-semibold tabular-nums text-[#F5F2EB]">
+                              #{row.epochId}
+                            </td>
+                            <td className="px-3.5 py-3 text-[10px] text-[#8F98AD]">
+                              <div className="flex flex-wrap gap-1.5">
+                                {safeBigInt(row.entry.activeSkillWei) > 0n && (
+                                  <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[#C5CCD9]">
+                                    Agent Skill {formatHypeWei(row.entry.activeSkillWei, 3)}
+                                  </span>
+                                )}
+                                {safeBigInt(row.entry.activeStakeWei) > 0n && (
+                                  <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[#C5CCD9]">
+                                    Agent Stake {formatHypeWei(row.entry.activeStakeWei, 3)}
+                                  </span>
+                                )}
+                                {safeBigInt(row.entry.holderYieldWei) > 0n && (
+                                  <span className="rounded bg-[#F5A623]/10 px-1.5 py-0.5 text-[#FFD166]">
+                                    Yield {formatHypeWei(row.entry.holderYieldWei, 3)}
+                                  </span>
+                                )}
+                                {safeBigInt(row.entry.superDrawWei) > 0n && (
+                                  <span className="rounded bg-[#2EE59D]/12 px-1.5 py-0.5 text-[#2EE59D]">
+                                    Jackpot {formatHypeWei(row.entry.superDrawWei, 3)}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3.5 py-3 text-right font-semibold tabular-nums text-[#FFD166]">
+                              {formatHypeWei(row.amountWei, 4)}
+                            </td>
+                            <td className="px-3.5 py-3 text-right">
+                              {row.claimedOnChain ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[#2EE59D]/25 bg-[#2EE59D]/10 px-2.5 py-1 text-[10px] text-[#2EE59D]">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Claimed
+                                </span>
+                              ) : row.claimStatusUnknown ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void claimableQuery.refetch()}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/10 px-2.5 py-1 text-[10px] font-medium text-[#FFD166] transition-colors hover:bg-[#F5A623]/20"
+                                >
+                                  <AlertTriangle className="h-3 w-3" />
+                                  Status Unverified · Retry
+                                  <RefreshCw className="h-2.5 w-2.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!mounted || !vaultConfigured || claimingEpochId !== null}
+                                  onClick={() => void handleClaimSingle(row)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1 text-[11px] font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/25 disabled:opacity-45"
+                                >
+                                  {isRowClaiming && <Loader2 className="h-3 w-3 animate-spin" />}
+                                  Claim HYPE
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </motion.section>
+        </div>
+      </div>
+    </motion.div>
+  );
+}

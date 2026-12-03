@@ -1,0 +1,302 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
+import {
+  ArrowRightLeft,
+  HelpCircle,
+  LogOut,
+  RefreshCw,
+  ShieldAlert,
+  Wallet,
+} from 'lucide-react';
+import type { AssetSymbol } from '@radema/engine';
+import type { MarketSnapshotSummary } from '@/lib/repo/types';
+import { getActiveChain } from '@/lib/chains';
+import type { TerminalTab } from '@/lib/api-types';
+import {
+  computeLive30mDeltaPct,
+  type AssetMidState,
+  type StreamConnectionStatus,
+} from '@/lib/hooks/useHyperCoreStream';
+import { NAV_PILL_SPRING } from '@/lib/motion';
+import { formatAssetPrice, formatSignedPct, truncateAddress } from '@/lib/format';
+import { useTxToast } from '@/components/TxToastProvider';
+
+export interface TelemetryRibbonProps {
+  activeTab: TerminalTab;
+  onSelectTab: (tab: TerminalTab) => void;
+  onLogoClick: () => void;
+  onOpenHowItWorks: () => void;
+  wsStatus: StreamConnectionStatus;
+  wsRetryExhausted: boolean;
+  onWsRetry: () => void;
+  hypeMid: AssetMidState;
+  marketSnapshots: readonly MarketSnapshotSummary[];
+  isApiStale: boolean;
+}
+
+const TOP_NAV_ITEMS: ReadonlyArray<{
+  id: TerminalTab;
+  label: string;
+  shortcut: string;
+}> = [
+  { id: 'arena', label: 'Arena', shortcut: '1' },
+  { id: 'forge', label: 'Build Agent', shortcut: '2' },
+  { id: 'vault', label: 'Earn HYPE', shortcut: '3' },
+  { id: 'proofs', label: 'Proofs', shortcut: '4' },
+];
+
+export function TelemetryRibbon({
+  activeTab,
+  onSelectTab,
+  onLogoClick,
+  onOpenHowItWorks,
+  wsStatus,
+  wsRetryExhausted,
+  onWsRetry,
+  hypeMid,
+  marketSnapshots,
+  isApiStale,
+}: TelemetryRibbonProps) {
+  const [mounted, setMounted] = useState(false);
+
+  const activeChain = useMemo(() => getActiveChain(), []);
+  const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const { connect, connectors, isPending: isConnecting } = useConnect();
+  const { disconnect } = useDisconnect();
+  const { switchChain, isPending: isSwitching } = useSwitchChain();
+  const { pushToast } = useTxToast();
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const hypeSnapshot = useMemo(
+    () => marketSnapshots.find((s) => s.asset === ('HYPE' as AssetSymbol)) ?? null,
+    [marketSnapshots],
+  );
+
+  const hypePrice = hypeMid.price ?? hypeSnapshot?.lastPrice ?? null;
+  const hypeDelta = computeLive30mDeltaPct(hypeMid, hypeSnapshot);
+
+  const wrongChain = mounted && isConnected && chainId !== activeChain.id;
+
+  const handleConnect = () => {
+    const injectedConnector = connectors[0];
+    if (!injectedConnector) {
+      pushToast({
+        status: 'error',
+        title: 'No EVM Wallet Detected',
+        description: 'Install Rabby, MetaMask, or another injected wallet to connect on Elysium.',
+      });
+      return;
+    }
+    connect(
+      { connector: injectedConnector, chainId: activeChain.id },
+      {
+        onError: (err) => {
+          pushToast({
+            status: 'error',
+            title: 'Wallet Connection Declined',
+            description: err.message.slice(0, 140),
+          });
+        },
+      },
+    );
+  };
+
+  const handleSwitchChain = () => {
+    switchChain(
+      { chainId: activeChain.id },
+      {
+        onError: (err) => {
+          pushToast({
+            status: 'error',
+            title: `Switch to ${activeChain.name} Failed`,
+            description: err.message.slice(0, 140),
+          });
+        },
+      },
+    );
+  };
+
+  const hypeChipFlash =
+    hypeMid.flash === 'up'
+      ? 'border-[#2EE59D]/55 bg-[#2EE59D]/[0.12] text-[#2EE59D]'
+      : hypeMid.flash === 'down'
+        ? 'border-[#FF4D6D]/55 bg-[#FF4D6D]/[0.12] text-[#FF4D6D]'
+        : 'border-white/[0.08] bg-white/[0.025] text-[#F5F2EB]';
+
+  const hypeDeltaTone =
+    hypeDelta === null
+      ? 'text-[#8F98AD]'
+      : hypeDelta >= 0
+        ? 'text-[#2EE59D]'
+        : 'text-[#FF4D6D]';
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050608]/84 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3 sm:px-6 lg:px-8">
+        {/* Left: Official RADEMA Emblem + Wordmark + Subtle Live Status */}
+        <div className="flex items-center gap-3.5">
+          <button
+            type="button"
+            onClick={onLogoClick}
+            className="group flex items-center gap-2.5 focus:outline-none"
+          >
+            <div className="relative h-7 w-7 overflow-hidden rounded-md border border-[#F5A623]/30 bg-black shadow-[0_0_16px_-4px_rgba(245,166,35,0.45)] transition-transform duration-200 group-hover:scale-[1.03]">
+              <img
+                src="/brand/logo.jpg"
+                alt="RADEMA emblem"
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <span className="font-display text-[15px] font-semibold tracking-[0.24em] text-[#F5F2EB] transition-colors group-hover:text-[#FFD166]">
+              RADEMA
+            </span>
+          </button>
+
+          {wsStatus === 'LIVE' ? (
+            <span
+              title="Live Hyperliquid market stream"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/20 bg-[#2EE59D]/[0.07] px-2 py-0.5 font-mono text-[10px] font-medium tracking-[0.1em] text-[#2EE59D]"
+            >
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full rounded-full bg-[#2EE59D] opacity-75 motion-safe:animate-ping" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#2EE59D]" />
+              </span>
+              LIVE
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onWsRetry}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.1em] text-[#FFD166] transition-colors hover:bg-[#F5A623]/20"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F5A623] motion-safe:animate-pulse" />
+              {wsRetryExhausted ? 'RECONNECT' : 'RECONNECTING'}
+              {wsRetryExhausted && <RefreshCw className="h-2.5 w-2.5" />}
+            </button>
+          )}
+
+          {isApiStale && (
+            <span className="hidden items-center gap-1 rounded-full border border-[#FF4D6D]/30 bg-[#FF4D6D]/10 px-2 py-0.5 font-mono text-[10px] tracking-[0.08em] text-[#FF4D6D] sm:inline-flex">
+              <ShieldAlert className="h-3 w-3" />
+              STALE
+            </span>
+          )}
+        </div>
+
+        {/* Center: Single-Row 4-Item Navigation with Shared-Element Molten-Amber Indicator */}
+        <nav
+          aria-label="RADEMA Primary Navigation"
+          className="order-3 flex w-full items-center justify-center gap-1 overflow-x-auto pb-0.5 lg:order-2 lg:w-auto lg:pb-0"
+        >
+          <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 p-1">
+            {TOP_NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={`relative flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-1.5 font-display text-[13px] font-medium transition-colors focus:outline-none ${
+                    isActive ? 'text-[#F5F2EB]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="radema-top-nav"
+                      transition={NAV_PILL_SPRING}
+                      className="absolute inset-0 rounded-lg border border-[#F5A623]/40 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/[0.08] shadow-[inset_0_1px_0_rgba(255,209,102,0.26)]"
+                    />
+                  )}
+                  <span className="relative z-10">{item.label}</span>
+                  <kbd
+                    className={`relative z-10 hidden rounded border px-1 py-0.2 font-mono text-[9px] sm:inline-block ${
+                      isActive
+                        ? 'border-[#F5A623]/35 bg-[#050608]/55 text-[#FFD166]'
+                        : 'border-white/[0.08] bg-white/[0.02] text-[#8F98AD]/75'
+                    }`}
+                  >
+                    {item.shortcut}
+                  </kbd>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* Right: Live HYPE Price Chip + How It Works + Wallet */}
+        <div className="order-2 flex items-center gap-2.5 lg:order-3">
+          <div
+            className={`hidden items-center gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-200 sm:flex ${hypeChipFlash}`}
+          >
+            <span className="font-semibold tracking-wide text-[#8F98AD]">HYPE</span>
+            <span className="tabular-nums font-medium">
+              {hypePrice !== null ? `$${formatAssetPrice('HYPE', hypePrice)}` : '—'}
+            </span>
+            <span className={`tabular-nums text-[10px] ${hypeDeltaTone}`}>
+              {formatSignedPct(hypeDelta, 2)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenHowItWorks}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-[#F5A623]" />
+            <span className="hidden md:inline">How It Works</span>
+          </button>
+
+          {!mounted ? (
+            <div className="radema-shimmer h-8 w-32 rounded-lg border border-white/[0.06]" />
+          ) : wrongChain ? (
+            <button
+              type="button"
+              onClick={handleSwitchChain}
+              disabled={isSwitching}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1.5 font-display text-xs font-medium tracking-wide text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.22)] transition-all hover:bg-[#F5A623]/25 disabled:opacity-60"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              {isSwitching ? 'Switching…' : 'Switch to Elysium'}
+            </button>
+          ) : isConnected && address ? (
+            <div className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0B0D12]/90 px-2.5 py-1 shadow-[inset_0_1px_0_rgba(245,242,235,0.08)]">
+              <span className="inline-flex items-center gap-1 rounded bg-[#F5A623]/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#FFD166]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2EE59D]" />
+                Elysium
+              </span>
+              <span className="font-mono text-xs tabular-nums text-[#F5F2EB]">
+                {truncateAddress(address)}
+              </span>
+              <button
+                type="button"
+                onClick={() => disconnect()}
+                aria-label="Disconnect wallet"
+                title="Disconnect wallet"
+                className="ml-0.5 rounded p-1 text-[#8F98AD] transition-colors hover:bg-white/[0.06] hover:text-[#F5F2EB]"
+              >
+                <LogOut className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConnect}
+              disabled={isConnecting}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#F5A623]/35 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-3.5 py-1.5 font-display text-xs font-medium tracking-wide text-[#F5F2EB] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)] transition-all hover:border-[#F5A623]/60 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
+            >
+              <Wallet className="h-3.5 w-3.5 text-[#F5A623]" />
+              {isConnecting ? 'Connecting…' : 'Connect Wallet'}
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

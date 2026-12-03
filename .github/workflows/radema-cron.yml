@@ -1,0 +1,35 @@
+name: RADEMA 5-Min Engine Tick
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radema-cron-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Trigger RADEMA stateless engine tick
+        env:
+          RADEMA_APP_URL: ${{ secrets.RADEMA_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$RADEMA_APP_URL" ]; then
+            echo "RADEMA_APP_URL secret is not configured."
+            exit 1
+          fi
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret is not configured."
+            exit 1
+          fi
+          curl -fsS --max-time 45 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${RADEMA_APP_URL%/}/api/cron/tick"

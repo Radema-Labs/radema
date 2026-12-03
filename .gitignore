@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+dist/
+cache/
+artifacts/
+typechain-types/
+coverage/
+.env
+.env.local
+data/
+.superpowers/
+docs/superpowers/
+*.log
+next-env.d.ts
+*.tsbuildinfo

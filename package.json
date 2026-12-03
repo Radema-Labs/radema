@@ -1,0 +1,15 @@
+{
+  "name": "radema",
+  "private": true,
+  "author": "RADEMA",
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "test": "pnpm test:contracts && pnpm test:engine && pnpm test:web",
+    "test:contracts": "pnpm --filter @radema/contracts test",
+    "test:engine": "pnpm --filter @radema/engine test",
+    "test:web": "pnpm --filter @radema/web test",
+    "build": "pnpm -r --if-present build",
+    "dev": "pnpm --filter @radema/web dev",
+    "opsec": "node scripts/check-opsec.mjs"
+  }
+}

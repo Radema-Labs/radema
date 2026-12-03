@@ -1,0 +1,2084 @@
+import {
+  createPublicClient,
+  createWalletClient,
+  encodePacked,
+  http,
+  isAddress,
+  keccak256,
+  toBytes,
+  type Address,
+  type Hex,
+} from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import {
+  ASSETS,
+  BAR_MS,
+  canonicalPrint,
+  computeEnsembleSignals,
+  createEmptyMapElitesArchive,
+  createFeatureContext,
+  EPOCH_BARS,
+  evaluateStrategy,
+  fetchAlignedMarketBundle,
+  GENESIS_GENOMES,
+  mutateWithOptionalLLM,
+  parseRademaDSL,
+  PREVIEW_BARS,
+  scoreEpochStrategies,
+  settleEpoch,
+  updateMapElitesArchive,
+  type AlignedMarketBundle,
+  type AssetSymbol,
+  type EnsembleSignal,
+  type ScoredStrategy,
+  type StakerWeightInput,
+  type StrategyGenome,
+} from '@radema/engine';
+import { getActiveChain, getRpcUrl } from '@/lib/chains';
+import { REDACTED_USER_DSL } from '@/lib/api-types';
+import { RADEMA_VAULT_ABI } from '@/lib/vault-abi';
+import {
+  getRepository,
+  type ArenaState,
+  type BattleEvent,
+  type BattleEventType,
+  type BenchmarkAnchor,
+  type EpochProofSnapshot,
+  type EpochProofStrategy,
+  type LineageEdge,
+  type LineageNode,
+  type LiveAnchor,
+  type MarketSnapshotSummary,
+  type PublicQueuedStrategy,
+  type SerializedScoredStrategy,
+  type StateRepository,
+  type UserStrategyEntry,
+} from '@/lib/repo';
+
+export const DIAGNOSTIC_PREVIEW_BADGE = 'DIAGNOSTIC ONLY — NOT SCORED' as const;
+export { REDACTED_USER_DSL };
+export const STAKER_UNLOCK_THRESHOLD_WEI = 10_000n * 10n ** 18n;
+export const DEFAULT_EPOCH_DURATION_MS = 30 * 60 * 1000; // 30 minutes (30 x 1m bars)
+export const EPOCH_DURATION_MS = EPOCH_BARS * BAR_MS; // 30 minutes (30 x 1m bars)
+export const MUTATION_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes (3 fresh mutations per round)
+export const LAZY_REFRESH_STALE_MS = 60 * 1000; // 1 minute for fresh 1m live charts & tape
+export const MAX_LINEAGE_NODES = 120;
+export const MAX_EVOLVED_GENOMES = 48;
+
+const DEFAULT_GENESIS_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
+const PREVIEW_BUNDLE_CACHE_TTL_MS = 60_000;
+const STAKED_LOG_CHUNK_BLOCKS = 50_000n;
+const MULTICALL_BATCH_SIZE = 100;
+const ZERO_BYTES32 = `0x${'00'.repeat(32)}` as const;
+
+let activeTickPromise: Promise<TickResult> | null = null;
+let previewBundleCache: { cutoffMs: number; fetchedAtMs: number; bundle: AlignedMarketBundle } | null = null;
+
+export class SettlementAbortError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SettlementAbortError';
+  }
+}
+
+export interface TickOptions {
+  repo?: StateRepository;
+  nowMs?: number;
+  fetcher?: typeof fetch;
+  forceMutation?: boolean;
+  allowSettlement?: boolean;
+}
+
+export interface TickResult {
+  state: ArenaState;
+  mutated: boolean;
+  settledEpochId: number | null;
+}
+
+export interface PreviewSimulationResult {
+  diagnosticBadge: typeof DIAGNOSTIC_PREVIEW_BADGE;
+  canonicalDSL: string;
+  astStats: {
+    nodes: number;
+    depth: number;
+  };
+  metrics: {
+    netReturnPct: number;
+    epochSharpe: number;
+    annualizedSharpe: number;
+    tStat: number;
+    maxDrawdown: number;
+    subWinPos: number;
+    activeBars: number;
+    totalTurnover: number;
+    realizedVol: number;
+    stopLossTriggers: number;
+    passedGate: boolean;
+  };
+  equityCurve: number[];
+  timestamps: number[];
+  lastSignal: number;
+  marketStatus: 'LIVE';
+}
+
+export type PublicScoredStrategy = Omit<SerializedScoredStrategy, 'simulation'> & {
+  simulation: Omit<SerializedScoredStrategy['simulation'], 'lastSignal' | 'positions'> & {
+    lastSignal?: number;
+    positions?: number[];
+  };
+};
+
+export type PublicArenaState = Omit<
+  ArenaState,
+  | 'scoredStrategies'
+  | 'knownStakers'
+  | 'lastStakerScanBlock'
+  | 'liveAnchors'
+  | 'benchmarkAnchor'
+  | 'protocolTradeEvents'
+> & {
+  scoredStrategies: PublicScoredStrategy[];
+  liveAnchors: Record<string, LiveAnchor>;
+  benchmarkAnchor: BenchmarkAnchor | null;
+};
+
+const LIVE_POS_THRESHOLD = 0.05;
+const MAX_PROTOCOL_TRADE_EVENTS = 45;
+const MAX_PUBLIC_BATTLE_EVENTS = 30;
+
+function clampPositionWeight(raw: number | undefined): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  return raw < -1 ? -1 : raw > 1 ? 1 : raw;
+}
+
+function toDiscreteLivePosition(raw: number | undefined): -1 | 0 | 1 {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  if (raw > LIVE_POS_THRESHOLD) return 1;
+  if (raw < -LIVE_POS_THRESHOLD) return -1;
+  return 0;
+}
+
+// Mirrors simulator.ts stop-loss cooldown tracking to determine whether the forming bar is forced flat.
+function isFormingBarInCooldown(item: ScoredStrategy): boolean {
+  const { stopLossTriggers, positions, returns } = item.simulation;
+  const { stopLossBps, cooldownBars } = item.genome;
+  if (stopLossTriggers <= 0 || cooldownBars <= 0 || positions.length === 0) {
+    return false;
+  }
+  const slThreshold = stopLossBps > 0 ? stopLossBps / 10_000 : 0;
+  if (slThreshold <= 0) return false;
+
+  let cooldownLeft = 0;
+  let tradeEq = 1;
+  let tradePeak = 1;
+  let prevPos = 0;
+  const len = Math.min(positions.length, returns.length);
+
+  for (let k = 0; k < len; k += 1) {
+    const pos = positions[k]!;
+    const rk = returns[k]!;
+    if (cooldownLeft > 0) {
+      cooldownLeft -= 1;
+    }
+    if (Math.abs(pos) < 1e-6 || (prevPos !== 0 && Math.sign(pos) !== Math.sign(prevPos))) {
+      tradeEq = 1;
+      tradePeak = 1;
+    }
+    if (Math.abs(pos) >= 1e-6) {
+      tradeEq *= 1 + rk;
+      if (tradeEq > tradePeak) tradePeak = tradeEq;
+      if (tradePeak > 0 && 1 - tradeEq / tradePeak >= slThreshold) {
+        cooldownLeft = cooldownBars;
+        tradeEq = 1;
+        tradePeak = 1;
+      }
+    }
+    prevPos = pos;
+  }
+
+  return cooldownLeft > 0;
+}
+
+function formatEventPrice(asset: AssetSymbol, price: number): string {
+  if (!Number.isFinite(price) || price <= 0) return '0.00';
+  if (asset === 'BTC') {
+    return price.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  }
+  if (asset === 'ETH' || asset === 'SOL') {
+    return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  const digits = price < 100 ? 3 : 2;
+  return price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+const MUTATION_OP_DESCRIPTIONS: Record<string, string> = {
+  subtree_crossover: 'blended signals from two top agents',
+  lookback_perturb: 'tuned lookback window timing',
+  const_jitter: 'adaptive parameter mutation',
+  op_swap: 'swapped signal logic operator',
+  regime_gate_wrap: 'added volatility regime filter',
+  llm_semantic: 'AI semantic strategy redesign',
+};
+
+function describeMutationOp(mutationOp?: string): string {
+  if (mutationOp && mutationOp in MUTATION_OP_DESCRIPTIONS) {
+    return MUTATION_OP_DESCRIPTIONS[mutationOp]!;
+  }
+  return 'adaptive parameter mutation';
+}
+
+function buildLiveAnchorsFromBundle(
+  scored: readonly ScoredStrategy[],
+  bundle: AlignedMarketBundle,
+): Record<string, LiveAnchor> {
+  const anchors: Record<string, LiveAnchor> = {};
+
+  for (const item of scored) {
+    const asset = item.genome.asset;
+    const series = bundle.series[asset];
+    const candles = series.candles;
+    const evalStart = series.evalStartIndex;
+    const positions = item.simulation.positions;
+    const len = positions.length;
+
+    const lastCandleIdx =
+      len > 0 ? Math.min(evalStart + len - 1, candles.length - 1) : candles.length - 1;
+    const lastClosePx = lastCandleIdx >= 0 ? (candles[lastCandleIdx]?.c ?? 0) : 0;
+
+    // Forming-bar position comes from post-close lastSignal unless stop-loss cooldown forces flat.
+    const inCooldown = isFormingBarInCooldown(item);
+    const rawWeight = inCooldown
+      ? 0
+      : Number.isFinite(item.simulation.lastSignal)
+        ? item.simulation.lastSignal
+        : len > 0
+          ? positions[len - 1]
+          : 0;
+    const positionWeight = clampPositionWeight(rawWeight);
+    const livePosition = toDiscreteLivePosition(positionWeight);
+
+    let barsHeld = 0;
+    let entryPx = 0;
+
+    if (livePosition !== 0) {
+      if (len > 0 && toDiscreteLivePosition(positions[len - 1]) === livePosition) {
+        let entryBarIdx = len - 1;
+        for (let i = len - 1; i >= 0; i -= 1) {
+          if (toDiscreteLivePosition(positions[i]) === livePosition) {
+            barsHeld += 1;
+            entryBarIdx = i;
+          } else {
+            break;
+          }
+        }
+        // simulator.ts enters positions[k] at candles[evalStart + k - 1].c (prior bar close).
+        const entryCandleIdx = Math.max(0, Math.min(evalStart + entryBarIdx - 1, candles.length - 1));
+        entryPx = candles[entryCandleIdx]?.c ?? lastClosePx;
+      } else {
+        // Freshly opened or flipped at the latest bar close for the currently forming bar.
+        entryPx = lastClosePx;
+        barsHeld = 0;
+      }
+    }
+
+    anchors[item.genome.id] = {
+      strategyId: item.genome.id,
+      asset,
+      lastClosePx,
+      livePosition,
+      positionWeight,
+      entryPx,
+      stopLossBps: item.genome.stopLossBps,
+      barsHeld,
+    };
+  }
+
+  return anchors;
+}
+
+function buildBenchmarkAnchorFromBundle(bundle: AlignedMarketBundle): BenchmarkAnchor | null {
+  const hypeSeries = bundle.series.HYPE;
+  const candles = hypeSeries.candles;
+  const lastCandle = candles[candles.length - 1];
+  const startCandle = candles[Math.max(0, hypeSeries.evalStartIndex - 1)];
+  if (!lastCandle || !startCandle || lastCandle.c <= 0 || startCandle.c <= 0) {
+    return null;
+  }
+  return {
+    asset: 'HYPE',
+    lastClosePx: lastCandle.c,
+    initialClosePx: startCandle.c,
+  };
+}
+
+function buildProtocolTradeEventsFromBundle(
+  scored: readonly ScoredStrategy[],
+  bundle: AlignedMarketBundle,
+): BattleEvent[] {
+  const events: BattleEvent[] = [];
+
+  for (const item of scored) {
+    // Strictly exclude user strategies so live user trade signals never leak publicly.
+    if (item.genome.origin === 'user') {
+      continue;
+    }
+
+    const asset = item.genome.asset;
+    const series = bundle.series[asset];
+    const candles = series.candles;
+    const evalStart = series.evalStartIndex;
+    const positions = item.simulation.positions;
+    const timestamps = item.simulation.timestamps;
+
+    for (let i = 0; i < positions.length; i += 1) {
+      const prevSide: -1 | 0 | 1 = i === 0 ? 0 : toDiscreteLivePosition(positions[i - 1]);
+      const currSide = toDiscreteLivePosition(positions[i]);
+      if (currSide === prevSide) continue;
+
+      let type: BattleEventType;
+      if (prevSide === 0 && currSide === 1) type = 'OPEN_LONG';
+      else if (prevSide === 0 && currSide === -1) type = 'OPEN_SHORT';
+      else if (prevSide === -1 && currSide === 1) type = 'FLIP_LONG';
+      else if (prevSide === 1 && currSide === -1) type = 'FLIP_SHORT';
+      else type = 'CLOSE';
+
+      const fillCandleIdx = Math.max(0, Math.min(evalStart + i - 1, candles.length - 1));
+      const fillCandle = candles[fillCandleIdx];
+      const transitionCandleIdx = Math.min(evalStart + i, candles.length - 1);
+      const transitionCandle = transitionCandleIdx >= 0 ? candles[transitionCandleIdx] : undefined;
+      const timestampMs = timestamps[i] ?? transitionCandle?.t ?? fillCandle?.T ?? bundle.cutoffMs;
+      const price = fillCandle?.c ?? 0;
+      const pxStr = formatEventPrice(asset, price);
+
+      let detail: string;
+      if (type === 'OPEN_LONG') detail = `Opened LONG ${asset} at $${pxStr}`;
+      else if (type === 'OPEN_SHORT') detail = `Opened SHORT ${asset} at $${pxStr}`;
+      else if (type === 'FLIP_LONG') detail = `Flipped SHORT to LONG ${asset} at $${pxStr}`;
+      else if (type === 'FLIP_SHORT') detail = `Flipped LONG to SHORT ${asset} at $${pxStr}`;
+      else detail = `Closed ${prevSide > 0 ? 'LONG' : 'SHORT'} ${asset} at $${pxStr}`;
+
+      events.push({
+        id: `trade:${item.genome.id}:${timestampMs}:${type}`,
+        type,
+        timestampMs,
+        strategyId: item.genome.id,
+        strategyName: item.genome.name,
+        asset,
+        price,
+        detail,
+      });
+    }
+  }
+
+  return events
+    .sort((a, b) => b.timestampMs - a.timestampMs || a.id.localeCompare(b.id))
+    .slice(0, MAX_PROTOCOL_TRADE_EVENTS);
+}
+
+function buildPublicLiveAnchors(
+  state: ArenaState,
+): Record<string, LiveAnchor> {
+  const originById = new Map(state.scoredStrategies.map((s) => [s.genome.id, s.genome.origin]));
+  const result: Record<string, LiveAnchor> = {};
+
+  if (state.liveAnchors) {
+    for (const [strategyId, anchor] of Object.entries(state.liveAnchors)) {
+      const origin = originById.get(strategyId);
+      // Never expose liveAnchors for sealed mid-epoch user strategies (even to unlocked stakers).
+      if (!origin || origin === 'user') continue;
+      const rawWeight: unknown = anchor.positionWeight;
+      const positionWeight =
+        typeof rawWeight === 'number' && Number.isFinite(rawWeight)
+          ? clampPositionWeight(rawWeight)
+          : anchor.livePosition;
+      result[strategyId] = {
+        ...anchor,
+        positionWeight,
+      };
+    }
+    return result;
+  }
+
+  // Fallback for legacy states persisted before liveAnchors was stored.
+  const priceByAsset = new Map(state.marketSnapshots.map((s) => [s.asset, s.lastPrice]));
+  for (const item of state.scoredStrategies) {
+    if (item.genome.origin === 'user') continue;
+    const positions = item.simulation.positions;
+    const len = positions.length;
+    const rawWeight = Number.isFinite(item.simulation.lastSignal)
+      ? item.simulation.lastSignal
+      : len > 0
+        ? positions[len - 1]
+        : 0;
+    const positionWeight = clampPositionWeight(rawWeight);
+    const livePosition = toDiscreteLivePosition(positionWeight);
+    const lastClosePx = priceByAsset.get(item.genome.asset) ?? 0;
+    let barsHeld = 0;
+    if (livePosition !== 0 && len > 0 && toDiscreteLivePosition(positions[len - 1]) === livePosition) {
+      for (let i = len - 1; i >= 0; i -= 1) {
+        if (toDiscreteLivePosition(positions[i]) === livePosition) barsHeld += 1;
+        else break;
+      }
+    }
+    result[item.genome.id] = {
+      strategyId: item.genome.id,
+      asset: item.genome.asset,
+      lastClosePx,
+      livePosition,
+      positionWeight,
+      entryPx: livePosition !== 0 ? lastClosePx : 0,
+      stopLossBps: item.genome.stopLossBps,
+      barsHeld,
+    };
+  }
+  return result;
+}
+
+function buildPublicBenchmarkAnchor(state: ArenaState): BenchmarkAnchor | null {
+  if (state.benchmarkAnchor !== undefined) {
+    return state.benchmarkAnchor;
+  }
+  const hype = state.marketSnapshots.find((s) => s.asset === 'HYPE');
+  if (!hype || hype.lastPrice <= 0) return null;
+  if (typeof hype.windowStartPrice === 'number' && hype.windowStartPrice > 0) {
+    return {
+      asset: 'HYPE',
+      lastClosePx: hype.lastPrice,
+      initialClosePx: hype.windowStartPrice,
+    };
+  }
+  const pct = hype.change30mPct ?? hype.change4hPct ?? 0;
+  const denom = 1 + pct / 100;
+  const initialClosePx = denom > 0.01 ? hype.lastPrice / denom : hype.lastPrice;
+  return {
+    asset: 'HYPE',
+    lastClosePx: hype.lastPrice,
+    initialClosePx,
+  };
+}
+
+export function buildPublicBattleEvents(
+  state: ArenaState,
+  queuedStrategies: readonly PublicQueuedStrategy[],
+): BattleEvent[] {
+  const userIds = new Set<string>();
+  const nameById = new Map<string, string>();
+  for (const s of state.scoredStrategies) {
+    nameById.set(s.genome.id, s.genome.name);
+    if (s.genome.origin === 'user') userIds.add(s.genome.id);
+  }
+  for (const g of state.genomes) {
+    nameById.set(g.id, g.name);
+    if (g.origin === 'user') userIds.add(g.id);
+  }
+  for (const n of state.lineageNodes) {
+    nameById.set(n.id, n.name);
+    if (n.origin === 'user') userIds.add(n.id);
+  }
+
+  const combined: BattleEvent[] = [];
+
+  for (const evt of state.protocolTradeEvents ?? []) {
+    if (evt.strategyId && userIds.has(evt.strategyId)) continue;
+    combined.push(evt);
+  }
+
+  for (const node of state.lineageNodes) {
+    if (node.origin === 'user' || node.parentIds.length === 0) continue;
+    const parentId = node.parentIds[0]!;
+    const parentName = nameById.get(parentId) ?? parentId;
+    combined.push({
+      id: `mut:${node.id}:${node.createdAtMs}`,
+      type: 'MUTATION',
+      timestampMs: node.createdAtMs,
+      strategyId: node.id,
+      strategyName: node.name,
+      asset: node.asset,
+      detail: `Evolved from ${parentName} · ${describeMutationOp(node.mutationOp)}`,
+    });
+  }
+
+  for (const entry of queuedStrategies) {
+    const walletShort =
+      entry.wallet.length > 12
+        ? `${entry.wallet.slice(0, 6)}…${entry.wallet.slice(-4)}`
+        : entry.wallet;
+    combined.push({
+      id: `entry:${entry.id}:${entry.committedAt}`,
+      type: 'USER_ENTRY',
+      timestampMs: entry.committedAt,
+      strategyName: entry.name,
+      asset: entry.asset,
+      detail: `${walletShort} entered Round #${entry.epochId} on ${entry.asset} (sealed)`,
+    });
+  }
+
+  const seen = new Set<string>();
+  const deduped: BattleEvent[] = [];
+  for (const evt of combined) {
+    if (seen.has(evt.id)) continue;
+    seen.add(evt.id);
+    deduped.push(evt);
+  }
+
+  return deduped
+    .sort((a, b) => b.timestampMs - a.timestampMs || a.id.localeCompare(b.id))
+    .slice(0, MAX_PUBLIC_BATTLE_EVENTS);
+}
+
+export function resetPreviewMarketCacheForTesting(): void {
+  previewBundleCache = null;
+}
+
+export function getConfiguredVaultAddress(): Address | null {
+  const raw = process.env.NEXT_PUBLIC_VAULT_ADDRESS?.trim();
+  if (!raw || !isAddress(raw)) {
+    return null;
+  }
+  return raw;
+}
+
+export function createElysiumPublicClient() {
+  return createPublicClient({
+    chain: getActiveChain(),
+    transport: http(getRpcUrl()),
+  });
+}
+
+export async function checkStakerUnlocked(wallet: string | null | undefined): Promise<boolean> {
+  if (!wallet || !isAddress(wallet)) {
+    return false;
+  }
+  const vaultAddress = getConfiguredVaultAddress();
+  if (!vaultAddress) {
+    return false;
+  }
+  try {
+    const client = createElysiumPublicClient();
+    const staked = await client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'stakedBalanceOf',
+      args: [wallet],
+    });
+    return BigInt(staked) >= STAKER_UNLOCK_THRESHOLD_WEI;
+  } catch (err) {
+    console.error('[RADEMA] Staker balance check failed:', err);
+    return false;
+  }
+}
+
+export function applyStakerGate(
+  signals: readonly EnsembleSignal[],
+  unlocked: boolean,
+): EnsembleSignal[] {
+  if (unlocked) {
+    return signals.map((sig) => ({ ...sig, unlocked: true }));
+  }
+  return signals.map((sig) => ({
+    ...sig,
+    consensusPos: null,
+    conviction: null,
+    unlocked: false,
+    contributors: [],
+  }));
+}
+
+function redactGenomeIfUser(genome: StrategyGenome): StrategyGenome {
+  if (genome.origin !== 'user') {
+    return genome;
+  }
+  const { salt: _salt, ...safeGenome } = genome as StrategyGenome & { salt?: unknown };
+  return {
+    ...safeGenome,
+    dsl: REDACTED_USER_DSL,
+  };
+}
+
+export function redactQueuedStrategies(
+  entries: readonly UserStrategyEntry[],
+): PublicQueuedStrategy[] {
+  return entries
+    .map((entry): PublicQueuedStrategy => ({
+      id: entry.id,
+      name:
+        entry.name && entry.name.trim().length > 0
+          ? entry.name.trim()
+          : `Agent ${entry.wallet.slice(0, 6)}…${entry.wallet.slice(-4)}`,
+      wallet: entry.wallet,
+      asset: entry.asset,
+      stopLossBps: entry.stopLossBps,
+      cooldownBars: entry.cooldownBars,
+      commitmentHash: entry.commitmentHash,
+      committedAt: entry.committedAtMs,
+      epochId: entry.epochId,
+    }))
+    .sort((a, b) => b.committedAt - a.committedAt);
+}
+
+export async function resolveNextEpochIdForArena(fallbackCurrentEpochId: number): Promise<number> {
+  const vaultAddress = getConfiguredVaultAddress();
+  if (!vaultAddress) {
+    return fallbackCurrentEpochId + 1;
+  }
+  try {
+    const client = createElysiumPublicClient();
+    const onChainCurrentBig = await client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'currentEpochId',
+    });
+    const onChainCurrent = Number(onChainCurrentBig);
+    if (Number.isInteger(onChainCurrent) && onChainCurrent > 0 && onChainCurrent < 1_000_000_000) {
+      return onChainCurrent + 1;
+    }
+  } catch (err) {
+    console.error('[RADEMA] Failed to read on-chain currentEpochId for queued strategies:', err);
+  }
+  return fallbackCurrentEpochId + 1;
+}
+
+/**
+ * Redacts mid-epoch user strategy DSLs, salts, per-bar positions, lastSignal, returns, and
+ * equityCurve for ALL callers (preventing copy/front-running before post-epoch proof reveal),
+ * and strips live position signals from non-stakers so the staker gate on ensembleSignals
+ * cannot be bypassed via scoredStrategies.
+ */
+export function sanitizeArenaStateForPublic(
+  state: ArenaState,
+  unlocked: boolean,
+): PublicArenaState {
+  const {
+    knownStakers: _stakers,
+    lastStakerScanBlock: _cursor,
+    liveAnchors: _rawAnchors,
+    benchmarkAnchor: _rawBenchmark,
+    protocolTradeEvents: _rawTradeEvents,
+    ...publicBase
+  } = state;
+
+  const scoredStrategies: PublicScoredStrategy[] = state.scoredStrategies.map((item) => {
+    const genome = redactGenomeIfUser(item.genome);
+    if (item.genome.origin === 'user') {
+      // Strictly strip every per-bar vector & live signal from sealed mid-epoch user strategies,
+      // regardless of caller staker unlock status, so positions cannot be inverted via bar returns.
+      const { lastSignal: _ls, positions: _pos, ...restSim } = item.simulation;
+      return {
+        ...item,
+        genome,
+        simulation: {
+          ...restSim,
+          returns: [],
+          equityCurve: [],
+        },
+      };
+    }
+
+    if (unlocked) {
+      return {
+        ...item,
+        genome,
+      };
+    }
+    const { lastSignal: _ls, positions: _pos, ...safeSim } = item.simulation;
+    return {
+      ...item,
+      genome,
+      simulation: safeSim,
+    };
+  });
+
+  const archiveCells: ArenaState['archive']['cells'] = {};
+  for (const [key, cell] of Object.entries(state.archive.cells)) {
+    archiveCells[key] = {
+      ...cell,
+      genome: redactGenomeIfUser(cell.genome),
+    };
+  }
+
+  return {
+    ...publicBase,
+    genomes: state.genomes.map(redactGenomeIfUser),
+    scoredStrategies,
+    archive: {
+      ...state.archive,
+      cells: archiveCells,
+    },
+    ensembleSignals: applyStakerGate(state.ensembleSignals, unlocked),
+    lineageNodes: state.lineageNodes.map((node) =>
+      node.origin === 'user' ? { ...node, dsl: REDACTED_USER_DSL } : node,
+    ),
+    liveAnchors: buildPublicLiveAnchors(state),
+    benchmarkAnchor: buildPublicBenchmarkAnchor(state),
+  };
+}
+
+function deriveLocalEpochWindow(nowMs: number): {
+  epochId: number;
+  epochStartMs: number;
+  epochEndMs: number;
+} {
+  const elapsed = Math.max(0, nowMs - DEFAULT_GENESIS_MS);
+  const idx = Math.floor(elapsed / EPOCH_DURATION_MS);
+  const epochId = idx + 1;
+  const epochStartMs = DEFAULT_GENESIS_MS + idx * EPOCH_DURATION_MS;
+  const epochEndMs = epochStartMs + EPOCH_DURATION_MS;
+  return { epochId, epochStartMs, epochEndMs };
+}
+
+interface AuthoritativeEpochWindow {
+  epochId: number;
+  epochStartMs: number;
+  epochEndMs: number;
+  source: 'onchain' | 'local';
+}
+
+async function resolveAuthoritativeEpochWindow(
+  nowMs: number,
+  vaultAddress: Address | null,
+): Promise<AuthoritativeEpochWindow> {
+  if (!vaultAddress) {
+    return { ...deriveLocalEpochWindow(nowMs), source: 'local' };
+  }
+
+  const client = createElysiumPublicClient();
+  const [onChainCurrentBig, lastFinalizedBig] = await Promise.all([
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'currentEpochId',
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'lastFinalizedEpoch',
+    }),
+  ]);
+
+  const onChainCurrent = Number(onChainCurrentBig);
+  const lastFinalized = Number(lastFinalizedBig);
+
+  if (!Number.isInteger(onChainCurrent) || onChainCurrent <= 0) {
+    return { epochId: 0, epochStartMs: nowMs, epochEndMs: nowMs, source: 'onchain' };
+  }
+
+  // Always process sequential catch-up epochs (`lastFinalizedEpoch + 1`) before advancing to currentEpochId.
+  const targetEpochId =
+    lastFinalized + 1 < onChainCurrent ? lastFinalized + 1 : onChainCurrent;
+
+  const [startSec, endSec] = await Promise.all([
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'epochStartTime',
+      args: [BigInt(targetEpochId)],
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'epochEndTime',
+      args: [BigInt(targetEpochId)],
+    }),
+  ]);
+
+  return {
+    epochId: targetEpochId,
+    epochStartMs: Number(startSec) * 1000,
+    epochEndMs: Number(endSec) * 1000,
+    source: 'onchain',
+  };
+}
+
+function createInitialArenaState(
+  nowMs: number,
+  initialWindow: { epochId: number; epochStartMs: number; epochEndMs: number },
+): ArenaState {
+  const genesisClones = GENESIS_GENOMES.map((g) => ({
+    ...g,
+    parentIds: [...g.parentIds],
+    createdAtMs: g.createdAtMs ?? nowMs,
+  }));
+  const lineageNodes: LineageNode[] = genesisClones.map((g) => ({
+    id: g.id,
+    name: g.name,
+    asset: g.asset,
+    dsl: g.dsl,
+    origin: g.origin,
+    generation: g.generation,
+    parentIds: [],
+    qualityScore: 0,
+    epochSharpe: 0,
+    netReturnPct: 0,
+    passedGate: false,
+    createdAtMs: nowMs,
+  }));
+
+  return {
+    version: 1,
+    currentEpochId: initialWindow.epochId,
+    epochStartMs: initialWindow.epochStartMs,
+    epochEndMs: initialWindow.epochEndMs,
+    lastTickAtMs: null,
+    lastMutationAtMs: null,
+    marketStatus: 'INITIALIZING',
+    marketError: null,
+    marketSnapshots: [],
+    genomes: genesisClones,
+    scoredStrategies: [],
+    archive: createEmptyMapElitesArchive(),
+    ensembleSignals: [],
+    lineageNodes,
+    lineageEdges: [],
+    recentEpochIds: [],
+  };
+}
+
+function serializeScoredStrategy(item: ScoredStrategy): SerializedScoredStrategy {
+  const { projectedPayoutWei, ...rest } = item;
+  return projectedPayoutWei !== undefined
+    ? { ...rest, projectedPayoutWei: projectedPayoutWei.toString() }
+    : rest;
+}
+
+function userEntryToGenome(entry: UserStrategyEntry): StrategyGenome {
+  return {
+    id: entry.id,
+    name: entry.name ?? `Strategist ${entry.wallet.slice(0, 6)}..${entry.wallet.slice(-4)}`,
+    description: entry.description ?? `Committed strategy for Epoch ${entry.epochId}`,
+    asset: entry.asset,
+    dsl: entry.dsl,
+    stopLossBps: entry.stopLossBps,
+    cooldownBars: entry.cooldownBars,
+    origin: 'user',
+    generation: 0,
+    parentIds: [],
+    wallet: entry.wallet,
+    commitmentHash: entry.commitmentHash,
+    createdAtMs: entry.committedAtMs,
+  };
+}
+
+function computeAssetVolRatios(bundle: AlignedMarketBundle): Record<AssetSymbol, number> {
+  const ctx = createFeatureContext(bundle);
+  const ratios = {} as Record<AssetSymbol, number>;
+
+  for (const asset of ASSETS) {
+    const series = bundle.series[asset];
+    const lastIdx = Math.max(0, series.candles.length - 1);
+    const shortVolArr = ctx.getFeatureSeries(asset, { kind: 'feat1n', fn: 'vol', n: 12 });
+    const longVolArr = ctx.getFeatureSeries(asset, { kind: 'feat1n', fn: 'vol', n: 72 });
+    const shortVol = shortVolArr[lastIdx] ?? 0;
+    const longVol = longVolArr[lastIdx] ?? 0;
+    const ratio = longVol > 1e-9 && Number.isFinite(shortVol / longVol) ? shortVol / longVol : 1;
+    ratios[asset] = Math.max(0.1, Math.min(5, ratio));
+  }
+
+  return ratios;
+}
+
+function buildMarketSnapshots(
+  bundle: AlignedMarketBundle,
+  volRatios: Record<AssetSymbol, number>,
+): MarketSnapshotSummary[] {
+  return ASSETS.map((asset) => {
+    const series = bundle.series[asset];
+    const candles = series.candles;
+    const lastCandle = candles[candles.length - 1];
+    const startCandle = candles[Math.max(0, series.evalStartIndex - 1)];
+    const lastPrice = lastCandle?.c ?? 0;
+    const startPrice = startCandle?.c ?? lastPrice;
+    const change30mPct =
+      startPrice > 0 ? ((lastPrice - startPrice) / startPrice) * 100 : 0;
+    const lastFunding = series.fundingByBar[series.fundingByBar.length - 1] ?? 0;
+
+    return {
+      asset,
+      lastPrice,
+      windowStartPrice: startPrice,
+      change30mPct: Number.isFinite(change30mPct) ? change30mPct : 0,
+      hourlyFundingRate: Number.isFinite(lastFunding) ? lastFunding : 0,
+      volRatio: volRatios[asset],
+      barTimestampMs: lastCandle?.t ?? bundle.cutoffMs,
+    };
+  });
+}
+
+function evaluatePopulation(
+  genomes: readonly StrategyGenome[],
+  bundle: AlignedMarketBundle,
+  evalBars: number,
+): ScoredStrategy[] {
+  const featureContext = createFeatureContext(bundle);
+  const evalInputs: Array<{ genome: StrategyGenome; simulation: ReturnType<typeof evaluateStrategy> }> = [];
+
+  for (const genome of genomes) {
+    try {
+      const { ast } = parseRademaDSL(genome.dsl);
+      const simulation = evaluateStrategy({
+        ast,
+        asset: genome.asset,
+        stopLossBps: genome.stopLossBps,
+        cooldownBars: genome.cooldownBars,
+        bundle,
+        evalBars,
+        featureContext,
+      });
+      evalInputs.push({ genome, simulation });
+    } catch {
+      // Skip malformed legacy entries defensively.
+    }
+  }
+
+  return scoreEpochStrategies(evalInputs);
+}
+
+function pruneLineage(
+  nodes: LineageNode[],
+  edges: LineageEdge[],
+): { lineageNodes: LineageNode[]; lineageEdges: LineageEdge[] } {
+  if (nodes.length <= MAX_LINEAGE_NODES) {
+    return { lineageNodes: nodes, lineageEdges: edges };
+  }
+
+  const genesisNodes = nodes.filter((n) => n.origin === 'genesis');
+  const otherNodes = nodes
+    .filter((n) => n.origin !== 'genesis')
+    .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  const keepCount = Math.max(0, MAX_LINEAGE_NODES - genesisNodes.length);
+  const kept = [...genesisNodes, ...otherNodes.slice(otherNodes.length - keepCount)];
+  const keptIds = new Set(kept.map((n) => n.id));
+  const keptEdges = edges.filter((e) => keptIds.has(e.childId) && keptIds.has(e.parentId));
+  return { lineageNodes: kept, lineageEdges: keptEdges };
+}
+
+function pruneEvolvedPool(
+  genomes: StrategyGenome[],
+  scored: readonly ScoredStrategy[],
+  archiveIds: Set<string>,
+): StrategyGenome[] {
+  const genesis = genomes.filter((g) => g.origin === 'genesis');
+  const evolved = genomes.filter((g) => g.origin !== 'genesis' && g.origin !== 'user');
+  if (evolved.length <= MAX_EVOLVED_GENOMES) {
+    return [...genesis, ...evolved];
+  }
+
+  const scoreById = new Map(scored.map((s) => [s.genome.id, s]));
+  const sorted = [...evolved].sort((a, b) => {
+    const aElite = archiveIds.has(a.id) ? 1 : 0;
+    const bElite = archiveIds.has(b.id) ? 1 : 0;
+    if (aElite !== bElite) return bElite - aElite;
+    const aScore = scoreById.get(a.id)?.qualityScore ?? -1;
+    const bScore = scoreById.get(b.id)?.qualityScore ?? -1;
+    if (aScore !== bScore) return bScore - aScore;
+    return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+  });
+
+  return [...genesis, ...sorted.slice(0, MAX_EVOLVED_GENOMES)];
+}
+
+function getKeeperPrivateKey(): Hex | null {
+  const rawKey = process.env.KEEPER_PRIVATE_KEY?.trim();
+  if (!rawKey || !/^0x[0-9a-fA-F]{64}$/.test(rawKey)) {
+    return null;
+  }
+  return rawKey as Hex;
+}
+
+async function pullMontraFeesBeforeSettlement(
+  vaultAddress: Address,
+  keeperKey: Hex,
+): Promise<void> {
+  const account = privateKeyToAccount(keeperKey);
+  const chain = getActiveChain();
+  const transport = http(getRpcUrl());
+  const publicClient = createPublicClient({ chain, transport });
+  const walletClient = createWalletClient({ account, chain, transport });
+
+  try {
+    const pullHash = await walletClient.writeContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'pullMontraFees',
+      args: [],
+    });
+    await publicClient.waitForTransactionReceipt({ hash: pullHash });
+  } catch (err) {
+    // FeeSplitter pull may revert when vault is not yet bound or owed fees are zero; log and proceed.
+    console.error('[RADEMA] pullMontraFees skipped or reverted:', err);
+  }
+}
+
+async function submitKeeperFinalizeEpoch(
+  vaultAddress: Address,
+  keeperKey: Hex,
+  epochId: number,
+  merkleRoot: Hex,
+  totalEpochPayoutWei: bigint,
+  snapshotCid: Hex,
+): Promise<Hex> {
+  const account = privateKeyToAccount(keeperKey);
+  const chain = getActiveChain();
+  const transport = http(getRpcUrl());
+  const publicClient = createPublicClient({ chain, transport });
+  const walletClient = createWalletClient({ account, chain, transport });
+
+  const finalizeHash = await walletClient.writeContract({
+    address: vaultAddress,
+    abi: RADEMA_VAULT_ABI,
+    functionName: 'finalizeEpoch',
+    args: [BigInt(epochId), merkleRoot, totalEpochPayoutWei, snapshotCid],
+  });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: finalizeHash });
+  if (receipt.status !== 'success') {
+    throw new SettlementAbortError('finalizeEpoch transaction reverted on-chain');
+  }
+  return finalizeHash;
+}
+
+function requireVaultDeployBlock(): bigint {
+  const deployEnv = process.env.VAULT_DEPLOY_BLOCK?.trim();
+  if (!deployEnv || !/^\d+$/.test(deployEnv)) {
+    throw new SettlementAbortError(
+      'VAULT_DEPLOY_BLOCK is required when NEXT_PUBLIC_VAULT_ADDRESS is set',
+    );
+  }
+  return BigInt(deployEnv);
+}
+
+function resolveLogStartBlock(deployBlock: bigint, persistedCursor?: string): bigint {
+  if (persistedCursor && /^\d+$/.test(persistedCursor)) {
+    const cursorNext = BigInt(persistedCursor) + 1n;
+    return cursorNext > deployBlock ? cursorNext : deployBlock;
+  }
+  return deployBlock;
+}
+
+/**
+ * Deterministic binary search for the canonical first block with block.timestamp >= epochEndSec.
+ * Verifies prevBlock.timestamp < epochEndSec whenever blockNumber > 0 so all nodes converge on
+ * the exact same block hash for Jackpot randomness.
+ */
+async function findCanonicalEpochEndBlock(
+  client: ReturnType<typeof createElysiumPublicClient>,
+  epochEndSec: bigint,
+  deployBlock: bigint,
+): Promise<{
+  pinnedBlockNumber: bigint;
+  pinnedBlockHash: Hex;
+  pinnedBlockTimestamp: bigint;
+  latestBlockNumber: bigint;
+  latestBlockTimestamp: bigint;
+}> {
+  const latestBlock = await client.getBlock({ blockTag: 'latest' });
+  if (!latestBlock.hash || latestBlock.number === null) {
+    throw new SettlementAbortError('Latest block hash unavailable for epoch settlement');
+  }
+  if (latestBlock.timestamp < epochEndSec) {
+    throw new SettlementAbortError(
+      `Chain head timestamp ${latestBlock.timestamp} has not reached epochEndSec ${epochEndSec}`,
+    );
+  }
+
+  let lo = deployBlock <= latestBlock.number ? deployBlock : 0n;
+  let hi = latestBlock.number;
+
+  let loBlock = await client.getBlock({ blockNumber: lo });
+  if (loBlock.timestamp >= epochEndSec) {
+    if (lo > 0n) {
+      const zeroBlock = await client.getBlock({ blockNumber: 0n });
+      if (zeroBlock.timestamp < epochEndSec) {
+        hi = lo;
+        lo = 0n;
+        loBlock = zeroBlock;
+      } else {
+        if (!loBlock.hash || loBlock.number === null) {
+          throw new SettlementAbortError('Pinned epoch-end block hash unavailable');
+        }
+        return {
+          pinnedBlockNumber: loBlock.number,
+          pinnedBlockHash: loBlock.hash,
+          pinnedBlockTimestamp: loBlock.timestamp,
+          latestBlockNumber: latestBlock.number,
+          latestBlockTimestamp: latestBlock.timestamp,
+        };
+      }
+    } else {
+      if (!loBlock.hash || loBlock.number === null) {
+        throw new SettlementAbortError('Pinned epoch-end block hash unavailable');
+      }
+      return {
+        pinnedBlockNumber: loBlock.number,
+        pinnedBlockHash: loBlock.hash,
+        pinnedBlockTimestamp: loBlock.timestamp,
+        latestBlockNumber: latestBlock.number,
+        latestBlockTimestamp: latestBlock.timestamp,
+      };
+    }
+  }
+
+  // Invariant: timestamp(lo) < epochEndSec <= timestamp(hi)
+  while (lo + 1n < hi) {
+    const mid = (lo + hi) >> 1n;
+    const midBlock = await client.getBlock({ blockNumber: mid });
+    if (midBlock.timestamp >= epochEndSec) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+
+  const pinnedBlock = await client.getBlock({ blockNumber: hi });
+  if (!pinnedBlock.hash || pinnedBlock.number === null) {
+    throw new SettlementAbortError('Canonical epoch-end block hash unavailable');
+  }
+  if (pinnedBlock.timestamp < epochEndSec) {
+    throw new SettlementAbortError('Canonical epoch-end block timestamp invariant failed');
+  }
+  if (pinnedBlock.number > 0n) {
+    const prevBlock = await client.getBlock({ blockNumber: pinnedBlock.number - 1n });
+    if (
+      prevBlock.number !== null &&
+      prevBlock.number !== pinnedBlock.number &&
+      prevBlock.timestamp >= epochEndSec
+    ) {
+      throw new SettlementAbortError('Canonical epoch-end block predecessor invariant failed');
+    }
+  }
+
+  return {
+    pinnedBlockNumber: pinnedBlock.number,
+    pinnedBlockHash: pinnedBlock.hash,
+    pinnedBlockTimestamp: pinnedBlock.timestamp,
+    latestBlockNumber: latestBlock.number,
+    latestBlockTimestamp: latestBlock.timestamp,
+  };
+}
+
+async function fetchOnChainSettlementInputs(
+  vaultAddress: Address,
+  epochId: number,
+  epochEndMs: number,
+  knownStakers: readonly Address[],
+  lastStakerScanBlock?: string,
+): Promise<{
+  vaultBalanceWei: bigint;
+  totalUnclaimedAllocatedWei: bigint;
+  lastFinalizedAtSec: bigint;
+  epochDurationSec: bigint;
+  epochEndBlockNumber: number;
+  epochEndBlockHash: Hex;
+  latestBlockTimestampSec: bigint;
+  stakers: StakerWeightInput[];
+  discoveredStakers: Address[];
+  scannedToBlock: string;
+}> {
+  const deployBlock = requireVaultDeployBlock();
+  const client = createElysiumPublicClient();
+  const stakedEvent = RADEMA_VAULT_ABI.find(
+    (item) => item.type === 'event' && item.name === 'Staked',
+  );
+  if (!stakedEvent) {
+    throw new SettlementAbortError('Staked event definition missing from ABI');
+  }
+
+  const epochEndSec = BigInt(Math.floor(epochEndMs / 1000));
+  const canonical = await findCanonicalEpochEndBlock(client, epochEndSec, deployBlock);
+
+  const [
+    vaultBalanceWei,
+    totalUnclaimedAllocatedWei,
+    lastFinalizedAtSec,
+    epochDurationSec,
+    totalStakedAtPinnedBlock,
+  ] = await Promise.all([
+    client.getBalance({ address: vaultAddress }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'totalUnclaimedAllocated',
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'lastFinalizedAt',
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'epochDuration',
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'totalStaked',
+      blockNumber: canonical.pinnedBlockNumber,
+    }),
+  ]);
+
+  const uniqueStakers = new Set<Address>(
+    knownStakers.filter((a) => isAddress(a)).map((a) => a.toLowerCase() as Address),
+  );
+
+  let fromBlock = resolveLogStartBlock(deployBlock, lastStakerScanBlock);
+  while (fromBlock <= canonical.pinnedBlockNumber) {
+    const toBlock =
+      fromBlock + STAKED_LOG_CHUNK_BLOCKS - 1n < canonical.pinnedBlockNumber
+        ? fromBlock + STAKED_LOG_CHUNK_BLOCKS - 1n
+        : canonical.pinnedBlockNumber;
+
+    const logs = await client.getLogs({
+      address: vaultAddress,
+      event: stakedEvent,
+      fromBlock,
+      toBlock,
+    });
+
+    for (const log of logs) {
+      const user = (log as { args?: { user?: Address } }).args?.user;
+      if (user && isAddress(user)) {
+        uniqueStakers.add(user.toLowerCase() as Address);
+      }
+    }
+
+    fromBlock = toBlock + 1n;
+  }
+
+  const candidateList = Array.from(uniqueStakers).sort();
+  const stakers: StakerWeightInput[] = [];
+  const activeStakers: Address[] = [];
+  let sumStakedBalances = 0n;
+
+  for (let i = 0; i < candidateList.length; i += MULTICALL_BATCH_SIZE) {
+    const chunk = candidateList.slice(i, i + MULTICALL_BATCH_SIZE);
+    const [balances, weights] = await Promise.all([
+      client.multicall({
+        contracts: chunk.map((account) => ({
+          address: vaultAddress,
+          abi: RADEMA_VAULT_ABI,
+          functionName: 'stakedBalanceOf' as const,
+          args: [account] as const,
+        })),
+        allowFailure: false,
+        blockNumber: canonical.pinnedBlockNumber,
+      }),
+      client.multicall({
+        contracts: chunk.map((account) => ({
+          address: vaultAddress,
+          abi: RADEMA_VAULT_ABI,
+          functionName: 'holderWeightForEpoch' as const,
+          args: [account, BigInt(epochId)] as const,
+        })),
+        allowFailure: false,
+        blockNumber: canonical.pinnedBlockNumber,
+      }),
+    ]);
+
+    for (let j = 0; j < chunk.length; j += 1) {
+      const account = chunk[j]!;
+      const stakedBal = BigInt(balances[j]!);
+      const [effectiveWeight] = weights[j]!;
+      sumStakedBalances += stakedBal;
+
+      if (effectiveWeight > 0n) {
+        stakers.push({ account, weightWei: effectiveWeight });
+      }
+      // Prune completely exited wallets (re-added automatically if a future Staked log appears).
+      if (stakedBal > 0n || effectiveWeight > 0n) {
+        activeStakers.push(account);
+      }
+    }
+  }
+
+  if (sumStakedBalances !== BigInt(totalStakedAtPinnedBlock)) {
+    throw new SettlementAbortError(
+      `Staker discovery invariant failed at block ${canonical.pinnedBlockNumber}: sum(stakedBalances)=${sumStakedBalances} !== vault.totalStaked()=${totalStakedAtPinnedBlock}`,
+    );
+  }
+
+  return {
+    vaultBalanceWei,
+    totalUnclaimedAllocatedWei: BigInt(totalUnclaimedAllocatedWei),
+    lastFinalizedAtSec: BigInt(lastFinalizedAtSec),
+    epochDurationSec: BigInt(epochDurationSec),
+    epochEndBlockNumber: Number(canonical.pinnedBlockNumber),
+    epochEndBlockHash: canonical.pinnedBlockHash,
+    latestBlockTimestampSec: canonical.latestBlockTimestamp,
+    stakers,
+    discoveredStakers: activeStakers,
+    scannedToBlock: canonical.pinnedBlockNumber.toString(),
+  };
+}
+
+async function resumePendingEpochSettlement(params: {
+  repo: StateRepository;
+  pending: EpochProofSnapshot;
+  vaultAddress: Address | null;
+  keeperKey: Hex | null;
+}): Promise<{ finalized: boolean; deferred: boolean }> {
+  const { repo, pending, vaultAddress, keeperKey } = params;
+  if (!vaultAddress) {
+    await repo.saveEpochProof({ ...pending, status: 'FINALIZED' });
+    return { finalized: true, deferred: false };
+  }
+  if (repo.isEphemeral()) {
+    throw new SettlementAbortError(
+      'Refusing on-chain settlement on ephemeral storage; configure DATABASE_URL',
+    );
+  }
+  if (!keeperKey) {
+    throw new SettlementAbortError('KEEPER_PRIVATE_KEY is required for on-chain settlement');
+  }
+
+  const client = createElysiumPublicClient();
+  const [onChainEpoch, lastFinalizedAtSec, epochDurationSec, latestBlock] = await Promise.all([
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'epochs',
+      args: [BigInt(pending.epochId)],
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'lastFinalizedAt',
+    }),
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'epochDuration',
+    }),
+    client.getBlock({ blockTag: 'latest' }),
+  ]);
+
+  const [onChainRoot, , , , onChainFinalizedAt] = onChainEpoch;
+  if (onChainFinalizedAt > 0n) {
+    if (onChainRoot.toLowerCase() !== pending.merkleRoot.toLowerCase()) {
+      throw new SettlementAbortError(
+        `On-chain merkleRoot mismatch for epoch ${pending.epochId}: on-chain=${onChainRoot}, pending=${pending.merkleRoot}`,
+      );
+    }
+    await repo.saveEpochProof({ ...pending, status: 'FINALIZED' });
+    return { finalized: true, deferred: false };
+  }
+
+  const totalPayoutWei = BigInt(pending.totalEpochPayoutWei);
+  if (
+    totalPayoutWei > 0n &&
+    lastFinalizedAtSec > 0n &&
+    latestBlock.timestamp < lastFinalizedAtSec + epochDurationSec
+  ) {
+    return { finalized: false, deferred: true };
+  }
+
+  let finalizedTxHash: Hex;
+  try {
+    finalizedTxHash = await submitKeeperFinalizeEpoch(
+      vaultAddress,
+      keeperKey,
+      pending.epochId,
+      pending.merkleRoot === ZERO_BYTES32 ? ZERO_BYTES32 : pending.merkleRoot,
+      totalPayoutWei,
+      pending.snapshotCid,
+    );
+  } catch (err) {
+    console.error(`[RADEMA] Retry finalizeEpoch failed for epoch ${pending.epochId}:`, err);
+    throw new SettlementAbortError(
+      'Epoch settlement retry aborted because finalizeEpoch transaction failed',
+    );
+  }
+
+  await repo.saveEpochProof({
+    ...pending,
+    status: 'FINALIZED',
+    finalizedTxHash,
+  });
+  return { finalized: true, deferred: false };
+}
+
+async function settleCompletedEpoch(params: {
+  repo: StateRepository;
+  epochId: number;
+  epochStartMs: number;
+  epochEndMs: number;
+  scored: readonly ScoredStrategy[];
+  userEntries: readonly UserStrategyEntry[];
+  nowMs: number;
+  knownStakers: readonly Address[];
+  lastStakerScanBlock?: string;
+}): Promise<{
+  snapshot: EpochProofSnapshot | null;
+  deferred: boolean;
+  discoveredStakers: Address[];
+  scannedToBlock?: string;
+}> {
+  const {
+    repo,
+    epochId,
+    epochStartMs,
+    epochEndMs,
+    scored,
+    userEntries,
+    nowMs,
+    knownStakers,
+    lastStakerScanBlock,
+  } = params;
+  const vaultAddress = getConfiguredVaultAddress();
+  const keeperKey = getKeeperPrivateKey();
+
+  if (vaultAddress) {
+    if (repo.isEphemeral()) {
+      throw new SettlementAbortError(
+        'Refusing on-chain settlement on ephemeral storage; configure DATABASE_URL',
+      );
+    }
+    if (!keeperKey) {
+      throw new SettlementAbortError('KEEPER_PRIVATE_KEY is required for on-chain settlement');
+    }
+    // Fail fast if VAULT_DEPLOY_BLOCK is missing before submitting any fee pull transaction.
+    requireVaultDeployBlock();
+  }
+
+  let vaultBalanceWei = 0n;
+  let totalUnclaimedAllocatedWei = 0n;
+  let lastFinalizedAtSec = 0n;
+  let epochDurationSec = 0n;
+  let latestBlockTimestampSec = 0n;
+  let epochEndBlockNumber: number | undefined;
+  let stakers: StakerWeightInput[] = [];
+  let epochEndBlockHash: Hex = keccak256(
+    encodePacked(['uint256', 'uint256'], [BigInt(epochId), BigInt(epochEndMs)]),
+  );
+  let discoveredStakers = [...knownStakers];
+  let scannedToBlock = lastStakerScanBlock;
+
+  if (vaultAddress && keeperKey) {
+    // Pull Montra fees BEFORE reading vaultBalanceWei so freshly pulled native HYPE enters this epoch's budget.
+    await pullMontraFeesBeforeSettlement(vaultAddress, keeperKey);
+
+    try {
+      const chainData = await fetchOnChainSettlementInputs(
+        vaultAddress,
+        epochId,
+        epochEndMs,
+        knownStakers,
+        lastStakerScanBlock,
+      );
+      vaultBalanceWei = chainData.vaultBalanceWei;
+      totalUnclaimedAllocatedWei = chainData.totalUnclaimedAllocatedWei;
+      lastFinalizedAtSec = chainData.lastFinalizedAtSec;
+      epochDurationSec = chainData.epochDurationSec;
+      epochEndBlockNumber = chainData.epochEndBlockNumber;
+      epochEndBlockHash = chainData.epochEndBlockHash;
+      latestBlockTimestampSec = chainData.latestBlockTimestampSec;
+      stakers = chainData.stakers;
+      discoveredStakers = chainData.discoveredStakers;
+      scannedToBlock = chainData.scannedToBlock;
+    } catch (err) {
+      console.error(`[RADEMA] Aborting epoch ${epochId} settlement due to RPC failure:`, err);
+      if (err instanceof SettlementAbortError) {
+        throw err;
+      }
+      throw new SettlementAbortError('Epoch settlement aborted because on-chain state read failed');
+    }
+  }
+
+  const settlement = settleEpoch({
+    epochId,
+    epochEndBlockHash,
+    vaultBalanceWei,
+    totalUnclaimedAllocatedWei,
+    scoredStrategies: scored,
+    stakers,
+  });
+
+  // Check on-chain payout cooldown BEFORE persisting or broadcasting non-zero finalizeEpoch.
+  if (
+    vaultAddress &&
+    settlement.totalEpochPayoutWei > 0n &&
+    lastFinalizedAtSec > 0n &&
+    latestBlockTimestampSec < lastFinalizedAtSec + epochDurationSec
+  ) {
+    return {
+      snapshot: null,
+      deferred: true,
+      discoveredStakers,
+      scannedToBlock,
+    };
+  }
+
+  const entryById = new Map(userEntries.map((e) => [e.id, e]));
+  const strategies: EpochProofStrategy[] = scored.map((item) => {
+    const userEntry = entryById.get(item.genome.id);
+    return {
+      id: item.genome.id,
+      wallet: item.genome.wallet,
+      origin: item.genome.origin,
+      asset: item.genome.asset,
+      canonicalDSL: item.genome.dsl,
+      stopLossBps: item.genome.stopLossBps,
+      cooldownBars: item.genome.cooldownBars,
+      commitmentHash: userEntry?.commitmentHash ?? item.genome.commitmentHash,
+      salt: userEntry?.salt,
+      epochSharpe: item.epochSharpe,
+      epochMmc: item.epochMmc,
+      tStat: item.tStat,
+      maxDrawdown: item.maxDrawdown,
+      subWinPos: item.subWinPos,
+      passedGate: item.passedGate,
+      uniqueness: item.uniqueness,
+      qualityScore: item.qualityScore,
+      netReturnPct: item.simulation.netReturnPct,
+    };
+  });
+
+  const snapshotBody = {
+    epochId,
+    epochStartMs,
+    epochEndMs,
+    ...(epochEndBlockNumber !== undefined ? { epochEndBlockNumber } : {}),
+    epochEndBlockHash: settlement.epochEndBlockHash,
+    merkleRoot: settlement.merkleRoot,
+    totalEpochPayoutWei: settlement.totalEpochPayoutWei.toString(),
+    strategies,
+  };
+  const snapshotCid = keccak256(toBytes(JSON.stringify(snapshotBody)));
+
+  const baseSnapshot: EpochProofSnapshot = {
+    epochId,
+    status: vaultAddress ? 'PENDING' : 'FINALIZED',
+    settledAtMs: nowMs,
+    epochStartMs,
+    epochEndMs,
+    ...(epochEndBlockNumber !== undefined ? { epochEndBlockNumber } : {}),
+    epochEndBlockHash: settlement.epochEndBlockHash,
+    snapshotCid,
+    merkleRoot: settlement.merkleRoot,
+    epochBudgetWei: settlement.epochBudgetWei.toString(),
+    totalEpochPayoutWei: settlement.totalEpochPayoutWei.toString(),
+    unallocatedReserveWei: settlement.unallocatedReserveWei.toString(),
+    activeSkillPoolWei: settlement.activeSkillPoolWei.toString(),
+    activeStakePoolWei: settlement.activeStakePoolWei.toString(),
+    holderYieldPoolWei: settlement.holderYieldPoolWei.toString(),
+    superDrawPoolWei: settlement.superDrawPoolWei.toString(),
+    emptyActiveFallbackApplied: settlement.emptyActiveFallbackApplied,
+    superDrawWinners: settlement.superDrawWinners.map((w) => ({
+      account: w.account,
+      amountWei: w.amountWei.toString(),
+      rank: w.rank,
+    })),
+    entries: settlement.entries.map((e) => ({
+      account: e.account,
+      amountWei: e.amountWei.toString(),
+      activeSkillWei: e.activeSkillWei.toString(),
+      activeStakeWei: e.activeStakeWei.toString(),
+      holderYieldWei: e.holderYieldWei.toString(),
+      superDrawWei: e.superDrawWei.toString(),
+    })),
+    proofs: settlement.proofs,
+    strategies,
+  };
+
+  // Phase 1: Persist PENDING proof BEFORE broadcasting finalizeEpoch so crash/timeout never orphans Merkle proofs.
+  await repo.saveEpochProof(baseSnapshot);
+
+  if (vaultAddress && keeperKey) {
+    let finalizedTxHash: Hex;
+    try {
+      finalizedTxHash = await submitKeeperFinalizeEpoch(
+        vaultAddress,
+        keeperKey,
+        epochId,
+        settlement.merkleRoot === ZERO_BYTES32 ? ZERO_BYTES32 : settlement.merkleRoot,
+        settlement.totalEpochPayoutWei,
+        snapshotCid,
+      );
+    } catch (err) {
+      console.error(`[RADEMA] finalizeEpoch failed for epoch ${epochId} (PENDING proof preserved for safe retry):`, err);
+      throw new SettlementAbortError('Epoch settlement aborted because finalizeEpoch transaction failed');
+    }
+
+    // Phase 2: Promote persisted proof to FINALIZED with on-chain tx hash.
+    const finalizedSnapshot: EpochProofSnapshot = {
+      ...baseSnapshot,
+      status: 'FINALIZED',
+      finalizedTxHash,
+    };
+    await repo.saveEpochProof(finalizedSnapshot);
+    return {
+      snapshot: finalizedSnapshot,
+      deferred: false,
+      discoveredStakers,
+      scannedToBlock,
+    };
+  }
+
+  return {
+    snapshot: baseSnapshot,
+    deferred: false,
+    discoveredStakers,
+    scannedToBlock,
+  };
+}
+
+async function executeEngineTick(options: TickOptions = {}): Promise<TickResult> {
+  const repo = getRepository(options.repo);
+  const nowMs = options.nowMs ?? Date.now();
+  const fetcher = options.fetcher ?? globalThis.fetch;
+  const allowSettlement = options.allowSettlement !== false;
+  const vaultAddress = getConfiguredVaultAddress();
+
+  const existingState = await repo.getArenaState();
+  let authoritativeWindow: AuthoritativeEpochWindow | null = null;
+
+  if (vaultAddress) {
+    try {
+      authoritativeWindow = await resolveAuthoritativeEpochWindow(nowMs, vaultAddress);
+    } catch (err) {
+      console.error('[RADEMA] Failed to sync epoch window from RademaVault:', err);
+      if (
+        allowSettlement &&
+        existingState &&
+        existingState.currentEpochId > 0 &&
+        nowMs >= existingState.epochEndMs
+      ) {
+        throw new SettlementAbortError('Epoch settlement aborted because vault epoch sync failed');
+      }
+    }
+  } else {
+    authoritativeWindow = { ...deriveLocalEpochWindow(nowMs), source: 'local' };
+  }
+
+  let state: ArenaState;
+  if (existingState) {
+    state = { ...existingState, genomes: [...existingState.genomes] };
+    // When vault is configured, on-chain epoch clock is strictly authoritative (prevents local-clock desync).
+    if (authoritativeWindow && authoritativeWindow.source === 'onchain') {
+      state.currentEpochId = authoritativeWindow.epochId;
+      state.epochStartMs = authoritativeWindow.epochStartMs;
+      state.epochEndMs = authoritativeWindow.epochEndMs;
+    }
+  } else {
+    const bootWindow = authoritativeWindow ?? { epochId: 0, epochStartMs: nowMs, epochEndMs: nowMs };
+    state = createInitialArenaState(nowMs, bootWindow);
+  }
+
+  // Ensure all 6 Genesis genomes are always present in the pool.
+  const existingIds = new Set(state.genomes.map((g) => g.id));
+  for (const genesis of GENESIS_GENOMES) {
+    if (!existingIds.has(genesis.id)) {
+      state.genomes.unshift({ ...genesis, parentIds: [...genesis.parentIds] });
+      existingIds.add(genesis.id);
+    }
+  }
+
+  // Phase 1: Settle any ended epoch BEFORE mutations using its exact [epochStartMs, epochEndMs] market window.
+  // Public read routes pass allowSettlement: false so only authenticated cron ticks settle epochs.
+  let settledEpochId: number | null = null;
+  let knownStakers = [...(state.knownStakers ?? [])];
+  let lastStakerScanBlock = state.lastStakerScanBlock;
+
+  if (allowSettlement && state.currentEpochId > 0 && nowMs >= state.epochEndMs) {
+    const existingProof = await repo.getEpochProof(state.currentEpochId);
+    let settlementDeferred = false;
+
+    if (existingProof && existingProof.status === 'PENDING') {
+      const resumed = await resumePendingEpochSettlement({
+        repo,
+        pending: existingProof,
+        vaultAddress,
+        keeperKey: getKeeperPrivateKey(),
+      });
+      if (resumed.finalized) {
+        settledEpochId = state.currentEpochId;
+      } else {
+        settlementDeferred = resumed.deferred;
+      }
+    } else if (!existingProof) {
+      const settleBars = Math.max(1, Math.floor((state.epochEndMs - state.epochStartMs) / BAR_MS));
+      let settlementBundle: AlignedMarketBundle;
+      try {
+        settlementBundle = await fetchAlignedMarketBundle({
+          assets: ASSETS,
+          evalStartMs: state.epochStartMs,
+          evalEndMs: state.epochEndMs,
+          cutoffMs: state.epochEndMs,
+          fetcher,
+        });
+      } catch (err) {
+        console.error(`[RADEMA] Settlement market fetch failed for epoch ${state.currentEpochId}:`, err);
+        const staleState: ArenaState = {
+          ...state,
+          lastTickAtMs: nowMs,
+          marketStatus: 'STALE',
+          marketError: 'HyperCore market feed unavailable',
+        };
+        await repo.saveArenaState(staleState);
+        return { state: staleState, mutated: false, settledEpochId: null };
+      }
+
+      const endedUserEntries = await repo.getUserStrategies(state.currentEpochId);
+      const endedUserGenomes = endedUserEntries.map(userEntryToGenome);
+      const preMutationPool: StrategyGenome[] = [...state.genomes, ...endedUserGenomes];
+      const settledScored = evaluatePopulation(preMutationPool, settlementBundle, settleBars);
+
+      const settlementResult = await settleCompletedEpoch({
+        repo,
+        epochId: state.currentEpochId,
+        epochStartMs: state.epochStartMs,
+        epochEndMs: state.epochEndMs,
+        scored: settledScored,
+        userEntries: endedUserEntries,
+        nowMs,
+        knownStakers,
+        lastStakerScanBlock,
+      });
+
+      knownStakers = settlementResult.discoveredStakers;
+      lastStakerScanBlock = settlementResult.scannedToBlock;
+      if (settlementResult.deferred) {
+        settlementDeferred = true;
+      } else {
+        settledEpochId = state.currentEpochId;
+      }
+    }
+
+    // Advance epoch window only after verified finalization (not when cooldown deferred).
+    if (!settlementDeferred) {
+      if (vaultAddress) {
+        try {
+          const refreshed = await resolveAuthoritativeEpochWindow(nowMs, vaultAddress);
+          state.currentEpochId = refreshed.epochId;
+          state.epochStartMs = refreshed.epochStartMs;
+          state.epochEndMs = refreshed.epochEndMs;
+        } catch (err) {
+          console.error('[RADEMA] Failed to refresh post-settlement epoch window:', err);
+          state.currentEpochId += 1;
+          state.epochStartMs = state.epochEndMs;
+          state.epochEndMs = state.epochEndMs + EPOCH_DURATION_MS;
+        }
+      } else {
+        const localWindow = deriveLocalEpochWindow(nowMs);
+        if (localWindow.epochId > state.currentEpochId) {
+          state.currentEpochId = localWindow.epochId;
+          state.epochStartMs = localWindow.epochStartMs;
+          state.epochEndMs = localWindow.epochEndMs;
+        } else {
+          state.currentEpochId += 1;
+          state.epochStartMs = state.epochEndMs;
+          state.epochEndMs = state.epochEndMs + EPOCH_DURATION_MS;
+        }
+      }
+    }
+  } else if (
+    allowSettlement &&
+    !vaultAddress &&
+    authoritativeWindow &&
+    authoritativeWindow.epochId > state.currentEpochId
+  ) {
+    state.currentEpochId = authoritativeWindow.epochId;
+    state.epochStartMs = authoritativeWindow.epochStartMs;
+    state.epochEndMs = authoritativeWindow.epochEndMs;
+  }
+
+  // Phase 2: Evaluate live rolling window for the active epoch and run scheduled mutation.
+  const cutoffMs = Math.floor(nowMs / BAR_MS) * BAR_MS;
+  const evalEndMs = cutoffMs;
+  const evalStartMs = evalEndMs - EPOCH_BARS * BAR_MS;
+
+  let bundle: AlignedMarketBundle;
+  try {
+    bundle = await fetchAlignedMarketBundle({
+      assets: ASSETS,
+      evalStartMs,
+      evalEndMs,
+      cutoffMs,
+      fetcher,
+    });
+  } catch (err) {
+    console.error('[RADEMA] Live HyperCore market fetch failed:', err);
+    const staleState: ArenaState = {
+      ...state,
+      lastTickAtMs: nowMs,
+      marketStatus: 'STALE',
+      marketError: 'HyperCore market feed unavailable',
+      knownStakers,
+      ...(lastStakerScanBlock !== undefined ? { lastStakerScanBlock } : {}),
+    };
+    await repo.saveArenaState(staleState);
+    return { state: staleState, mutated: false, settledEpochId };
+  }
+
+  const userEntries =
+    state.currentEpochId > 0 ? await repo.getUserStrategies(state.currentEpochId) : [];
+  const userGenomes = userEntries.map(userEntryToGenome);
+  const activePool: StrategyGenome[] = [...state.genomes, ...userGenomes];
+
+  let scored = evaluatePopulation(activePool, bundle, EPOCH_BARS);
+  // Keep MAP-Elites archive strictly on protocol-owned strategies so mid-epoch user DSLs cannot leak via evolution.
+  let archive = updateMapElitesArchive(
+    state.archive,
+    scored.filter((s) => s.genome.origin !== 'user'),
+  );
+  let genomes = [...state.genomes];
+  let lineageNodes = [...state.lineageNodes];
+  let lineageEdges = [...state.lineageEdges];
+  let lastMutationAtMs = state.lastMutationAtMs;
+  let mutated = false;
+
+  const shouldMutate =
+    options.forceMutation === true ||
+    lastMutationAtMs === null ||
+    nowMs - lastMutationAtMs >= MUTATION_INTERVAL_MS;
+
+  if (shouldMutate) {
+    const eliteParents = Object.values(archive.cells)
+      .filter((cell) => cell.genome.origin !== 'user')
+      .sort((a, b) => b.fitness - a.fitness)
+      .slice(0, 6)
+      .map((cell) => cell.genome);
+    const parentPool = eliteParents.length > 0 ? eliteParents : [...GENESIS_GENOMES];
+
+    const seed = (Math.floor(nowMs / 1000) ^ (state.currentEpochId * 2654435761)) >>> 0;
+    const topScore = scored.reduce((best, s) => Math.max(best, s.qualityScore), 0);
+    const telemetrySummary = `Epoch ${state.currentEpochId}, active=${scored.length}, bestQuality=${topScore.toFixed(3)}, archiveCells=${Object.keys(archive.cells).length}/16`;
+
+    const candidate = await mutateWithOptionalLLM({
+      parents: parentPool,
+      seed,
+      geminiApiKey: process.env.GEMINI_API_KEY,
+      groqApiKey: process.env.GROQ_API_KEY,
+      telemetrySummary,
+      fetcher,
+    });
+
+    const childGenome: StrategyGenome = {
+      ...candidate.genome,
+      createdAtMs: nowMs,
+    };
+
+    if (!genomes.some((g) => g.id === childGenome.id)) {
+      genomes.push(childGenome);
+      scored = evaluatePopulation([...genomes, ...userGenomes], bundle, EPOCH_BARS);
+      archive = updateMapElitesArchive(
+        archive,
+        scored.filter((s) => s.genome.origin !== 'user'),
+      );
+
+      const childScored = scored.find((s) => s.genome.id === childGenome.id);
+      lineageNodes.push({
+        id: childGenome.id,
+        name: childGenome.name,
+        asset: childGenome.asset,
+        dsl: childGenome.dsl,
+        origin: childGenome.origin,
+        generation: childGenome.generation,
+        parentIds: [...candidate.parentIds],
+        mutationOp: candidate.mutationOp,
+        mutationDiff: candidate.mutationDiff,
+        rationale: candidate.rationale,
+        qualityScore: childScored?.qualityScore ?? 0,
+        epochSharpe: childScored?.epochSharpe ?? 0,
+        netReturnPct: childScored?.simulation.netReturnPct ?? 0,
+        passedGate: childScored?.passedGate ?? false,
+        createdAtMs: nowMs,
+      });
+
+      for (const parentId of candidate.parentIds) {
+        lineageEdges.push({
+          parentId,
+          childId: childGenome.id,
+          mutationOp: candidate.mutationOp,
+          mutationDiff: candidate.mutationDiff,
+          createdAtMs: nowMs,
+        });
+      }
+
+      const prunedLineage = pruneLineage(lineageNodes, lineageEdges);
+      lineageNodes = prunedLineage.lineageNodes;
+      lineageEdges = prunedLineage.lineageEdges;
+      mutated = true;
+    }
+
+    lastMutationAtMs = nowMs;
+  }
+
+  // Sync latest scores into existing lineage nodes so the evolution graph stays accurate.
+  const scoredById = new Map(scored.map((s) => [s.genome.id, s]));
+  lineageNodes = lineageNodes.map((node) => {
+    const match = scoredById.get(node.id);
+    if (!match) return node;
+    return {
+      ...node,
+      qualityScore: match.qualityScore,
+      epochSharpe: match.epochSharpe,
+      netReturnPct: match.simulation.netReturnPct,
+      passedGate: match.passedGate,
+    };
+  });
+
+  const archiveIds = new Set(Object.values(archive.cells).map((cell) => cell.strategyId));
+  genomes = pruneEvolvedPool(genomes, scored, archiveIds);
+
+  const assetVolRatios = computeAssetVolRatios(bundle);
+  // Strictly exclude sealed mid-epoch user strategies from ensembleSignals so user positions never leak into contributors[].
+  const protocolScored = scored.filter((s) => s.genome.origin !== 'user');
+  const currentPositions: Record<string, number> = {};
+  for (const s of protocolScored) {
+    currentPositions[s.genome.id] = s.simulation.lastSignal;
+  }
+  const ensembleSignals = computeEnsembleSignals({
+    genomes: protocolScored,
+    currentPositions,
+    assetVolRatios,
+    unlocked: true,
+  });
+  const marketSnapshots = buildMarketSnapshots(bundle, assetVolRatios);
+  const liveAnchors = buildLiveAnchorsFromBundle(protocolScored, bundle);
+  const benchmarkAnchor = buildBenchmarkAnchorFromBundle(bundle);
+  const protocolTradeEvents = buildProtocolTradeEventsFromBundle(protocolScored, bundle);
+  const recentEpochIds = await repo.listEpochIds();
+
+  const nextState: ArenaState = {
+    version: 1,
+    currentEpochId: state.currentEpochId,
+    epochStartMs: state.epochStartMs,
+    epochEndMs: state.epochEndMs,
+    lastTickAtMs: nowMs,
+    lastMutationAtMs,
+    marketStatus: 'LIVE',
+    marketError: null,
+    marketSnapshots,
+    genomes,
+    scoredStrategies: scored.map(serializeScoredStrategy),
+    archive,
+    ensembleSignals,
+    lineageNodes,
+    lineageEdges,
+    recentEpochIds,
+    knownStakers,
+    ...(lastStakerScanBlock !== undefined ? { lastStakerScanBlock } : {}),
+    liveAnchors,
+    benchmarkAnchor,
+    protocolTradeEvents,
+  };
+
+  await repo.saveArenaState(nextState);
+  return { state: nextState, mutated, settledEpochId };
+}
+
+export async function runEngineTick(options: TickOptions = {}): Promise<TickResult> {
+  if (activeTickPromise) {
+    return activeTickPromise;
+  }
+  const repo = getRepository(options.repo);
+  const run = async (): Promise<TickResult> => {
+    if (repo.withTickLock) {
+      const lockedResult = await repo.withTickLock(() => executeEngineTick(options));
+      if (lockedResult !== null) {
+        return lockedResult;
+      }
+      // Another serverless instance holds the advisory lock; return latest persisted state cleanly.
+      const nowMs = options.nowMs ?? Date.now();
+      const persisted = await repo.getArenaState();
+      return {
+        state: persisted ?? createInitialArenaState(nowMs, deriveLocalEpochWindow(nowMs)),
+        mutated: false,
+        settledEpochId: null,
+      };
+    }
+    return executeEngineTick(options);
+  };
+
+  activeTickPromise = run().finally(() => {
+    activeTickPromise = null;
+  });
+  return activeTickPromise;
+}
+
+export async function fetchPreviewMarketBundle(
+  nowMs = Date.now(),
+  fetcher: typeof fetch = globalThis.fetch,
+): Promise<AlignedMarketBundle> {
+  const cutoffMs = Math.floor(nowMs / BAR_MS) * BAR_MS;
+  if (
+    previewBundleCache &&
+    previewBundleCache.cutoffMs === cutoffMs &&
+    nowMs - previewBundleCache.fetchedAtMs < PREVIEW_BUNDLE_CACHE_TTL_MS
+  ) {
+    return previewBundleCache.bundle;
+  }
+
+  const evalEndMs = cutoffMs;
+  const evalStartMs = evalEndMs - PREVIEW_BARS * BAR_MS;
+  const bundle = await fetchAlignedMarketBundle({
+    assets: ASSETS,
+    evalStartMs,
+    evalEndMs,
+    cutoffMs,
+    fetcher,
+  });
+
+  previewBundleCache = { cutoffMs, fetchedAtMs: nowMs, bundle };
+  return bundle;
+}
+
+export async function runPreviewSimulation(params: {
+  dsl: string;
+  asset: AssetSymbol;
+  stopLossBps: number;
+  cooldownBars: number;
+  nowMs?: number;
+  fetcher?: typeof fetch;
+}): Promise<PreviewSimulationResult> {
+  const parsed = parseRademaDSL(params.dsl);
+  const canonicalDSL = canonicalPrint(parsed.ast);
+  const bundle = await fetchPreviewMarketBundle(params.nowMs, params.fetcher);
+  const simulation = evaluateStrategy({
+    ast: parsed.ast,
+    asset: params.asset,
+    stopLossBps: params.stopLossBps,
+    cooldownBars: params.cooldownBars,
+    bundle,
+    evalBars: PREVIEW_BARS,
+  });
+
+  const previewGenome: StrategyGenome = {
+    id: 'PREVIEW',
+    name: 'Preview Diagnostic',
+    description: '6h Diagnostic Preview',
+    asset: params.asset,
+    dsl: canonicalDSL,
+    stopLossBps: params.stopLossBps,
+    cooldownBars: params.cooldownBars,
+    origin: 'user',
+    generation: 0,
+    parentIds: [],
+  };
+  const [scored] = scoreEpochStrategies([{ genome: previewGenome, simulation }]);
+
+  return {
+    diagnosticBadge: DIAGNOSTIC_PREVIEW_BADGE,
+    canonicalDSL,
+    astStats: {
+      nodes: parsed.nodes,
+      depth: parsed.depth,
+    },
+    metrics: {
+      netReturnPct: simulation.netReturnPct,
+      epochSharpe: scored?.epochSharpe ?? 0,
+      annualizedSharpe: scored?.annualizedSharpe ?? 0,
+      tStat: scored?.tStat ?? 0,
+      maxDrawdown: simulation.maxDrawdown,
+      subWinPos: scored?.subWinPos ?? 0,
+      activeBars: simulation.activeBars,
+      totalTurnover: simulation.totalTurnover,
+      realizedVol: simulation.realizedVol,
+      stopLossTriggers: simulation.stopLossTriggers,
+      passedGate: scored?.passedGate ?? false,
+    },
+    equityCurve: simulation.equityCurve,
+    timestamps: simulation.timestamps,
+    lastSignal: simulation.lastSignal,
+    marketStatus: 'LIVE',
+  };
+}
