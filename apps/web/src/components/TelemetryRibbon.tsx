@@ -253,7 +253,7 @@ export function TelemetryRibbon({
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
           >
             <Compass className="h-3.5 w-3.5 text-[#F5A623]" />
-            <span className="hidden xl:inline">Roadmap</span>
+            <span className="hidden md:inline">Roadmap</span>
           </button>
 
           <button
