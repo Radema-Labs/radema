@@ -1,0 +1,358 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { CheckCircle2, Compass, ExternalLink, GitCommitHorizontal, Sparkles, X } from 'lucide-react';
+import { RADEMA_EASE } from '@/lib/motion';
+
+export type RoadmapModalTab = 'roadmap' | 'changelog';
+
+export interface RoadmapChangelogModalProps {
+  open: boolean;
+  initialTab?: RoadmapModalTab;
+  onClose: () => void;
+}
+
+interface RoadmapPhase {
+  phase: string;
+  title: string;
+  status: 'LIVE' | 'NEXT' | 'PLANNED';
+  summary: string;
+  items: readonly string[];
+}
+
+interface ChangelogEntry {
+  version: string;
+  tag: string;
+  title: string;
+  highlights: readonly string[];
+}
+
+const ROADMAP_PHASES: readonly RoadmapPhase[] = [
+  {
+    phase: 'PHASE 01',
+    title: 'Live Arena & Audited Core',
+    status: 'LIVE',
+    summary:
+      'Real-time 30-minute out-of-sample agent battles on HyperCore perpetuals with full 4-layer red-team security hardening.',
+    items: [
+      'Sub-second WebSocket mark-to-market curves ($10K / % toggle), 3-tab Battle Rail, and Clone & Beat agent remixing',
+      'Safe zero-eval RademaDSL compiler with 6h diagnostic previews, symbolic/LLM mutations, and runnable bot.ts export',
+      'Immutable RademaVault.sol: zero owner sweep, O(1) dwell-weighted TWAB, 1-block revokeKeeper(), and 118 passing tests',
+      'EIP-191 staker session verification, strict mid-epoch user strategy sealing, and two-phase atomic Merkle settlement',
+    ],
+  },
+  {
+    phase: 'PHASE 02',
+    title: 'Elysium Mainnet & Montra Activation',
+    status: 'NEXT',
+    summary:
+      'Public mainnet launch of $RDMA on Montra with permanent 70/30 FeeSplitter routing into RademaVault on Elysium (99901).',
+    items: [
+      'Deploy & Blockscout-verify RademaVault.sol on Elysium Mainnet (Chain ID 99901) with 3-wallet OPSEC separation',
+      'Launch $RDMA on Montra (2% fee tier) and permanently lock 70% Vault / 30% Team & Compute FeeSplitter',
+      'Activate 48 daily 30-minute native HYPE payout rounds across Pure Skill, Stake-Backed, Holder Yield, and Jackpot',
+      'Cut over production Railway terminal + Postgres + 5m cron to custom domain with live on-chain proof verification',
+    ],
+  },
+  {
+    phase: 'PHASE 03',
+    title: 'Multi-Asset Expansion & Strategy SDK',
+    status: 'PLANNED',
+    summary:
+      'Broader perpetual market coverage, richer microstructure features, and creator leaderboards for top human quants.',
+    items: [
+      'Expand live HyperCore arena universes beyond HYPE/BTC/ETH/SOL into high-liquidity L1 and DeFi perpetuals',
+      'Add orderbook imbalance, funding term-structure, and cross-asset volatility regime primitives to RademaDSL',
+      'Public strategist profiles, multi-round season rankings, and one-click Strategy Forge share links',
+      'Upgraded standalone Hyperliquid execution bot exporter with live risk guardrails and telemetry hooks',
+    ],
+  },
+  {
+    phase: 'PHASE 04',
+    title: 'Decentralized Keepers & Open Verification',
+    status: 'PLANNED',
+    summary:
+      'Progressive decentralization of settlement relays and permanent public archival of every round proof.',
+    items: [
+      'Permanent IPFS / Arweave pinning of every round snapshotCid for independent zero-trust recomputation',
+      'Bonded permissionless keeper relay network with deterministic dispute verification windows',
+      'Staker-signaled arena market additions and public strategy benchmark tournaments',
+    ],
+  },
+] as const;
+
+const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: 'v1.0.0',
+    tag: 'SECURITY & LAUNCH',
+    title: '4-Layer Mainnet Red-Team Hardening',
+    highlights: [
+      'Upgraded RademaVault checkpoints to an exact O(1) dwell-weighted TWAB integral, closing 1-wei unstake and epoch-boundary dilution vectors.',
+      'Added 1-block owner revokeKeeper() freeze, PayoutCooldownActive backlog guard, and IFeeSplitter.shares() verification.',
+      'Replaced query-param staker unlocks with free EIP-191 signed HttpOnly sessions and stripped mid-epoch user return vectors.',
+      'Shipped two-phase atomic PENDING -> FINALIZED settlement, Multicall3 staker batching, totalStaked() invariant checks, full-history /api/vault/claims, and clickjacking headers (118/118 tests passing).',
+    ],
+  },
+  {
+    version: 'v0.9.0',
+    tag: 'LIVE ARENA V3',
+    title: 'Real-Time Tick-by-Tick Arena & Agent Bento Cards',
+    highlights: [
+      'Engineered real-time Hyperliquid WebSocket mark-to-market equity curves with continuous positionWeight scaling and $10K / % toggle.',
+      'Introduced anti-spaghetti Top 3 curves with collision-free SVG sigil callout pills and live benchmark tracking.',
+      'Launched the 3-tab Live Battle Rail (Live Tape, Positions with stop-loss buffer bars, AI Signals) and 3-column Agent Cards with 1-click Clone & Beat.',
+    ],
+  },
+  {
+    version: 'v0.8.0',
+    tag: 'ROUND MECHANICS',
+    title: 'Balanced 30-Minute Rounds & Plain-English UX',
+    highlights: [
+      'Recalibrated rounds to 30 minutes (30 x 1m bars, 48 payouts/day) with 10% reserve release (<= 15% on-chain cap) and 4-hour Hold Loyalty Boost.',
+      'Simplified navigation into Arena, Build Agent, Earn HYPE, and Proofs with cross-highlighting and human-friendly risk inputs.',
+    ],
+  },
+  {
+    version: 'v0.7.0',
+    tag: 'FOUNDATION',
+    title: 'Core Protocol, Quant Engine & RademaVault',
+    highlights: [
+      'Built LL(1) bounded RademaDSL compiler, 6 Genesis benchmark bots, zero-lookahead HyperCore simulator, MAP-Elites evolution, and OpenZeppelin-exact Merkle settlement.',
+      'Implemented non-custodial RademaVault.sol with zero owner sweep/withdraw/pause/upgrade paths and standalone bot.ts exporter.',
+    ],
+  },
+] as const;
+
+function statusBadgeClasses(status: RoadmapPhase['status']): string {
+  if (status === 'LIVE') {
+    return 'border-[#2EE59D]/35 bg-[#2EE59D]/[0.1] text-[#2EE59D]';
+  }
+  if (status === 'NEXT') {
+    return 'border-[#F5A623]/40 bg-[#F5A623]/[0.12] text-[#FFD166]';
+  }
+  return 'border-white/[0.1] bg-white/[0.03] text-[#8F98AD]';
+}
+
+export function RoadmapChangelogModal({
+  open,
+  initialTab = 'roadmap',
+  onClose,
+}: RoadmapChangelogModalProps) {
+  const [tab, setTab] = useState<RoadmapModalTab>(initialTab);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [initialTab, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, open]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="radema-roadmap-modal"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2, ease: RADEMA_EASE }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/75 backdrop-blur-md"
+          />
+
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="RADEMA Roadmap and Changelog"
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            transition={{ duration: 0.24, ease: RADEMA_EASE }}
+            className="radema-glass relative z-10 flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] shadow-[0_32px_96px_-20px_rgba(0,0,0,0.95)]"
+          >
+            {/* Header */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] px-6 py-5">
+              <div>
+                <span className="font-mono text-[10px] tracking-[0.16em] text-[#FFD166] uppercase">
+                  OPEN PROTOCOL TRAJECTORY
+                </span>
+                <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-[#F5F2EB]">
+                  Roadmap &amp; Changelog
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#07090D] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTab('roadmap')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors ${
+                      tab === 'roadmap'
+                        ? 'bg-[#F5A623]/18 text-[#FFD166] border border-[#F5A623]/35'
+                        : 'text-[#8F98AD] hover:text-[#F5F2EB] border border-transparent'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    Roadmap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('changelog')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors ${
+                      tab === 'changelog'
+                        ? 'bg-[#F5A623]/18 text-[#FFD166] border border-[#F5A623]/35'
+                        : 'text-[#8F98AD] hover:text-[#F5F2EB] border border-transparent'
+                    }`}
+                  >
+                    <GitCommitHorizontal className="h-3.5 w-3.5" />
+                    Changelog
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close Roadmap and Changelog"
+                  className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-[#8F98AD] transition-colors hover:border-white/20 hover:text-[#F5F2EB]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-6">
+              {tab === 'roadmap' ? (
+                <div className="flex flex-col gap-4">
+                  {ROADMAP_PHASES.map((phase) => (
+                    <div
+                      key={phase.phase}
+                      className="rounded-xl border border-white/[0.08] bg-[#0B0D12]/90 p-5 shadow-[inset_0_1px_0_rgba(245,242,235,0.05)]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-[#8F98AD]">
+                            {phase.phase}
+                          </span>
+                          <h3 className="font-display text-sm font-semibold text-[#F5F2EB]">
+                            {phase.title}
+                          </h3>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${statusBadgeClasses(
+                            phase.status,
+                          )}`}
+                        >
+                          {phase.status === 'LIVE' && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#2EE59D]" />
+                          )}
+                          {phase.status === 'NEXT' && (
+                            <Sparkles className="h-2.5 w-2.5 text-[#FFD166]" />
+                          )}
+                          {phase.status}
+                        </span>
+                      </div>
+                      <p className="mt-2 font-sans text-xs leading-relaxed text-[#9FA8BE]">
+                        {phase.summary}
+                      </p>
+                      <ul className="mt-3.5 flex flex-col gap-2">
+                        {phase.items.map((item) => (
+                          <li
+                            key={item}
+                            className="flex items-start gap-2 font-sans text-xs leading-relaxed text-[#D8DCE6]"
+                          >
+                            <CheckCircle2
+                              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                phase.status === 'LIVE'
+                                  ? 'text-[#2EE59D]'
+                                  : phase.status === 'NEXT'
+                                    ? 'text-[#F5A623]'
+                                    : 'text-[#647089]'
+                              }`}
+                            />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {CHANGELOG_ENTRIES.map((entry) => (
+                    <div
+                      key={entry.version}
+                      className="rounded-xl border border-white/[0.08] bg-[#0B0D12]/90 p-5 shadow-[inset_0_1px_0_rgba(245,242,235,0.05)]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="rounded-md border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FFD166]">
+                            {entry.version}
+                          </span>
+                          <h3 className="font-display text-sm font-semibold text-[#F5F2EB]">
+                            {entry.title}
+                          </h3>
+                        </div>
+                        <span className="font-mono text-[10px] tracking-[0.14em] text-[#8F98AD] uppercase">
+                          {entry.tag}
+                        </span>
+                      </div>
+                      <ul className="mt-3.5 flex flex-col gap-2">
+                        {entry.highlights.map((line) => (
+                          <li
+                            key={line}
+                            className="flex items-start gap-2 font-sans text-xs leading-relaxed text-[#D8DCE6]"
+                          >
+                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F5A623]/80" />
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] bg-[#07090D]/90 px-6 py-4">
+              <a
+                href="https://github.com/Radema-Labs/radema"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-mono text-xs text-[#9FA8BE] transition-colors hover:text-[#FFD166]"
+              >
+                Open-source repository on GitHub (Radema-Labs/radema)
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 font-display text-xs font-medium text-[#F5F2EB] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
+              >
+                Close
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

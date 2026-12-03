@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import {
   ArrowRightLeft,
+  Compass,
   HelpCircle,
   LogOut,
   RefreshCw,
@@ -29,6 +30,7 @@ export interface TelemetryRibbonProps {
   onSelectTab: (tab: TerminalTab) => void;
   onLogoClick: () => void;
   onOpenHowItWorks: () => void;
+  onOpenRoadmap: () => void;
   wsStatus: StreamConnectionStatus;
   wsRetryExhausted: boolean;
   onWsRetry: () => void;
@@ -53,6 +55,7 @@ export function TelemetryRibbon({
   onSelectTab,
   onLogoClick,
   onOpenHowItWorks,
+  onOpenRoadmap,
   wsStatus,
   wsRetryExhausted,
   onWsRetry,
@@ -243,6 +246,15 @@ export function TelemetryRibbon({
               {formatSignedPct(hypeDelta, 2)}
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenRoadmap}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+          >
+            <Compass className="h-3.5 w-3.5 text-[#F5A623]" />
+            <span className="hidden xl:inline">Roadmap</span>
+          </button>
 
           <button
             type="button"

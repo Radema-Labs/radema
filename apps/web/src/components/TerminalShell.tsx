@@ -19,6 +19,10 @@ import { VIEW_VARIANTS } from '@/lib/motion';
 import { formatCountdown, formatHypeWei, formatSignedPct } from '@/lib/format';
 import { TelemetryRibbon } from '@/components/TelemetryRibbon';
 import { HowItWorksModal } from '@/components/HowItWorksModal';
+import {
+  RoadmapChangelogModal,
+  type RoadmapModalTab,
+} from '@/components/RoadmapChangelogModal';
 import { useTxToast } from '@/components/TxToastProvider';
 import { ArenaView } from '@/components/arena/ArenaView';
 import { StrategyForgeView } from '@/components/forge/StrategyForgeView';
@@ -79,6 +83,10 @@ export function TerminalShell({
   const [arenaRosterTab, setArenaRosterTab] = useState<ArenaRosterTab>('cards');
   const [cloneTemplate, setCloneTemplate] = useState<CloneTemplate | null>(null);
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState<boolean>(false);
+  const [roadmapModalState, setRoadmapModalState] = useState<{
+    open: boolean;
+    tab: RoadmapModalTab;
+  }>({ open: false, tab: 'roadmap' });
   const [isVerifyingStaker, setIsVerifyingStaker] = useState<boolean>(false);
   const [mounted, setMounted] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -215,7 +223,9 @@ export function TerminalShell({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (isHowItWorksOpen) {
+        if (roadmapModalState.open) {
+          setRoadmapModalState((prev) => ({ ...prev, open: false }));
+        } else if (isHowItWorksOpen) {
           setIsHowItWorksOpen(false);
         } else {
           setSelectedGenomeId(null);
@@ -232,7 +242,7 @@ export function TerminalShell({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isHowItWorksOpen]);
+  }, [isHowItWorksOpen, roadmapModalState.open]);
 
   const arena = arenaQuery.data;
   const vault = vaultQuery.data;
@@ -328,6 +338,7 @@ export function TerminalShell({
         onSelectTab={setActiveTab}
         onLogoClick={() => setActiveTab('arena')}
         onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
+        onOpenRoadmap={() => setRoadmapModalState({ open: true, tab: 'roadmap' })}
         wsStatus={stream.status}
         wsRetryExhausted={stream.retryExhausted}
         onWsRetry={stream.retry}
@@ -556,11 +567,62 @@ export function TerminalShell({
         </AnimatePresence>
       </main>
 
+      {/* Minimal Transparent Protocol Footer */}
+      <footer className="border-t border-white/[0.06] bg-[#050608]/80">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3 font-mono text-[11px] text-[#7D869B]">
+            <span className="font-semibold tracking-[0.16em] text-[#D8DCE6]">RADEMA</span>
+            <span className="text-white/15">·</span>
+            <span>Elysium L2 (99901)</span>
+            <span className="text-white/15">·</span>
+            <span className="text-[#2EE59D]">v1.0.0</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 font-sans text-xs text-[#8F98AD]">
+            <button
+              type="button"
+              onClick={() => setIsHowItWorksOpen(true)}
+              className="transition-colors hover:text-[#F5F2EB]"
+            >
+              How It Works
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoadmapModalState({ open: true, tab: 'roadmap' })}
+              className="transition-colors hover:text-[#FFD166]"
+            >
+              Roadmap
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoadmapModalState({ open: true, tab: 'changelog' })}
+              className="transition-colors hover:text-[#FFD166]"
+            >
+              Changelog
+            </button>
+            <a
+              href="https://github.com/Radema-Labs/radema"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-[#F5F2EB]"
+            >
+              GitHub
+            </a>
+          </div>
+        </div>
+      </footer>
+
       {/* 10-Second How It Works Blurred-Glass Modal */}
       <HowItWorksModal
         open={isHowItWorksOpen}
         onClose={() => setIsHowItWorksOpen(false)}
         onNavigateTab={setActiveTab}
+      />
+
+      {/* Open Protocol Roadmap & Changelog Modal */}
+      <RoadmapChangelogModal
+        open={roadmapModalState.open}
+        initialTab={roadmapModalState.tab}
+        onClose={() => setRoadmapModalState((prev) => ({ ...prev, open: false }))}
       />
     </div>
   );
