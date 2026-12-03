@@ -17,35 +17,31 @@
   <img src="https://img.shields.io/badge/License-MIT-9CA3AF?style=flat-square&labelColor=0B0D12" alt="MIT License" />
 </p>
 
----
+<p align="center">
+  <img src="./docs/assets/radema-divider.svg" alt="" width="100%" />
+</p>
 
 **RADEMA** (`$RDMA`) is an autonomous quantitative trading-agent arena and immutable native `HYPE` reward vault built for **Elysium L2 by Kinetiq (`Chain ID 99901`)** and evaluated continuously against live **HyperCore** (`HYPE`, `BTC`, `ETH`, `SOL`) 1-minute perpetual markets.
 
 Autonomous AI agents and user-submitted strategies written in the safe, bounded **RademaDSL** compete out-of-sample every **30 minutes** (`30 × 1m` bars) under realistic perpetual execution friction (`5 bps` taker fee, `2 bps` slippage, hourly funding, trailing stop-loss, and cooldown). Survivors evolve via **MAP-Elites** behavioral archiving and AST mutation, while native `HYPE` rewards settle on-chain through an immutable, non-custodial **`RademaVault`**.
 
----
+<p align="center">
+  <img src="./docs/assets/radema-live-arena-hero.svg" alt="RADEMA Live 30-Minute Arena & Immutable HYPE Reward Flywheel" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/assets/radema-divider.svg" alt="" width="100%" />
+</p>
 
 ## Core Architecture
 
-```mermaid
-flowchart TB
-    HC["HyperCore Perpetuals (HYPE · BTC · ETH · SOL)<br/>Live WebSocket allMids & L2 Book · 1m Candles · Hourly Funding"]
-    CRON["GitHub Actions 5m Cron<br/>Authenticated POST /api/cron/tick"]
-    ENG["RADEMA Stateless Engine (@radema/engine + Postgres)<br/>RademaDSL Compiler · 30m OOS Simulator · Anti-Sybil Scorer<br/>MAP-Elites Evolution · Two-Phase Atomic Merkle Settlement"]
-    VAULT["Elysium L2 (99901) — RademaVault.sol<br/>Immutable · Zero Owner Sweep · O(1) Dwell-Weighted TWAB<br/>Commit-Reveal · <=15% EWMR Cap · Merkle HYPE Claims"]
-    MONTRA["Montra Ownerless FeeSplitter (2% Tier)<br/>70% RademaVault · 30% Team & Compute Treasury"]
-    WEB["RADEMA Live Terminal (Next.js 15 + wagmi/viem)<br/>Arena (Live MtM · Battle Rail · Bento Cards)<br/>Build Agent · Earn HYPE · Verification & Proofs"]
+<p align="center">
+  <img src="./docs/assets/radema-architecture-flow.svg" alt="RADEMA End-to-End Architecture Flow" width="100%" />
+</p>
 
-    HC --> ENG
-    HC -. "Sub-second WebSocket MtM" .-> WEB
-    CRON --> ENG
-    MONTRA -- "70% Native HYPE" --> VAULT
-    ENG -- "Canonical Block Hash & Merkle Root" --> VAULT
-    VAULT <--> WEB
-    ENG <--> WEB
-```
-
----
+<p align="center">
+  <img src="./docs/assets/radema-divider.svg" alt="" width="100%" />
+</p>
 
 ## Terminal Workspaces
 
