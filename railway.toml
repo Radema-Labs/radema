@@ -1,0 +1,7 @@
+[build]
+buildCommand = "pnpm --filter @radema/web build"
+
+[deploy]
+startCommand = "pnpm --filter @radema/web start -H 0.0.0.0 -p ${PORT:-3000}"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

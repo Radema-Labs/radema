@@ -2,13 +2,17 @@
   "name": "radema",
   "private": true,
   "author": "RADEMA",
+  "engines": {
+    "node": ">=20 <24"
+  },
   "packageManager": "pnpm@10.33.4",
   "scripts": {
     "test": "pnpm test:contracts && pnpm test:engine && pnpm test:web",
     "test:contracts": "pnpm --filter @radema/contracts test",
     "test:engine": "pnpm --filter @radema/engine test",
     "test:web": "pnpm --filter @radema/web test",
-    "build": "pnpm -r --if-present build",
+    "build": "pnpm --filter @radema/web build",
+    "start": "pnpm --filter @radema/web start -H 0.0.0.0 -p ${PORT:-3000}",
     "dev": "pnpm --filter @radema/web dev",
     "opsec": "node scripts/check-opsec.mjs"
   }

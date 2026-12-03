@@ -53,7 +53,12 @@ function resolveSslConfig(connectionString: string): PoolConfig['ssl'] {
       return false;
     }
     const host = url.hostname.toLowerCase();
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.endsWith('.railway.internal')
+    ) {
       return false;
     }
   } catch {
