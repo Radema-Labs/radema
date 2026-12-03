@@ -258,7 +258,9 @@ export function TerminalShell({
 
   const countdownLabel =
     mounted && epochEndMs !== null && epochEndMs > 0
-      ? formatCountdown(epochEndMs - nowMs)
+      ? epochEndMs - nowMs <= 0
+        ? 'Settling…'
+        : formatCountdown(epochEndMs - nowMs)
       : '--:--:--';
 
   const liveMetrics = useLiveArenaMetrics(arena, stream.mids);
