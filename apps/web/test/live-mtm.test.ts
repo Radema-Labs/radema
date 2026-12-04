@@ -1,12 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ASSETS,
+  BAR_MS,
+  EPOCH_BARS,
+  evaluateStrategy,
+  GENESIS_GENOMES,
+  HOUR_MS,
+  parseRademaDSL,
+  scoreEpochStrategies,
+  type AlignedMarketBundle,
+  type AssetSymbol,
+  type Candle5m,
+  type StrategyGenome,
+} from '@radema/engine';
+import {
   BASE_NOTIONAL_USD,
   computeBenchmarkLiveEquity,
   computeLiveAgentMetrics,
 } from '@/lib/hooks/useLiveArenaMetrics';
 import { resolveCalloutYPositions } from '@/components/arena/EquityCurveChart';
+import { buildLiveFormingCandle } from '@/components/arena/LiveCandleExecutionChart';
+import {
+  extractAgentBrain,
+  extractAstFeatureLeaves,
+  formatFeatureReading,
+  synthesizePlainThought,
+} from '@/lib/runtime/agent-brain';
 import { formatSignedPct, formatSignedUsd } from '@/lib/format';
-import type { LiveAnchor } from '@/lib/repo/types';
+import type { LiveAnchor, RecentCandle } from '@/lib/repo/types';
 
 describe('computeLiveAgentMetrics (Real-Time Tick-by-Tick MtM)', () => {
   it('computes positive live MtM delta, unrealized PnL, and stop buffer for an active LONG position', () => {
@@ -320,5 +341,217 @@ describe('computeLiveAgentMetrics (Real-Time Tick-by-Tick MtM)', () => {
     expect(formatSignedUsd(-12.34, 2)).toBe('-$12.34');
     expect(formatSignedPct(0)).toBe('0.00%');
     expect(formatSignedPct(-0.001)).toBe('0.00%');
+  });
+});
+
+function buildSyntheticBundle(): AlignedMarketBundle {
+  const warmup = 90;
+  const total = warmup + EPOCH_BARS;
+  const evalEndMs = Date.UTC(2026, 6, 1, 12, 0, 0);
+  const evalStartMs = evalEndMs - EPOCH_BARS * BAR_MS;
+  const firstBarMs = evalStartMs - warmup * BAR_MS;
+
+  const series = {} as AlignedMarketBundle['series'];
+  for (const asset of ASSETS) {
+    const basePx = asset === 'BTC' ? 90_000 : asset === 'ETH' ? 3_200 : asset === 'SOL' ? 180 : 28;
+    const candles: Candle5m[] = [];
+    let px = basePx;
+    for (let i = 0; i < total; i += 1) {
+      const t = firstBarMs + i * BAR_MS;
+      const drift = Math.sin(i * 0.21 + asset.charCodeAt(0)) * 0.004 + 0.0004;
+      const o = px;
+      const c = Math.max(0.1, o * (1 + drift));
+      candles.push({
+        t,
+        T: t + BAR_MS - 1,
+        o,
+        h: Math.max(o, c) * 1.0025,
+        l: Math.min(o, c) * 0.9975,
+        c,
+        v: 1200 + (i % 11) * 90,
+      });
+      px = c;
+    }
+
+    const fundingGridStartMs = Math.floor(firstBarMs / HOUR_MS) * HOUR_MS - 30 * HOUR_MS;
+    const fundingCount = 48;
+    const fundingRates = new Float64Array(fundingCount);
+    const hourlyFunding = [];
+    for (let h = 0; h < fundingCount; h += 1) {
+      const rate = 0.00015 * Math.cos(h * 0.3 + asset.charCodeAt(0));
+      fundingRates[h] = rate;
+      hourlyFunding.push({ time: fundingGridStartMs + h * HOUR_MS, fundingRate: rate });
+    }
+
+    series[asset as AssetSymbol] = {
+      asset,
+      candles,
+      fundingByBar: candles.map(() => 0.0001),
+      hourlyFunding,
+      fundingRates,
+      fundingGridStartMs,
+      evalStartIndex: warmup,
+      evalBars: EPOCH_BARS,
+    };
+  }
+
+  return {
+    fetchedAtMs: evalEndMs,
+    cutoffMs: evalEndMs,
+    evalStartMs,
+    evalEndMs,
+    series,
+  };
+}
+
+describe('buildLiveFormingCandle (Live 31st Candle Wick Tracking)', () => {
+  const closed: RecentCandle[] = [
+    { t: 1_700_000_000_000, o: 25.0, h: 25.4, l: 24.8, c: 25.2, v: 500 },
+    { t: 1_700_000_060_000, o: 25.2, h: 25.6, l: 25.1, c: 25.5, v: 620 },
+  ];
+
+  it('expands high and low wicks across live ticks on the same minute bar', () => {
+    const tick1 = buildLiveFormingCandle(closed, 25.8, null);
+    expect(tick1.candle).toEqual({
+      t: 1_700_000_120_000,
+      o: 25.5,
+      h: 25.8,
+      l: 25.5,
+      c: 25.8,
+      v: 0,
+    });
+    expect(tick1.nextExtremes).toEqual({
+      baseBarTimestampMs: 1_700_000_060_000,
+      high: 25.8,
+      low: 25.5,
+    });
+
+    // Price pulls back below open -> keeps high at 25.8 and stretches low down to 25.3
+    const tick2 = buildLiveFormingCandle(closed, 25.3, tick1.nextExtremes);
+    expect(tick2.candle?.o).toBe(25.5);
+    expect(tick2.candle?.h).toBe(25.8);
+    expect(tick2.candle?.l).toBe(25.3);
+    expect(tick2.candle?.c).toBe(25.3);
+  });
+
+  it('resets tracked extremes cleanly when a new closed bar timestamp arrives', () => {
+    const prevExtremes = {
+      baseBarTimestampMs: 1_700_000_060_000,
+      high: 29.0,
+      low: 21.0,
+    };
+    const rolledClosed: RecentCandle[] = [
+      ...closed,
+      { t: 1_700_000_120_000, o: 25.5, h: 25.7, l: 25.4, c: 25.6, v: 700 },
+    ];
+
+    const fresh = buildLiveFormingCandle(rolledClosed, 25.65, prevExtremes);
+    expect(fresh.candle).toEqual({
+      t: 1_700_000_180_000,
+      o: 25.6,
+      h: 25.65,
+      l: 25.6,
+      c: 25.65,
+      v: 0,
+    });
+    expect(fresh.nextExtremes?.baseBarTimestampMs).toBe(1_700_000_120_000);
+  });
+
+  it('safely handles empty candles and invalid/non-finite mid prices', () => {
+    expect(buildLiveFormingCandle([], 25.5, null)).toEqual({
+      candle: null,
+      nextExtremes: null,
+    });
+    expect(buildLiveFormingCandle(closed, Number.NaN, null).candle).toBeNull();
+    expect(buildLiveFormingCandle(closed, -5, null).candle).toBeNull();
+    expect(
+      buildLiveFormingCandle(
+        [{ t: Number.NaN, o: 1, h: 1, l: 1, c: 0, v: 0 }],
+        25.5,
+        null,
+      ),
+    ).toEqual({ candle: null, nextExtremes: null });
+  });
+});
+
+describe('extractAgentBrain (Real AST Feature Extraction & X-Ray Telemetry)', () => {
+  it('deduplicates repeated AST feature leaves across complex expressions', () => {
+    const dsl =
+      'clip(if_gt(abs(funding_delta(3)), 0.15, -1.2 * sign(funding_delta(3)) * abs(zscore(18)), 10 * ema(18) + beta_spread(BTC, 24) + funding()), -1, 1)';
+    const { ast } = parseRademaDSL(dsl);
+    const leaves = extractAstFeatureLeaves(ast);
+    expect(leaves).toHaveLength(5);
+  });
+
+  it('normalizes feature readings to [-1, 1] and synthesizes deterministic plainThought', () => {
+    const fundingZ = formatFeatureReading({ kind: 'feat1n', fn: 'funding_z', n: 24 }, 2.1);
+    expect(fundingZ.normalized).toBeGreaterThan(0);
+    expect(fundingZ.normalized).toBeLessThanOrEqual(1);
+    expect(fundingZ.displayValue).toBe('+2.10σ');
+    expect(fundingZ.polarity).toBe('bullish');
+
+    const pressure = formatFeatureReading({ kind: 'feat1n', fn: 'pressure', n: 6 }, -0.68);
+    expect(pressure.normalized).toBeCloseTo(-0.68, 6);
+    expect(pressure.polarity).toBe('bearish');
+
+    const thoughtShort = synthesizePlainThought({
+      asset: 'HYPE',
+      inputs: [fundingZ, pressure],
+      conviction: -0.42,
+      livePosition: -1,
+      stopLossBps: 225,
+    });
+    expect(thoughtShort).toContain('HYPE');
+    expect(thoughtShort).toContain('42% SHORT');
+    expect(thoughtShort).toContain('2.3% stop');
+    expect(thoughtShort).toContain('+2.10σ');
+
+    const thoughtFlat = synthesizePlainThought({
+      asset: 'SOL',
+      inputs: [],
+      conviction: 0,
+      livePosition: 0,
+      stopLossBps: 250,
+    });
+    expect(thoughtFlat).toContain('SOL');
+    expect(thoughtFlat).toContain('FLAT');
+  });
+
+  it('extracts full real AgentBrainSnapshot for protocol AI and returns null for user strategies', () => {
+    const bundle = buildSyntheticBundle();
+    const genesis = GENESIS_GENOMES[0]!;
+    const { ast } = parseRademaDSL(genesis.dsl);
+    const sim = evaluateStrategy({
+      ast,
+      asset: genesis.asset,
+      stopLossBps: genesis.stopLossBps,
+      cooldownBars: genesis.cooldownBars,
+      bundle,
+      evalBars: EPOCH_BARS,
+    });
+    const [scoredProto] = scoreEpochStrategies([{ genome: genesis, simulation: sim }]);
+    expect(scoredProto).toBeDefined();
+
+    const brain = extractAgentBrain({ item: scoredProto!, bundle });
+    expect(brain).not.toBeNull();
+    expect(brain?.strategyId).toBe(genesis.id);
+    expect(brain?.asset).toBe(genesis.asset);
+    expect(brain?.inputs.length).toBeGreaterThan(0);
+    expect(brain?.inputs.length).toBeLessThanOrEqual(5);
+    for (const reading of brain!.inputs) {
+      expect(Number.isFinite(reading.rawValue)).toBe(true);
+      expect(reading.normalized).toBeGreaterThanOrEqual(-1);
+      expect(reading.normalized).toBeLessThanOrEqual(1);
+    }
+    expect(brain?.plainThought.length).toBeGreaterThan(15);
+
+    // Security invariant: user-origin strategy MUST always return null
+    const userGenome: StrategyGenome = {
+      ...genesis,
+      id: 'USR-PRIVATE-1',
+      origin: 'user',
+    };
+    const [scoredUser] = scoreEpochStrategies([{ genome: userGenome, simulation: sim }]);
+    expect(extractAgentBrain({ item: scoredUser!, bundle })).toBeNull();
   });
 });

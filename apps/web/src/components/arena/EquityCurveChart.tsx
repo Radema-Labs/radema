@@ -2,10 +2,15 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Activity, ChevronDown, ChevronUp, Layers, X } from 'lucide-react';
+import { Activity, CandlestickChart, ChevronDown, ChevronUp, Layers, LineChart, X } from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
-import type { ArenaUnitMode } from '@/lib/api-types';
-import type { MarketSnapshotSummary } from '@/lib/repo/types';
+import type { ArenaStageMode, ArenaUnitMode } from '@/lib/api-types';
+import type {
+  AgentBrainSnapshot,
+  LiveAnchor,
+  MarketSnapshotSummary,
+  RecentCandle,
+} from '@/lib/repo/types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { AssetMidState, OrderbookMicrostructure } from '@/lib/hooks/useHyperCoreStream';
 import {
@@ -22,11 +27,13 @@ import {
   formatUtcTime,
 } from '@/lib/format';
 import {
+  AgentSigil,
   AgentSigilCrest,
   getAgentAccentColor,
   getAgentColorIndex,
   getAgentShortName,
 } from './AgentSigil';
+import { LiveCandleExecutionChart } from './LiveCandleExecutionChart';
 
 export interface EquityCurveChartProps {
   strategies: readonly PublicScoredStrategy[];
@@ -35,6 +42,8 @@ export interface EquityCurveChartProps {
   benchmarkLive: BenchmarkLiveMetrics | null;
   unitMode: ArenaUnitMode;
   onChangeUnitMode: (mode: ArenaUnitMode) => void;
+  stageMode?: ArenaStageMode;
+  onChangeStageMode?: (mode: ArenaStageMode) => void;
   activeAsset: AssetSymbol;
   focusAsset?: AssetSymbol | null;
   onClearFocusAsset?: () => void;
@@ -46,6 +55,12 @@ export interface EquityCurveChartProps {
   onInspectStrategy: (strategyId: string) => void;
   orderbook: OrderbookMicrostructure | null;
   liveMid: AssetMidState | undefined;
+  mids?: Record<AssetSymbol, AssetMidState>;
+  recentCandles?: Partial<Record<AssetSymbol, RecentCandle[]>>;
+  agentBrains?: Record<string, AgentBrainSnapshot>;
+  liveAnchors?: Record<string, LiveAnchor>;
+  pinnedOverlayBotId?: string | null;
+  onSelectOverlayBotId?: (botId: string | null) => void;
   marketSnapshots: readonly MarketSnapshotSummary[];
   isLoading: boolean;
 }
@@ -207,6 +222,8 @@ export function EquityCurveChart({
   benchmarkLive,
   unitMode,
   onChangeUnitMode,
+  stageMode: controlledStageMode,
+  onChangeStageMode,
   activeAsset,
   focusAsset = null,
   onClearFocusAsset,
@@ -218,13 +235,62 @@ export function EquityCurveChart({
   onInspectStrategy,
   orderbook,
   liveMid,
+  mids,
+  recentCandles,
+  agentBrains,
+  liveAnchors,
+  pinnedOverlayBotId = null,
+  onSelectOverlayBotId,
   marketSnapshots,
   isLoading,
 }: EquityCurveChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [showOrderbook, setShowOrderbook] = useState<boolean>(false);
+  const [localStageMode, setLocalStageMode] = useState<ArenaStageMode>('equity');
   const prefersReducedMotion = useReducedMotion();
+
+  const stageMode = controlledStageMode ?? localStageMode;
+  const setStageMode = onChangeStageMode ?? setLocalStageMode;
+
+  const duelContenders = useMemo(() => {
+    const byId = new Map(strategies.map((s) => [s.genome.id, s]));
+    const topTwo: PublicScoredStrategy[] = [];
+    for (const id of liveRankedIds) {
+      const s = byId.get(id);
+      if (s) topTwo.push(s);
+      if (topTwo.length >= 2) break;
+    }
+    if (topTwo.length < 2) return null;
+    const first = topTwo[0]!;
+    const second = topTwo[1]!;
+    const m1 = metricsById[first.genome.id];
+    const m2 = metricsById[second.genome.id];
+    const ret1 = m1 ? m1.liveReturnPct : first.simulation.netReturnPct;
+    const ret2 = m2 ? m2.liveReturnPct : second.simulation.netReturnPct;
+    const usd1 = m1 ? m1.liveDollarPnl : pctToUsdDelta(ret1);
+    const usd2 = m2 ? m2.liveDollarPnl : pctToUsdDelta(ret2);
+    const spreadUsd = usd1 - usd2;
+    const spreadPct = ret1 - ret2;
+    const absSpreadPct = Math.abs(spreadPct);
+    const isNeckAndNeck = Math.abs(spreadUsd) < 0.5 && absSpreadPct < 0.01;
+    // Tug-of-war share: 50% when tied, smoothly moves up to 88% as lead widens
+    const leadBias = Math.tanh(spreadPct / 0.8) * 38;
+    const leaderSharePct = Math.max(12, Math.min(88, 50 + leadBias));
+
+    return {
+      first,
+      second,
+      ret1,
+      ret2,
+      usd1,
+      usd2,
+      spreadUsd,
+      spreadPct,
+      isNeckAndNeck,
+      leaderSharePct,
+    };
+  }, [liveRankedIds, metricsById, strategies]);
 
   const hypeSnapshot = useMemo(
     () => marketSnapshots.find((s) => s.asset === 'HYPE') ?? null,
@@ -402,19 +468,96 @@ export function EquityCurveChart({
       className="radema-card-amber flex h-full flex-col justify-between overflow-hidden rounded-2xl p-5 sm:p-6"
     >
       <div>
+        {/* Head-to-Head #1 vs #2 Duel Bar */}
+        {!isLoading && duelContenders && (
+          <div className="mb-4 flex flex-col gap-2 rounded-xl border border-white/[0.08] bg-[#050608]/80 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            {/* #1 Contender */}
+            <button
+              type="button"
+              onMouseEnter={() => onHighlightGenome?.(duelContenders.first.genome.id)}
+              onMouseLeave={() => onHighlightGenome?.(null)}
+              onClick={() => onInspectStrategy(duelContenders.first.genome.id)}
+              className="flex min-w-0 items-center gap-2 text-left transition-opacity hover:opacity-90"
+            >
+              <span className="shrink-0 rounded bg-[#F5A623]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD166]">
+                #1
+              </span>
+              <AgentSigil strategyId={duelContenders.first.genome.id} index={0} size={22} />
+              <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
+                {getAgentShortName(duelContenders.first.genome.name, 14)}
+              </span>
+              <span
+                className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                  duelContenders.ret1 >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                }`}
+              >
+                {unitMode === 'usd'
+                  ? formatSignedUsd(duelContenders.usd1, Math.abs(duelContenders.usd1) >= 100 ? 0 : 2)
+                  : formatSignedPct(duelContenders.ret1, 2)}
+              </span>
+            </button>
+
+            {/* Center Tug-of-War Bar + Spread Pill */}
+            <div className="flex flex-1 flex-col items-center gap-1 sm:max-w-[240px]">
+              <span className="rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166] tabular-nums">
+                {duelContenders.isNeckAndNeck
+                  ? 'NECK & NECK'
+                  : unitMode === 'usd'
+                    ? `${formatSignedUsd(Math.abs(duelContenders.spreadUsd), 2)} LEAD`
+                    : `${formatSignedPct(Math.abs(duelContenders.spreadPct), 2)} LEAD`}
+              </span>
+              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className={`h-full rounded-full bg-gradient-to-r from-[#F5A623] via-[#FFD166] to-[#2EE59D] ${
+                    prefersReducedMotion ? '' : 'transition-all duration-300'
+                  }`}
+                  style={{ width: `${duelContenders.leaderSharePct}%` }}
+                />
+                <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/30" />
+              </div>
+            </div>
+
+            {/* #2 Contender */}
+            <button
+              type="button"
+              onMouseEnter={() => onHighlightGenome?.(duelContenders.second.genome.id)}
+              onMouseLeave={() => onHighlightGenome?.(null)}
+              onClick={() => onInspectStrategy(duelContenders.second.genome.id)}
+              className="flex min-w-0 items-center justify-end gap-2 text-right transition-opacity hover:opacity-90"
+            >
+              <span
+                className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                  duelContenders.ret2 >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                }`}
+              >
+                {unitMode === 'usd'
+                  ? formatSignedUsd(duelContenders.usd2, Math.abs(duelContenders.usd2) >= 100 ? 0 : 2)
+                  : formatSignedPct(duelContenders.ret2, 2)}
+              </span>
+              <span className="truncate font-display text-xs font-semibold text-[#C5CCD9]">
+                {getAgentShortName(duelContenders.second.genome.name, 14)}
+              </span>
+              <AgentSigil strategyId={duelContenders.second.genome.id} index={1} size={22} />
+              <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#9FA8BE]">
+                #2
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <Layers className="h-4 w-4 text-[#F5A623]" />
               <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
-                Live Arena Performance
+                {stageMode === 'equity' ? 'Live Arena Performance' : 'Live Execution Candles'}
               </h2>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2EE59D]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#2EE59D]" />
-                LIVE MtM
+                {stageMode === 'equity' ? 'LIVE MtM' : '1M HYPERCORE'}
               </span>
-              {focusAsset && (
+              {focusAsset && stageMode === 'equity' && (
                 <button
                   type="button"
                   onClick={onClearFocusAsset}
@@ -426,49 +569,78 @@ export function EquityCurveChart({
               )}
             </div>
             <p className="mt-1 text-xs text-[#8F98AD]">
-              Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K notional).
+              {stageMode === 'equity'
+                ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K notional).'
+                : 'Real 1m HyperCore candlesticks + live forming wick overlaid with verified protocol bot fills.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {/* $10K | % Segmented Unit Toggle */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* 2-Mode Stage Switcher (Equity Race | Live Candles) */}
             <div
-              role="group"
-              aria-label="Chart unit mode"
-              className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-mono text-[11px]"
+              role="tablist"
+              aria-label="Broadcast stage mode"
+              className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-display text-[11px]"
             >
               <button
                 type="button"
-                onClick={() => onChangeUnitMode('usd')}
-                className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                  unitMode === 'usd'
+                role="tab"
+                aria-selected={stageMode === 'equity'}
+                onClick={() => setStageMode('equity')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                  stageMode === 'equity'
                     ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
                     : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                 }`}
               >
-                $10K
+                <LineChart className="h-3.5 w-3.5" />
+                Equity Race
               </button>
               <button
                 type="button"
-                onClick={() => onChangeUnitMode('pct')}
-                className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                  unitMode === 'pct'
+                role="tab"
+                aria-selected={stageMode === 'candles'}
+                onClick={() => setStageMode('candles')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                  stageMode === 'candles'
                     ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
                     : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                 }`}
               >
-                %
+                <CandlestickChart className="h-3.5 w-3.5" />
+                Live Candles
               </button>
             </div>
 
-            {chartModel && (
-              <div className="hidden items-center gap-3 font-mono text-xs sm:flex">
-                <div className="text-right">
-                  <div className="text-[10px] text-[#8F98AD]">HYPE HOLD</div>
-                  <div className="tabular-nums text-xs font-medium text-[#C5CCD9]">
-                    {formatPillValue(chartModel.hypeLiveEnd, unitMode)}
-                  </div>
-                </div>
+            {/* $10K | % Segmented Unit Toggle */}
+            {stageMode === 'equity' && (
+              <div
+                role="group"
+                aria-label="Chart unit mode"
+                className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-mono text-[11px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeUnitMode('usd')}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    unitMode === 'usd'
+                      ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
+                      : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                  }`}
+                >
+                  $10K
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeUnitMode('pct')}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    unitMode === 'pct'
+                      ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
+                      : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                  }`}
+                >
+                  %
+                </button>
               </div>
             )}
 
@@ -487,7 +659,25 @@ export function EquityCurveChart({
           </div>
         </div>
 
-        {/* Interactive SVG Equity Plot */}
+        {/* Stage Content: Live Candles OR Interactive SVG Equity Plot */}
+        {stageMode === 'candles' && mids ? (
+          <LiveCandleExecutionChart
+            activeAsset={activeAsset}
+            onSelectAsset={onSelectAsset}
+            recentCandles={recentCandles ?? {}}
+            agentBrains={agentBrains ?? {}}
+            liveAnchors={liveAnchors ?? {}}
+            strategies={strategies}
+            metricsById={metricsById}
+            liveRankedIds={liveRankedIds}
+            mids={mids}
+            pinnedOverlayBotId={pinnedOverlayBotId}
+            onSelectOverlayBotId={(botId) => onSelectOverlayBotId?.(botId)}
+            highlightedGenomeId={highlightedGenomeId}
+            onInspectStrategy={onInspectStrategy}
+            isLoading={isLoading}
+          />
+        ) : (
         <div className="relative mt-5">
           {isLoading ? (
             <div className="radema-shimmer h-[304px] w-full rounded-xl border border-white/[0.05]" />
@@ -911,6 +1101,7 @@ export function EquityCurveChart({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Collapsible Live Hyperliquid Orderbook Strip (Collapsed by Default) */}

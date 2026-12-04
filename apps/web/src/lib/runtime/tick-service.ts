@@ -30,6 +30,7 @@ import {
   type AlignedMarketBundle,
   type AssetSymbol,
   type EnsembleSignal,
+  type FeatureContext,
   type ScoredStrategy,
   type StakerWeightInput,
   type StrategyGenome,
@@ -39,6 +40,7 @@ import { REDACTED_USER_DSL } from '@/lib/api-types';
 import { RADEMA_VAULT_ABI } from '@/lib/vault-abi';
 import {
   getRepository,
+  type AgentBrainSnapshot,
   type ArenaState,
   type BattleEvent,
   type BattleEventType,
@@ -50,10 +52,18 @@ import {
   type LiveAnchor,
   type MarketSnapshotSummary,
   type PublicQueuedStrategy,
+  type RecentCandle,
   type SerializedScoredStrategy,
   type StateRepository,
   type UserStrategyEntry,
 } from '@/lib/repo';
+import {
+  buildAgentBrainsFromBundle,
+  buildRecentCandlesFromBundle,
+  extractAgentBrain,
+} from './agent-brain';
+
+export { extractAgentBrain };
 
 export const DIAGNOSTIC_PREVIEW_BADGE = 'DIAGNOSTIC ONLY — NOT SCORED' as const;
 export { REDACTED_USER_DSL };
@@ -136,10 +146,14 @@ export type PublicArenaState = Omit<
   | 'liveAnchors'
   | 'benchmarkAnchor'
   | 'protocolTradeEvents'
+  | 'recentCandles'
+  | 'agentBrains'
 > & {
   scoredStrategies: PublicScoredStrategy[];
   liveAnchors: Record<string, LiveAnchor>;
   benchmarkAnchor: BenchmarkAnchor | null;
+  recentCandles: Partial<Record<AssetSymbol, RecentCandle[]>>;
+  agentBrains: Record<string, AgentBrainSnapshot>;
 };
 
 const LIVE_POS_THRESHOLD = 0.05;
@@ -644,6 +658,58 @@ export async function resolveNextEpochIdForArena(fallbackCurrentEpochId: number)
  * and strips live position signals from non-stakers so the staker gate on ensembleSignals
  * cannot be bypassed via scoredStrategies.
  */
+function buildPublicAgentBrains(
+  state: ArenaState,
+): Record<string, AgentBrainSnapshot> {
+  if (!state.agentBrains) return {};
+  const originById = new Map(state.scoredStrategies.map((s) => [s.genome.id, s.genome.origin]));
+  const userIds = new Set<string>();
+  for (const s of state.scoredStrategies) {
+    if (s.genome.origin === 'user') userIds.add(s.genome.id);
+  }
+  for (const g of state.genomes) {
+    if (g.origin === 'user') userIds.add(g.id);
+  }
+  for (const n of state.lineageNodes) {
+    if (n.origin === 'user') userIds.add(n.id);
+  }
+
+  const result: Record<string, AgentBrainSnapshot> = {};
+  for (const [strategyId, brain] of Object.entries(state.agentBrains)) {
+    const origin = originById.get(strategyId);
+    // Security invariant: never expose agentBrains for sealed mid-epoch user strategies (even when unlocked).
+    if (!origin || origin === 'user' || userIds.has(strategyId)) continue;
+    result[strategyId] = brain;
+  }
+  return result;
+}
+
+function buildPublicRecentCandles(
+  state: ArenaState,
+): Partial<Record<AssetSymbol, RecentCandle[]>> {
+  if (!state.recentCandles) return {};
+  const result: Partial<Record<AssetSymbol, RecentCandle[]>> = {};
+  for (const asset of ASSETS) {
+    const raw = state.recentCandles[asset];
+    if (!Array.isArray(raw)) continue;
+    result[asset] = raw.filter(
+      (c) =>
+        Number.isFinite(c.t) &&
+        Number.isFinite(c.o) &&
+        Number.isFinite(c.h) &&
+        Number.isFinite(c.l) &&
+        Number.isFinite(c.c) &&
+        Number.isFinite(c.v) &&
+        c.o > 0 &&
+        c.h > 0 &&
+        c.l > 0 &&
+        c.c > 0 &&
+        c.v >= 0,
+    );
+  }
+  return result;
+}
+
 export function sanitizeArenaStateForPublic(
   state: ArenaState,
   unlocked: boolean,
@@ -654,6 +720,8 @@ export function sanitizeArenaStateForPublic(
     liveAnchors: _rawAnchors,
     benchmarkAnchor: _rawBenchmark,
     protocolTradeEvents: _rawTradeEvents,
+    recentCandles: _rawCandles,
+    agentBrains: _rawBrains,
     ...publicBase
   } = state;
 
@@ -710,6 +778,8 @@ export function sanitizeArenaStateForPublic(
     ),
     liveAnchors: buildPublicLiveAnchors(state),
     benchmarkAnchor: buildPublicBenchmarkAnchor(state),
+    recentCandles: buildPublicRecentCandles(state),
+    agentBrains: buildPublicAgentBrains(state),
   };
 }
 
@@ -858,8 +928,11 @@ function userEntryToGenome(entry: UserStrategyEntry): StrategyGenome {
   };
 }
 
-function computeAssetVolRatios(bundle: AlignedMarketBundle): Record<AssetSymbol, number> {
-  const ctx = createFeatureContext(bundle);
+function computeAssetVolRatios(
+  bundle: AlignedMarketBundle,
+  featureContext?: FeatureContext,
+): Record<AssetSymbol, number> {
+  const ctx = featureContext ?? createFeatureContext(bundle);
   const ratios = {} as Record<AssetSymbol, number>;
 
   for (const asset of ASSETS) {
@@ -907,8 +980,9 @@ function evaluatePopulation(
   genomes: readonly StrategyGenome[],
   bundle: AlignedMarketBundle,
   evalBars: number,
+  sharedFeatureContext?: FeatureContext,
 ): ScoredStrategy[] {
-  const featureContext = createFeatureContext(bundle);
+  const featureContext = sharedFeatureContext ?? createFeatureContext(bundle);
   const evalInputs: Array<{ genome: StrategyGenome; simulation: ReturnType<typeof evaluateStrategy> }> = [];
 
   for (const genome of genomes) {
@@ -1813,7 +1887,8 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
   const userGenomes = userEntries.map(userEntryToGenome);
   const activePool: StrategyGenome[] = [...state.genomes, ...userGenomes];
 
-  let scored = evaluatePopulation(activePool, bundle, EPOCH_BARS);
+  const liveFeatureContext = createFeatureContext(bundle);
+  let scored = evaluatePopulation(activePool, bundle, EPOCH_BARS, liveFeatureContext);
   // Keep MAP-Elites archive strictly on protocol-owned strategies so mid-epoch user DSLs cannot leak via evolution.
   let archive = updateMapElitesArchive(
     state.archive,
@@ -1858,7 +1933,7 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
 
     if (!genomes.some((g) => g.id === childGenome.id)) {
       genomes.push(childGenome);
-      scored = evaluatePopulation([...genomes, ...userGenomes], bundle, EPOCH_BARS);
+      scored = evaluatePopulation([...genomes, ...userGenomes], bundle, EPOCH_BARS, liveFeatureContext);
       archive = updateMapElitesArchive(
         archive,
         scored.filter((s) => s.genome.origin !== 'user'),
@@ -1919,7 +1994,7 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
   const archiveIds = new Set(Object.values(archive.cells).map((cell) => cell.strategyId));
   genomes = pruneEvolvedPool(genomes, scored, archiveIds);
 
-  const assetVolRatios = computeAssetVolRatios(bundle);
+  const assetVolRatios = computeAssetVolRatios(bundle, liveFeatureContext);
   // Strictly exclude sealed mid-epoch user strategies from ensembleSignals so user positions never leak into contributors[].
   const protocolScored = scored.filter((s) => s.genome.origin !== 'user');
   const currentPositions: Record<string, number> = {};
@@ -1936,6 +2011,13 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
   const liveAnchors = buildLiveAnchorsFromBundle(protocolScored, bundle);
   const benchmarkAnchor = buildBenchmarkAnchorFromBundle(bundle);
   const protocolTradeEvents = buildProtocolTradeEventsFromBundle(protocolScored, bundle);
+  const recentCandles = buildRecentCandlesFromBundle(bundle, EPOCH_BARS);
+  const agentBrains = buildAgentBrainsFromBundle(
+    protocolScored,
+    bundle,
+    liveAnchors,
+    liveFeatureContext,
+  );
   const recentEpochIds = await repo.listEpochIds();
 
   const nextState: ArenaState = {
@@ -1960,6 +2042,8 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     liveAnchors,
     benchmarkAnchor,
     protocolTradeEvents,
+    recentCandles,
+    agentBrains,
   };
 
   await repo.saveArenaState(nextState);

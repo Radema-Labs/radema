@@ -1479,8 +1479,47 @@ describe('Next.js 15 RADEMA API Routes', () => {
         expect(mutEvt.detail).not.toContain('DSL:');
       }
 
-      // User agent liveAnchor MUST NOT leak when locked
+      // User agent liveAnchor & agentBrain MUST NOT leak when locked
       expect(lockedBody.liveAnchors[activeUserId]).toBeUndefined();
+      expect(lockedBody.agentBrains[activeUserId]).toBeUndefined();
+
+      // Verify recentCandles (exact 30 finite OHLCV bars per asset) & public protocol agentBrains
+      expect(lockedBody.recentCandles).toBeDefined();
+      for (const coin of ['HYPE', 'BTC', 'ETH', 'SOL'] as const) {
+        const bars = lockedBody.recentCandles[coin];
+        expect(Array.isArray(bars)).toBe(true);
+        expect(bars).toHaveLength(30);
+        for (const bar of bars) {
+          expect(Number.isFinite(bar.t)).toBe(true);
+          expect(Number.isFinite(bar.o) && bar.o > 0).toBe(true);
+          expect(Number.isFinite(bar.h) && bar.h > 0).toBe(true);
+          expect(Number.isFinite(bar.l) && bar.l > 0).toBe(true);
+          expect(Number.isFinite(bar.c) && bar.c > 0).toBe(true);
+          expect(Number.isFinite(bar.v) && bar.v >= 0).toBe(true);
+        }
+      }
+
+      for (const proto of protocolAgents) {
+        const brain = lockedBody.agentBrains[proto.genome.id];
+        expect(brain).toBeDefined();
+        expect(brain.strategyId).toBe(proto.genome.id);
+        expect(brain.asset).toBe(proto.genome.asset);
+        expect(brain.inputs.length).toBeGreaterThan(0);
+        expect(brain.inputs.length).toBeLessThanOrEqual(5);
+        expect(typeof brain.plainThought).toBe('string');
+        expect(brain.plainThought.length).toBeGreaterThan(10);
+        expect(Array.isArray(brain.tradeMarkers)).toBe(true);
+        for (const marker of brain.tradeMarkers) {
+          expect(marker.barIndex).toBeGreaterThanOrEqual(0);
+          expect(marker.barIndex).toBeLessThan(30);
+          expect(['LONG', 'SHORT', 'CLOSE']).toContain(marker.side);
+          expect(Number.isFinite(marker.price) && marker.price > 0).toBe(true);
+          const expectedFillPx = candlesByCoin.get(proto.genome.asset)?.get(marker.timestampMs - BAR_MS);
+          if (expectedFillPx !== undefined) {
+            expect(marker.price).toBeCloseTo(expectedFillPx, 6);
+          }
+        }
+      }
 
       // Battle events: sorted newest-first, <= 30, includes USER_ENTRY + MUTATION, zero user live signals or plaintext DSL
       expect(Array.isArray(lockedBody.battleEvents)).toBe(true);
@@ -1536,6 +1575,8 @@ describe('Next.js 15 RADEMA API Routes', () => {
       const unlockedBody = await unlockedRes.json();
       expect(unlockedBody.unlocked).toBe(true);
       expect(unlockedBody.liveAnchors[activeUserId]).toBeUndefined();
+      expect(unlockedBody.agentBrains[activeUserId]).toBeUndefined();
+      expect(Object.keys(unlockedBody.agentBrains).length).toBeGreaterThanOrEqual(6);
       expect(JSON.stringify(unlockedBody)).not.toContain(activeSecretDsl);
     });
   });

@@ -1,10 +1,12 @@
 import type { Address } from 'viem';
 import type { AssetSymbol } from '@radema/engine';
 import type {
+  AgentBrainSnapshot,
   BattleEvent,
   BenchmarkAnchor,
   LiveAnchor,
   PublicQueuedStrategy,
+  RecentCandle,
   WalletClaimRecord,
 } from '@/lib/repo/types';
 import type { PublicArenaState } from '@/lib/runtime/tick-service';
@@ -15,6 +17,7 @@ export const REDACTED_USER_DSL = '[COMMITTED — REVEALED POST-EPOCH]' as const;
 export type TerminalTab = 'arena' | 'forge' | 'vault' | 'proofs';
 export type ArenaRosterTab = 'cards' | 'users' | 'queue' | 'table' | 'tree' | 'grid';
 export type ArenaUnitMode = 'usd' | 'pct';
+export type ArenaStageMode = 'equity' | 'candles';
 
 export interface CloneTemplate {
   sourceName: string;
@@ -29,6 +32,8 @@ export interface ArenaApiResponse extends PublicArenaState {
   liveAnchors: Record<string, LiveAnchor>;
   benchmarkAnchor: BenchmarkAnchor | null;
   battleEvents: BattleEvent[];
+  recentCandles: Partial<Record<AssetSymbol, RecentCandle[]>>;
+  agentBrains: Record<string, AgentBrainSnapshot>;
   unlocked: boolean;
   sessionWallet: Address | null;
   ephemeral: boolean;

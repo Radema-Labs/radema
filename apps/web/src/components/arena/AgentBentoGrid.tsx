@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Eye, Lock, Sparkles, User } from 'lucide-react';
+import { ArrowRight, Cpu, Eye, Lock, Sparkles, User } from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
 import { REDACTED_USER_DSL, type ArenaUnitMode, type CloneTemplate } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
@@ -325,15 +325,24 @@ export function AgentBentoGrid({
                   {bio}
                 </p>
 
-                {/* Element 5: Action Row (Inspect + Clone & Beat) */}
+                {/* Element 5: Action Row (X-Ray Brain + Clone & Beat) */}
                 <div className="flex items-center gap-2 border-t border-white/[0.06] pt-3">
                   <button
                     type="button"
                     onClick={() => onInspectStrategy(id)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-white/[0.2] hover:bg-white/[0.06] hover:text-[#F5F2EB]"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/40 hover:bg-[#F5A623]/10 hover:text-[#FFD166]"
                   >
-                    <Eye className="h-3.5 w-3.5" />
-                    Inspect
+                    {isSealed ? (
+                      <>
+                        <Eye className="h-3.5 w-3.5" />
+                        Inspect
+                      </>
+                    ) : (
+                      <>
+                        <Cpu className="h-3.5 w-3.5 text-[#F5A623]" />
+                        X-Ray Brain
+                      </>
+                    )}
                   </button>
 
                   {isSealed ? (

@@ -12,10 +12,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { LineageEdge, LineageNode } from '@/lib/repo/types';
+import type { AssetSymbol } from '@radema/engine';
+import type { ArenaUnitMode, CloneTemplate } from '@/lib/api-types';
+import type { AgentBrainSnapshot, LineageEdge, LineageNode } from '@/lib/repo/types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
+import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { DRAWER_SPRING, PANEL_VARIANTS } from '@/lib/motion';
 import { formatSignedPct, truncateHash } from '@/lib/format';
+import { AgentBrainVisualizer } from './AgentBrainVisualizer';
 
 export interface PhyloTreePanelProps {
   nodes: readonly LineageNode[];
@@ -363,6 +367,11 @@ export interface GenomeInspectorDrawerProps {
   nodes: readonly LineageNode[];
   edges: readonly LineageEdge[];
   scoredStrategies: readonly PublicScoredStrategy[];
+  agentBrains?: Record<string, AgentBrainSnapshot>;
+  metricsById?: Record<string, LiveAgentMetrics>;
+  unitMode?: ArenaUnitMode;
+  onViewLiveCandles?: (asset: AssetSymbol, botId: string) => void;
+  onCloneAgent?: (template: CloneTemplate) => void;
 }
 
 export function GenomeInspectorDrawer({
@@ -372,6 +381,11 @@ export function GenomeInspectorDrawer({
   nodes,
   edges,
   scoredStrategies,
+  agentBrains,
+  metricsById,
+  unitMode = 'usd',
+  onViewLiveCandles,
+  onCloneAgent,
 }: GenomeInspectorDrawerProps) {
   const [copiedField, setCopiedField] = useState<'dsl' | 'hash' | null>(null);
 
@@ -451,7 +465,7 @@ export function GenomeInspectorDrawer({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={DRAWER_SPRING}
-            className="radema-glass relative z-10 flex h-full w-full max-w-lg flex-col border-l border-white/[0.09] shadow-[-24px_0_80px_rgba(0,0,0,0.92)]"
+            className="radema-glass relative z-10 flex h-full w-full max-w-3xl flex-col border-l border-white/[0.09] shadow-[-24px_0_80px_rgba(0,0,0,0.92)]"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] px-5 py-4">
@@ -493,6 +507,21 @@ export function GenomeInspectorDrawer({
 
             {/* Scrollable Body */}
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+              {/* Hero X-Ray AI Brain Visualizer */}
+              <AgentBrainVisualizer
+                strategyId={inspected.id}
+                name={inspected.name}
+                asset={inspected.asset}
+                origin={inspected.origin}
+                passedGate={inspected.passedGate}
+                scored={inspected.scored}
+                agentBrain={agentBrains?.[inspected.id] ?? null}
+                liveMetrics={metricsById?.[inspected.id] ?? null}
+                unitMode={unitMode}
+                onViewLiveCandles={onViewLiveCandles}
+                onCloneAgent={onCloneAgent}
+              />
+
               {/* Canonical AST / DSL */}
               <div>
                 <div className="flex items-center justify-between">

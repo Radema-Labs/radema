@@ -88,6 +88,42 @@ export interface BattleEvent {
   detail: string;
 }
 
+export interface RecentCandle {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+export interface BrainFeatureReading {
+  key: string;
+  label: string;
+  rawValue: number;
+  displayValue: string;
+  normalized: number;
+  polarity: 'bullish' | 'bearish' | 'neutral';
+}
+
+export interface AgentTradeMarker {
+  barIndex: number;
+  timestampMs: number;
+  price: number;
+  side: 'LONG' | 'SHORT' | 'CLOSE';
+}
+
+export interface AgentBrainSnapshot {
+  strategyId: string;
+  asset: AssetSymbol;
+  inputs: BrainFeatureReading[];
+  conviction: number;
+  livePosition: -1 | 0 | 1;
+  dominantDriver: string;
+  plainThought: string;
+  tradeMarkers: AgentTradeMarker[];
+}
+
 export interface ArenaState {
   version: number;
   currentEpochId: number;
@@ -110,6 +146,8 @@ export interface ArenaState {
   liveAnchors?: Record<string, LiveAnchor>;
   benchmarkAnchor?: BenchmarkAnchor | null;
   protocolTradeEvents?: BattleEvent[];
+  recentCandles?: Partial<Record<AssetSymbol, RecentCandle[]>>;
+  agentBrains?: Record<string, AgentBrainSnapshot>;
 }
 
 export interface UserStrategyEntry {

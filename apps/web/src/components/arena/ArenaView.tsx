@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useAccount } from 'wagmi';
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import type { AssetSymbol } from '@radema/engine';
 import type {
   ArenaApiResponse,
   ArenaRosterTab,
+  ArenaStageMode,
   ArenaUnitMode,
   CloneTemplate,
 } from '@/lib/api-types';
@@ -28,6 +29,7 @@ import {
   truncateHash,
 } from '@/lib/format';
 import { TopPodium } from './TopPodium';
+import { BroadcastTicker } from './BroadcastTicker';
 import { EquityCurveChart } from './EquityCurveChart';
 import { LiveBattleRail } from './LiveBattleRail';
 import { AgentBentoGrid } from './AgentBentoGrid';
@@ -83,8 +85,12 @@ export function ArenaView({
   mounted,
 }: ArenaViewProps) {
   const [unitMode, setUnitMode] = useState<ArenaUnitMode>('usd');
+  const [stageMode, setStageMode] = useState<ArenaStageMode>('equity');
+  const [pinnedOverlayBotId, setPinnedOverlayBotId] = useState<string | null>(null);
   const [highlightedGenomeId, setHighlightedGenomeId] = useState<string | null>(null);
   const [focusAsset, setFocusAsset] = useState<AssetSymbol | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
 
   const { address } = useAccount();
 
@@ -97,6 +103,37 @@ export function ArenaView({
   const lineageEdges = arena?.lineageEdges ?? [];
   const ensembleSignals = arena?.ensembleSignals ?? [];
   const battleEvents = arena?.battleEvents ?? [];
+  const recentCandles = arena?.recentCandles ?? {};
+  const agentBrains = arena?.agentBrains ?? {};
+  const liveAnchors = arena?.liveAnchors ?? {};
+
+  const handleHighlightGenome = useCallback(
+    (genomeId: string | null) => {
+      setHighlightedGenomeId(genomeId);
+      if (genomeId && stageMode === 'candles') {
+        const strat = scoredStrategies.find((s) => s.genome.id === genomeId);
+        if (strat && strat.genome.origin !== 'user') {
+          onSelectAsset(strat.genome.asset);
+          setPinnedOverlayBotId(strat.genome.id);
+        }
+      }
+    },
+    [onSelectAsset, scoredStrategies, stageMode],
+  );
+
+  const handleViewLiveCandles = useCallback(
+    (asset: AssetSymbol, botId: string) => {
+      onSelectGenome(null);
+      onSelectAsset(asset);
+      setPinnedOverlayBotId(botId);
+      setStageMode('candles');
+      stageRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    },
+    [onSelectAsset, onSelectGenome, prefersReducedMotion],
+  );
 
   const nextEpochId = currentEpochId + 1;
   const countdownLabel =
@@ -170,13 +207,27 @@ export function ArenaView({
           liveRankedIds={liveRankedIds}
           unitMode={unitMode}
           highlightedGenomeId={highlightedGenomeId}
-          onHighlightGenome={setHighlightedGenomeId}
+          onHighlightGenome={handleHighlightGenome}
           onInspectGenome={(id) => onSelectGenome(id)}
           isLoading={isLoading}
         />
 
-        {/* Section 2: Hero 2-Column Main Stage (Anti-Spaghetti Live Chart + 3-Tab Battle Rail) */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Section 1.5: Live Play-by-Play Broadcast Ticker */}
+        <BroadcastTicker
+          battleEvents={battleEvents}
+          strategies={scoredStrategies}
+          metricsById={metricsById}
+          liveRankedIds={liveRankedIds}
+          unitMode={unitMode}
+          onHighlightGenome={handleHighlightGenome}
+          onInspectStrategy={(id) => onSelectGenome(id)}
+          nowMs={nowMs}
+          mounted={mounted}
+          isLoading={isLoading}
+        />
+
+        {/* Section 2: Hero 2-Column Main Stage (Duel Strip + 2-Mode Broadcast Stage + 3-Tab Battle Rail) */}
+        <div ref={stageRef} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
             <EquityCurveChart
               strategies={scoredStrategies}
@@ -185,17 +236,25 @@ export function ArenaView({
               benchmarkLive={benchmarkLive}
               unitMode={unitMode}
               onChangeUnitMode={setUnitMode}
+              stageMode={stageMode}
+              onChangeStageMode={setStageMode}
               activeAsset={activeAsset}
               focusAsset={focusAsset}
               onClearFocusAsset={() => setFocusAsset(null)}
               highlightedGenomeId={highlightedGenomeId}
               selectedGenomeId={selectedGenomeId}
               myUserAgentId={myActiveAgent?.item.genome.id ?? null}
-              onHighlightGenome={setHighlightedGenomeId}
+              onHighlightGenome={handleHighlightGenome}
               onSelectAsset={onSelectAsset}
               onInspectStrategy={(id) => onSelectGenome(id)}
               orderbook={orderbook}
               liveMid={mids[activeAsset]}
+              mids={mids}
+              recentCandles={recentCandles}
+              agentBrains={agentBrains}
+              liveAnchors={liveAnchors}
+              pinnedOverlayBotId={pinnedOverlayBotId}
+              onSelectOverlayBotId={setPinnedOverlayBotId}
               marketSnapshots={marketSnapshots}
               isLoading={isLoading}
             />
@@ -213,7 +272,7 @@ export function ArenaView({
               focusAsset={focusAsset}
               onToggleFocusAsset={handleToggleFocusAsset}
               highlightedGenomeId={highlightedGenomeId}
-              onHighlightGenome={setHighlightedGenomeId}
+              onHighlightGenome={handleHighlightGenome}
               onInspectStrategy={(id) => onSelectGenome(id)}
               onOpenVault={onOpenVault}
               canVerifyStaker={canVerifyStaker}
@@ -375,7 +434,7 @@ export function ArenaView({
                 unitMode={unitMode}
                 selectedGenomeId={selectedGenomeId}
                 highlightedGenomeId={highlightedGenomeId}
-                onHighlightGenome={setHighlightedGenomeId}
+                onHighlightGenome={handleHighlightGenome}
                 onInspectStrategy={(id) => onSelectGenome(id)}
                 onCloneAgent={onCloneAgent}
                 isLoading={isLoading}
@@ -390,7 +449,7 @@ export function ArenaView({
                 unitMode={unitMode}
                 selectedGenomeId={selectedGenomeId}
                 highlightedGenomeId={highlightedGenomeId}
-                onHighlightGenome={setHighlightedGenomeId}
+                onHighlightGenome={handleHighlightGenome}
                 onInspectStrategy={(id) => onSelectGenome(id)}
                 originFilter="user"
                 onOpenForge={onOpenForge}
@@ -406,7 +465,7 @@ export function ArenaView({
                 unitMode={unitMode}
                 selectedGenomeId={selectedGenomeId}
                 highlightedGenomeId={highlightedGenomeId}
-                onHighlightGenome={setHighlightedGenomeId}
+                onHighlightGenome={handleHighlightGenome}
                 onInspectStrategy={(id) => onSelectGenome(id)}
                 originFilter="all"
                 onOpenForge={onOpenForge}
@@ -560,6 +619,14 @@ export function ArenaView({
         nodes={lineageNodes}
         edges={lineageEdges}
         scoredStrategies={scoredStrategies}
+        agentBrains={agentBrains}
+        metricsById={metricsById}
+        unitMode={unitMode}
+        onViewLiveCandles={handleViewLiveCandles}
+        onCloneAgent={(template) => {
+          onSelectGenome(null);
+          onCloneAgent(template);
+        }}
       />
     </>
   );
