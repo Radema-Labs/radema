@@ -107,7 +107,7 @@ export interface LiveCandleExecutionChartProps {
 const CHART_W = 860;
 const CHART_H = 312;
 const PAD_L = 16;
-const PAD_R = 96;
+const PAD_R = 112;
 const PAD_T = 22;
 const PAD_B = 28;
 const PLOT_W = CHART_W - PAD_L - PAD_R;
@@ -347,28 +347,35 @@ export function LiveCandleExecutionChart({
             <span className="font-mono text-[10px] tracking-wider text-[#8F98AD] uppercase">
               Executions:
             </span>
-            {assetPublicBots.slice(0, 4).map((bot, idx) => {
-              const isSelected = activeBot?.genome.id === bot.genome.id;
-              const accent = getAgentAccentColor(bot.genome.id, idx);
-              return (
-                <button
-                  key={bot.genome.id}
-                  type="button"
-                  onClick={() => onSelectOverlayBotId(bot.genome.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] transition-colors ${
-                    isSelected
-                      ? 'border-[#F5A623]/55 bg-[#F5A623]/15 text-[#F5F2EB]'
-                      : 'border-white/[0.08] bg-white/[0.02] text-[#8F98AD] hover:border-white/[0.18] hover:text-[#F5F2EB]'
-                  }`}
-                >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: accent }}
-                  />
-                  <span>{getAgentShortName(bot.genome.name, 14)}</span>
-                </button>
-              );
-            })}
+            {(() => {
+              const base = assetPublicBots.slice(0, 4);
+              const visibleBots =
+                activeBot && !base.some((b) => b.genome.id === activeBot.genome.id)
+                  ? [...base.slice(0, 3), activeBot]
+                  : base;
+              return visibleBots.map((bot, idx) => {
+                const isSelected = activeBot?.genome.id === bot.genome.id;
+                const accent = getAgentAccentColor(bot.genome.id, idx);
+                return (
+                  <button
+                    key={bot.genome.id}
+                    type="button"
+                    onClick={() => onSelectOverlayBotId(bot.genome.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] transition-colors ${
+                      isSelected
+                        ? 'border-[#F5A623]/55 bg-[#F5A623]/15 text-[#F5F2EB]'
+                        : 'border-white/[0.08] bg-white/[0.02] text-[#8F98AD] hover:border-white/[0.18] hover:text-[#F5F2EB]'
+                    }`}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: accent }}
+                    />
+                    <span>{getAgentShortName(bot.genome.name, 14)}</span>
+                  </button>
+                );
+              });
+            })()}
           </div>
         )}
       </div>
@@ -435,85 +442,114 @@ export function LiveCandleExecutionChart({
                 strokeWidth="1"
               />
 
-              {/* Entry Price Dashed Reference Line + Pill */}
-              {entryPx !== null &&
-                entryPx >= chartGeom.minY &&
-                entryPx <= chartGeom.maxY && (() => {
-                  const y = getPriceY(entryPx);
-                  return (
-                    <g>
-                      <line
-                        x1={PAD_L}
-                        x2={PAD_L + PLOT_W}
-                        y1={y}
-                        y2={y}
-                        stroke="#F5A623"
-                        strokeOpacity="0.65"
-                        strokeWidth="1"
-                        strokeDasharray="4 4"
-                      />
-                      <rect
-                        x={PAD_L + PLOT_W + 4}
-                        y={y - 9}
-                        width={88}
-                        height={18}
-                        rx={4}
-                        fill="#0B0D12"
-                        stroke="#F5A623"
-                        strokeOpacity="0.7"
-                        strokeWidth="1"
-                      />
-                      <text
-                        x={PAD_L + PLOT_W + 48}
-                        y={y + 3}
-                        textAnchor="middle"
-                        className="fill-[#FFD166] font-mono text-[9px] font-semibold tabular-nums"
-                      >
-                        ENTRY ${formatAssetPrice(activeAsset, entryPx)}
-                      </text>
-                    </g>
-                  );
-                })()}
+              {/* Entry & Stop-Loss Dashed Reference Lines + Collision-Free Right-Edge Pills */}
+              {(() => {
+                const showEntry =
+                  entryPx !== null && entryPx >= chartGeom.minY && entryPx <= chartGeom.maxY;
+                const showStop =
+                  stopPx !== null && stopPx >= chartGeom.minY && stopPx <= chartGeom.maxY;
+                const minPillY = PAD_T + 9;
+                const maxPillY = PAD_T + PRICE_H - 9;
+                const clampPillY = (y: number) => Math.max(minPillY, Math.min(maxPillY, y));
 
-              {/* Stop-Loss Dashed Reference Line + Pill */}
-              {stopPx !== null &&
-                stopPx >= chartGeom.minY &&
-                stopPx <= chartGeom.maxY && (() => {
-                  const y = getPriceY(stopPx);
-                  return (
-                    <g>
-                      <line
-                        x1={PAD_L}
-                        x2={PAD_L + PLOT_W}
-                        y1={y}
-                        y2={y}
-                        stroke="#F43F5E"
-                        strokeOpacity="0.7"
-                        strokeWidth="1"
-                        strokeDasharray="3 3"
-                      />
-                      <rect
-                        x={PAD_L + PLOT_W + 4}
-                        y={y - 9}
-                        width={88}
-                        height={18}
-                        rx={4}
-                        fill="#0B0D12"
-                        stroke="#F43F5E"
-                        strokeOpacity="0.75"
-                        strokeWidth="1"
-                      />
-                      <text
-                        x={PAD_L + PLOT_W + 48}
-                        y={y + 3}
-                        textAnchor="middle"
-                        className="fill-[#FF4D6D] font-mono text-[9px] font-semibold tabular-nums"
-                      >
-                        STOP ${formatAssetPrice(activeAsset, stopPx)}
-                      </text>
-                    </g>
-                  );
-                })()}
+                const entryLineY = showEntry ? getPriceY(entryPx) : 0;
+                const stopLineY = showStop ? getPriceY(stopPx) : 0;
+                let entryPillY = clampPillY(entryLineY);
+                let stopPillY = clampPillY(stopLineY);
+
+                if (showEntry && showStop && Math.abs(entryPillY - stopPillY) < 20) {
+                  const mid = (entryPillY + stopPillY) / 2;
+                  if (entryLineY <= stopLineY) {
+                    entryPillY = clampPillY(mid - 10.5);
+                    stopPillY = clampPillY(entryPillY + 21);
+                    if (stopPillY - entryPillY < 20) {
+                      entryPillY = clampPillY(stopPillY - 21);
+                    }
+                  } else {
+                    stopPillY = clampPillY(mid - 10.5);
+                    entryPillY = clampPillY(stopPillY + 21);
+                    if (entryPillY - stopPillY < 20) {
+                      stopPillY = clampPillY(entryPillY - 21);
+                    }
+                  }
+                }
+
+                const pillX = PAD_L + PLOT_W + 4;
+                const pillW = 104;
+                const pillCx = pillX + pillW / 2;
+
+                return (
+                  <>
+                    {showEntry && (
+                      <g>
+                        <line
+                          x1={PAD_L}
+                          x2={PAD_L + PLOT_W}
+                          y1={entryLineY}
+                          y2={entryLineY}
+                          stroke="#F5A623"
+                          strokeOpacity="0.65"
+                          strokeWidth="1"
+                          strokeDasharray="4 4"
+                        />
+                        <rect
+                          x={pillX}
+                          y={entryPillY - 9}
+                          width={pillW}
+                          height={18}
+                          rx={4}
+                          fill="#0B0D12"
+                          stroke="#F5A623"
+                          strokeOpacity="0.7"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={pillCx}
+                          y={entryPillY + 3}
+                          textAnchor="middle"
+                          className="fill-[#FFD166] font-mono text-[8.5px] font-semibold tabular-nums"
+                        >
+                          ENT ${formatAssetPrice(activeAsset, entryPx)}
+                        </text>
+                      </g>
+                    )}
+
+                    {showStop && (
+                      <g>
+                        <line
+                          x1={PAD_L}
+                          x2={PAD_L + PLOT_W}
+                          y1={stopLineY}
+                          y2={stopLineY}
+                          stroke="#F43F5E"
+                          strokeOpacity="0.7"
+                          strokeWidth="1"
+                          strokeDasharray="3 3"
+                        />
+                        <rect
+                          x={pillX}
+                          y={stopPillY - 9}
+                          width={pillW}
+                          height={18}
+                          rx={4}
+                          fill="#0B0D12"
+                          stroke="#F43F5E"
+                          strokeOpacity="0.75"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={pillCx}
+                          y={stopPillY + 3}
+                          textAnchor="middle"
+                          className="fill-[#FF4D6D] font-mono text-[8.5px] font-semibold tabular-nums"
+                        >
+                          STP ${formatAssetPrice(activeAsset, stopPx)}
+                        </text>
+                      </g>
+                    )}
+                  </>
+                );
+              })()}
 
               {/* Candlesticks + Bottom Volume Histogram */}
               {allCandles.map((bar, idx) => {

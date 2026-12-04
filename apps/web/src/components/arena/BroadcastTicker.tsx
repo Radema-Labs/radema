@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Crown, Radio } from 'lucide-react';
 import type { ArenaUnitMode } from '@/lib/api-types';
 import type { BattleEvent, BattleEventType } from '@/lib/repo/types';
@@ -28,6 +28,7 @@ interface OvertakeAlert {
   strategyId: string;
   name: string;
   pnlLabel: string;
+  isPositive: boolean;
   timestampMs: number;
 }
 
@@ -131,6 +132,7 @@ export function BroadcastTicker({
         strategyId: currentLeaderId,
         name,
         pnlLabel,
+        isPositive: retPct >= 0,
         timestampMs: Date.now(),
       });
 
@@ -205,7 +207,13 @@ export function BroadcastTicker({
           <AgentSigil strategyId={overtakeAlert.strategyId} size={22} />
           <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
             OVERTAKE · {overtakeAlert.name} takes #1{' '}
-            <span className="font-mono text-[#2EE59D] tabular-nums">({overtakeAlert.pnlLabel})</span>
+            <span
+              className={`font-mono tabular-nums ${
+                overtakeAlert.isPositive ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+              }`}
+            >
+              ({overtakeAlert.pnlLabel})
+            </span>
           </span>
         </button>
 
@@ -237,42 +245,39 @@ export function BroadcastTicker({
         </span>
 
         {activeEvent ? (
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.button
-              key={activeEvent.id}
-              type="button"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
-              transition={{ duration: 0.2, ease: RADEMA_EASE }}
-              onClick={() => {
-                if (activeEvent.strategyId) {
-                  onHighlightGenome(activeEvent.strategyId);
-                  onInspectStrategy(activeEvent.strategyId);
-                }
-              }}
-              className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
-                activeEvent.strategyId ? 'cursor-pointer hover:opacity-95' : 'cursor-default'
+          <motion.button
+            key={activeEvent.id}
+            type="button"
+            initial={prefersReducedMotion ? false : { opacity: 0.45, y: 3 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: RADEMA_EASE }}
+            onClick={() => {
+              if (activeEvent.strategyId) {
+                onHighlightGenome(activeEvent.strategyId);
+                onInspectStrategy(activeEvent.strategyId);
+              }
+            }}
+            className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
+              activeEvent.strategyId ? 'cursor-pointer hover:opacity-95' : 'cursor-default'
+            }`}
+          >
+            {activeEvent.strategyId && (
+              <AgentSigil strategyId={activeEvent.strategyId} size={20} />
+            )}
+            <span
+              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wide ${
+                getTickerBadge(activeEvent.type).className
               }`}
             >
-              {activeEvent.strategyId && (
-                <AgentSigil strategyId={activeEvent.strategyId} size={20} />
-              )}
-              <span
-                className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wide ${
-                  getTickerBadge(activeEvent.type).className
-                }`}
-              >
-                {getTickerBadge(activeEvent.type).label}
-              </span>
-              <span className="shrink-0 font-display text-xs font-semibold text-[#F5F2EB]">
-                {activeEvent.strategyName}
-              </span>
-              <span className="truncate font-mono text-[11px] text-[#9FA8BE]">
-                {activeEvent.detail}
-              </span>
-            </motion.button>
-          </AnimatePresence>
+              {getTickerBadge(activeEvent.type).label}
+            </span>
+            <span className="shrink-0 font-display text-xs font-semibold text-[#F5F2EB]">
+              {activeEvent.strategyName}
+            </span>
+            <span className="truncate font-mono text-[11px] text-[#9FA8BE]">
+              {activeEvent.detail}
+            </span>
+          </motion.button>
         ) : (
           <span className="truncate font-mono text-[11px] text-[#8F98AD]">
             Monitoring live HyperCore 1m candles and autonomous protocol agent executions.

@@ -502,9 +502,11 @@ export function EquityCurveChart({
               <span className="rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166] tabular-nums">
                 {duelContenders.isNeckAndNeck
                   ? 'NECK & NECK'
-                  : unitMode === 'usd'
-                    ? `${formatSignedUsd(Math.abs(duelContenders.spreadUsd), 2)} LEAD`
-                    : `${formatSignedPct(Math.abs(duelContenders.spreadPct), 2)} LEAD`}
+                  : duelContenders.spreadUsd < 0
+                    ? '#1 ON QUALITY'
+                    : unitMode === 'usd'
+                      ? `${formatSignedUsd(duelContenders.spreadUsd, 2)} LEAD`
+                      : `${formatSignedPct(duelContenders.spreadPct, 2)} LEAD`}
               </span>
               <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                 <div

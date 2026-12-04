@@ -153,29 +153,29 @@ export function AgentBrainVisualizer({
           aria-hidden="true"
           viewBox="0 0 600 180"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 hidden h-full w-full md:block"
+          className="pointer-events-none absolute inset-0 z-20 hidden h-full w-full md:block"
         >
           <path
-            d="M 205 55 C 232 55, 232 90, 255 90"
+            d="M 192 64 C 200 64, 200 90, 208 90"
             fill="none"
-            stroke="rgba(245, 166, 35, 0.28)"
-            strokeWidth="1.2"
-            strokeDasharray={prefersReducedMotion ? undefined : '4 4'}
+            stroke="rgba(245, 166, 35, 0.45)"
+            strokeWidth="1.5"
+            strokeDasharray={prefersReducedMotion ? undefined : '3 3'}
           />
           <path
-            d="M 205 125 C 232 125, 232 90, 255 90"
+            d="M 192 116 C 200 116, 200 90, 208 90"
             fill="none"
-            stroke="rgba(245, 166, 35, 0.24)"
-            strokeWidth="1.2"
-            strokeDasharray={prefersReducedMotion ? undefined : '4 4'}
+            stroke="rgba(245, 166, 35, 0.38)"
+            strokeWidth="1.5"
+            strokeDasharray={prefersReducedMotion ? undefined : '3 3'}
           />
           <path
-            d="M 345 90 C 368 90, 368 90, 395 90"
+            d="M 392 90 L 408 90"
             fill="none"
             stroke={convColor}
-            strokeOpacity="0.4"
-            strokeWidth="1.4"
-            strokeDasharray={prefersReducedMotion ? undefined : '4 4'}
+            strokeOpacity="0.65"
+            strokeWidth="1.8"
+            strokeDasharray={prefersReducedMotion ? undefined : '3 3'}
           />
         </svg>
 
