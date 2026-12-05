@@ -704,7 +704,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(logoutRes.headers.get('set-cookie')).toContain('Max-Age=0');
     });
 
-    it('returns explicit configured: false with zero fake balances on /api/vault when unconfigured', async () => {
+    it('returns explicit configured: false with zero fake balances and passiveStream on /api/vault when unconfigured', async () => {
       const res = await getVault(
         new NextRequest('http://localhost:3000/api/vault', { method: 'GET' }),
       );
@@ -715,6 +715,135 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(data.totalStakedWei).toBe('0');
       expect(data.availableReserveWei).toBe('0');
       expect(data.pendingMontraFeesWei).toBe('0');
+      expect(data.passiveStream).toEqual({
+        passivePoolReservedWei: '0',
+        accountedArenaReserveWei: '0',
+        pendingPassiveNoStakersWei: '0',
+        rewardRateScaled: '0',
+        streamPeriodFinishSec: 0,
+        streamDurationSec: 0,
+        optimisticClaimDelaySec: 0,
+      });
+    });
+
+    it('reads RademaVault v2 passiveStream telemetry and earnedPassiveWei on /api/vault with safe zero fallbacks', async () => {
+      const v2Vault = '0x8888888888888888888888888888888888888881';
+      const userWallet = '0x4444444444444444444444444444444444444441';
+      const tokenAddr = '0x1111111111111111111111111111111111111111';
+      const splitterAddr = '0x2222222222222222222222222222222222222222';
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = v2Vault;
+
+      const selAvailableReserve = toFunctionSelector('availableReserve()');
+      const selMaxEpochPayout = toFunctionSelector('maxEpochPayout()');
+      const selTotalStaked = toFunctionSelector('totalStaked()');
+      const selTotalUnclaimed = toFunctionSelector('totalUnclaimedAllocated()');
+      const selCurrentEpoch = toFunctionSelector('currentEpochId()');
+      const selLastFinalized = toFunctionSelector('lastFinalizedEpoch()');
+      const selConfigLocked = toFunctionSelector('configLocked()');
+      const selRdmaToken = toFunctionSelector('rdmaToken()');
+      const selMontraSplitter = toFunctionSelector('montraSplitter()');
+      const selEpochStart = toFunctionSelector('epochStartTime(uint256)');
+      const selEpochEnd = toFunctionSelector('epochEndTime(uint256)');
+      const selOwed = toFunctionSelector('owed(address)');
+      const selPassivePoolReserved = toFunctionSelector('passivePoolReserved()');
+      const selAccountedArenaReserve = toFunctionSelector('accountedArenaReserve()');
+      const selPendingPassiveNoStakers = toFunctionSelector('pendingPassiveNoStakers()');
+      const selRewardRateScaled = toFunctionSelector('rewardRateScaled()');
+      const selStreamPeriodFinish = toFunctionSelector('streamPeriodFinish()');
+      const selStreamDuration = toFunctionSelector('STREAM_DURATION()');
+      const selOptimisticClaimDelay = toFunctionSelector('OPTIMISTIC_CLAIM_DELAY()');
+      const selDwellProgress = toFunctionSelector('currentDwellProgress(address)');
+      const selCommitments = toFunctionSelector('commitments(uint256,address)');
+      const selBalanceOf = toFunctionSelector('balanceOf(address)');
+      const selAllowance = toFunctionSelector('allowance(address,address)');
+      const selEarnedPassive = toFunctionSelector('earnedPassive(address)');
+
+      let omitV2Fields = false;
+      globalThis.fetch = createSyntheticHyperliquidFetch({
+        rpcHandler: (rpc) => {
+          if (rpc.method === 'eth_getBalance') return '0x8ac7230489e80000'; // 10 HYPE
+          if (rpc.method === 'eth_call') {
+            const data = String(((rpc.params?.[0] ?? {}) as { data?: string }).data ?? '').toLowerCase();
+            if (data.startsWith(selAvailableReserve)) return encodeAbiParameters([{ type: 'uint256' }], [7n * 10n ** 18n]);
+            if (data.startsWith(selMaxEpochPayout)) return encodeAbiParameters([{ type: 'uint256' }], [105n * 10n ** 16n]);
+            if (data.startsWith(selTotalStaked)) return encodeAbiParameters([{ type: 'uint256' }], [50_000n * 10n ** 18n]);
+            if (data.startsWith(selTotalUnclaimed)) return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selCurrentEpoch)) return encodeAbiParameters([{ type: 'uint256' }], [4n]);
+            if (data.startsWith(selLastFinalized)) return encodeAbiParameters([{ type: 'uint256' }], [3n]);
+            if (data.startsWith(selConfigLocked)) return encodeAbiParameters([{ type: 'bool' }], [true]);
+            if (data.startsWith(selRdmaToken)) return encodeAbiParameters([{ type: 'address' }], [tokenAddr]);
+            if (data.startsWith(selMontraSplitter)) return encodeAbiParameters([{ type: 'address' }], [splitterAddr]);
+            if (data.startsWith(selEpochStart)) return encodeAbiParameters([{ type: 'uint64' }], [1_700_000_000n]);
+            if (data.startsWith(selEpochEnd)) return encodeAbiParameters([{ type: 'uint64' }], [1_700_001_800n]);
+            if (data.startsWith(selOwed)) return encodeAbiParameters([{ type: 'uint256' }], [5n * 10n ** 17n]);
+            if (data.startsWith(selDwellProgress)) {
+              return encodeAbiParameters(
+                [{ type: 'uint128' }, { type: 'uint64' }, { type: 'uint256' }],
+                [12_000n * 10n ** 18n, 1_699_990_000n, 10_000n],
+              );
+            }
+            if (data.startsWith(selCommitments)) return encodeAbiParameters([{ type: 'bytes32' }], [`0x${'00'.repeat(32)}`]);
+            if (data.startsWith(selBalanceOf)) return encodeAbiParameters([{ type: 'uint256' }], [2_000n * 10n ** 18n]);
+            if (data.startsWith(selAllowance)) return encodeAbiParameters([{ type: 'uint256' }], [1_000n * 10n ** 18n]);
+
+            if (omitV2Fields) {
+              return { rpcError: 'execution reverted: selector not found' };
+            }
+            if (data.startsWith(selPassivePoolReserved)) return encodeAbiParameters([{ type: 'uint256' }], [3n * 10n ** 18n]);
+            if (data.startsWith(selAccountedArenaReserve)) return encodeAbiParameters([{ type: 'uint256' }], [7n * 10n ** 18n]);
+            if (data.startsWith(selPendingPassiveNoStakers)) return encodeAbiParameters([{ type: 'uint256' }], [1n * 10n ** 16n]);
+            if (data.startsWith(selRewardRateScaled)) return encodeAbiParameters([{ type: 'uint256' }], [138_888_888_888_888_888_888_888_888_888n]);
+            if (data.startsWith(selStreamPeriodFinish)) return encodeAbiParameters([{ type: 'uint64' }], [1_700_021_600n]);
+            if (data.startsWith(selStreamDuration)) return encodeAbiParameters([{ type: 'uint256' }], [21_600n]);
+            if (data.startsWith(selOptimisticClaimDelay)) return encodeAbiParameters([{ type: 'uint64' }], [3_600n]);
+            if (data.startsWith(selEarnedPassive)) return encodeAbiParameters([{ type: 'uint256' }], [420_000_000_000_000_000n]);
+            return { rpcError: 'Unhandled call' };
+          }
+          return '0x0';
+        },
+      });
+
+      const v2Res = await getVault(
+        new NextRequest(`http://localhost:3000/api/vault?wallet=${userWallet}`, {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.6.6.1' },
+        }),
+      );
+      expect(v2Res.status).toBe(200);
+      const v2Data = await v2Res.json();
+      expect(v2Data.configured).toBe(true);
+      expect(v2Data.passiveStream).toEqual({
+        passivePoolReservedWei: (3n * 10n ** 18n).toString(),
+        accountedArenaReserveWei: (7n * 10n ** 18n).toString(),
+        pendingPassiveNoStakersWei: (1n * 10n ** 16n).toString(),
+        rewardRateScaled: '138888888888888888888888888888',
+        streamPeriodFinishSec: 1_700_021_600,
+        streamDurationSec: 21_600,
+        optimisticClaimDelaySec: 3_600,
+      });
+      expect(v2Data.user.earnedPassiveWei).toBe('420000000000000000');
+
+      // Legacy mock RPC omitting v2 selectors must fall back cleanly to '0' / 0
+      omitV2Fields = true;
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x8888888888888888888888888888888888888882';
+      const legacyRes = await getVault(
+        new NextRequest(`http://localhost:3000/api/vault?wallet=${userWallet}`, {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.6.6.2' },
+        }),
+      );
+      expect(legacyRes.status).toBe(200);
+      const legacyData = await legacyRes.json();
+      expect(legacyData.passiveStream).toEqual({
+        passivePoolReservedWei: '0',
+        accountedArenaReserveWei: '0',
+        pendingPassiveNoStakersWei: '0',
+        rewardRateScaled: '0',
+        streamPeriodFinishSec: 0,
+        streamDurationSec: 0,
+        optimisticClaimDelaySec: 0,
+      });
+      expect(legacyData.user.earnedPassiveWei).toBe('0');
     });
   });
 
@@ -881,7 +1010,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       const selTotalStaked = toFunctionSelector('totalStaked()');
       const selEpochStart = toFunctionSelector('epochStartTime(uint256)');
       const selEpochEnd = toFunctionSelector('epochEndTime(uint256)');
-      const selTotalUnclaimed = toFunctionSelector('totalUnclaimedAllocated()');
+      const selAvailableReserve = toFunctionSelector('availableReserve()');
       const selPullMontraFees = toFunctionSelector('pullMontraFees()');
       const selFinalizeEpoch = toFunctionSelector('finalizeEpoch(uint256,bytes32,uint256,bytes32)');
 
@@ -972,8 +1101,10 @@ describe('Next.js 15 RADEMA API Routes', () => {
             if (data.startsWith(selEpochEnd)) {
               return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1EndSec)]);
             }
-            if (data.startsWith(selTotalUnclaimed)) {
-              return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selAvailableReserve)) {
+              rpcOrder.push('availableReserve');
+              if (failSettlementReads) return { rpcError: 'RPC availableReserve error' };
+              return encodeAbiParameters([{ type: 'uint256' }], [10n ** 18n]);
             }
             return { rpcError: 'Unhandled call' };
           }
@@ -994,7 +1125,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       ).rejects.toBeInstanceOf(SettlementAbortError);
 
       expect(pullMontraCalled).toBe(true);
-      expect(rpcOrder.indexOf('pullMontraFees')).toBeLessThan(rpcOrder.indexOf('eth_getBalance'));
+      expect(rpcOrder.indexOf('pullMontraFees')).toBeLessThan(rpcOrder.indexOf('availableReserve'));
       expect(finalizeCalled).toBe(false);
       expect(await repo.getEpochProof(1)).toBeNull();
       const postAbortState = await repo.getArenaState();
@@ -1018,7 +1149,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       const selEpochs = toFunctionSelector('epochs(uint256)');
       const selEpochStart = toFunctionSelector('epochStartTime(uint256)');
       const selEpochEnd = toFunctionSelector('epochEndTime(uint256)');
-      const selTotalUnclaimed = toFunctionSelector('totalUnclaimedAllocated()');
+      const selAvailableReserve = toFunctionSelector('availableReserve()');
       const selFinalizeEpoch = toFunctionSelector('finalizeEpoch(uint256,bytes32,uint256,bytes32)');
 
       const pullHash = `0x${'11'.repeat(32)}`;
@@ -1085,13 +1216,15 @@ describe('Next.js 15 RADEMA API Routes', () => {
                   { type: 'uint128' },
                   { type: 'uint128' },
                   { type: 'uint64' },
+                  { type: 'uint64' },
+                  { type: 'bool' },
                 ],
-                [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, 0n, 0n, 0n],
+                [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, 0n, 0n, 0n, 0n, false],
               );
             }
             if (data.startsWith(selEpochStart)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1StartSec)]);
             if (data.startsWith(selEpochEnd)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1EndSec)]);
-            if (data.startsWith(selTotalUnclaimed)) return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selAvailableReserve)) return encodeAbiParameters([{ type: 'uint256' }], [10n ** 18n]);
             return { rpcError: 'Unhandled call' };
           }
           return '0x0';
@@ -1126,6 +1259,92 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(finalizedProof?.merkleRoot).toBe(pendingProof?.merkleRoot);
       expect(finalizedProof?.finalizedTxHash).toBe(finalizeHash);
       expect(await repo.listEpochIds()).toEqual([1]);
+    });
+
+    it('aborts pending epoch resume when RademaVault v2 marks the epoch vetoed on-chain', async () => {
+      const t0 = Date.UTC(2026, 5, 1, 1, 0, 0);
+      const epoch1StartSec = Math.floor(t0 / 1000) - 600;
+      const epoch1EndSec = epoch1StartSec + 1_800;
+
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x9999999999999999999999999999999999999999';
+      process.env.KEEPER_PRIVATE_KEY = `0x${'22'.repeat(32)}`;
+      process.env.VAULT_DEPLOY_BLOCK = '10';
+
+      const selCurrentEpoch = toFunctionSelector('currentEpochId()');
+      const selLastFinalized = toFunctionSelector('lastFinalizedEpoch()');
+      const selLastFinalizedAt = toFunctionSelector('lastFinalizedAt()');
+      const selEpochDuration = toFunctionSelector('epochDuration()');
+      const selEpochs = toFunctionSelector('epochs(uint256)');
+      const selEpochStart = toFunctionSelector('epochStartTime(uint256)');
+      const selEpochEnd = toFunctionSelector('epochEndTime(uint256)');
+
+      globalThis.fetch = createSyntheticHyperliquidFetch({
+        rpcHandler: (rpc) => {
+          if (rpc.method === 'eth_getBlockByNumber') {
+            return {
+              number: '0x64',
+              hash: `0x${'64'.padStart(64, '0')}`,
+              timestamp: `0x${(epoch1EndSec + 120).toString(16)}`,
+              transactions: [],
+              baseFeePerGas: '0x3b9aca00',
+            };
+          }
+          if (rpc.method === 'eth_call') {
+            const data = String(((rpc.params?.[0] ?? {}) as { data?: string }).data ?? '').toLowerCase();
+            if (data.startsWith(selCurrentEpoch)) return encodeAbiParameters([{ type: 'uint256' }], [1n]);
+            if (data.startsWith(selLastFinalized)) return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selLastFinalizedAt)) return encodeAbiParameters([{ type: 'uint64' }], [0n]);
+            if (data.startsWith(selEpochDuration)) return encodeAbiParameters([{ type: 'uint64' }], [1800n]);
+            if (data.startsWith(selEpochStart)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1StartSec)]);
+            if (data.startsWith(selEpochEnd)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1EndSec)]);
+            if (data.startsWith(selEpochs)) {
+              return encodeAbiParameters(
+                [
+                  { type: 'bytes32' },
+                  { type: 'bytes32' },
+                  { type: 'uint128' },
+                  { type: 'uint128' },
+                  { type: 'uint64' },
+                  { type: 'uint64' },
+                  { type: 'bool' },
+                ],
+                [`0x${'00'.repeat(32)}`, `0x${'bb'.repeat(32)}`, 100n, 0n, BigInt(epoch1EndSec + 10), BigInt(epoch1EndSec + 3610), true],
+              );
+            }
+          }
+          return '0x0';
+        },
+      });
+
+      await runEngineTick({ repo, nowMs: t0 });
+      await repo.saveEpochProof({
+        epochId: 1,
+        status: 'PENDING',
+        settledAtMs: epoch1EndSec * 1000,
+        epochStartMs: epoch1StartSec * 1000,
+        epochEndMs: epoch1EndSec * 1000,
+        epochEndBlockHash: `0x${'aa'.repeat(32)}`,
+        snapshotCid: `0x${'bb'.repeat(32)}`,
+        merkleRoot: `0x${'00'.repeat(32)}`,
+        epochBudgetWei: '100',
+        totalEpochPayoutWei: '100',
+        unallocatedReserveWei: '0',
+        activeSkillPoolWei: '0',
+        activeStakePoolWei: '0',
+        holderYieldPoolWei: '0',
+        superDrawPoolWei: '100',
+        emptyActiveFallbackApplied: false,
+        superDrawWinners: [],
+        entries: [],
+        proofs: {},
+        strategies: [],
+      });
+
+      await expect(
+        runEngineTick({ repo, nowMs: epoch1EndSec * 1000 + 60_000 }),
+      ).rejects.toThrow(/vetoed on-chain/i);
+      const stillPending = await repo.getEpochProof(1);
+      expect(stillPending?.status).toBe('PENDING');
     });
 
     it('strictly seals ALL mid-epoch user strategies (dsl, positions, lastSignal, returns, equityCurve, liveAnchors, ensemble contributors) even for unlocked stakers until post-epoch proof', async () => {

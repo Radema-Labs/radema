@@ -26,6 +26,7 @@ import {
   Sparkles,
   Trophy,
   Wallet,
+  Zap,
 } from 'lucide-react';
 import type { TerminalSlotContext } from '@/components/TerminalShell';
 import type { VaultClaimsApiResponse } from '@/lib/api-types';
@@ -45,6 +46,8 @@ interface ClaimableEpochRow {
   entry: EpochProofPayoutEntry;
   claimedOnChain: boolean;
   claimStatusUnknown: boolean;
+  claimableAtSec: number;
+  vetoedOnChain: boolean;
 }
 
 interface LiveWalletReads {
@@ -55,12 +58,15 @@ interface LiveWalletReads {
   weightedEntryTimeSec: number;
   maturityBps: number;
   totalStakedWei: bigint;
+  earnedPassiveWei: bigint;
+  fetchedAtMs: number;
 }
 
 const DWELL_MATURITY_SEC = 14_400; // 4h linear hold loyalty ramp
 const UNLOCK_THRESHOLD_RDMA = 10_000;
 const UNLOCK_THRESHOLD_WEI = 10_000n * 10n ** 18n;
-const CLAIMS_MULTICALL_CHUNK = 100;
+const CLAIMS_MULTICALL_CHUNK = 50; // 2 calls per epoch (claimed + epochs) => <= 100 calls per multicall
+const STREAM_PRECISION = 10n ** 18n;
 
 function safeBigInt(val: string | undefined | null): bigint {
   if (!val) return 0n;
@@ -128,8 +134,10 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
   const [amountInput, setAmountInput] = useState<string>('');
   const [liveReads, setLiveReads] = useState<LiveWalletReads | null>(null);
   const [isSubmittingTx, setIsSubmittingTx] = useState<boolean>(false);
+  const [isClaimingPassive, setIsClaimingPassive] = useState<boolean>(false);
   const [claimingEpochId, setClaimingEpochId] = useState<number | 'all' | null>(null);
   const [mounted, setMounted] = useState<boolean>(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const readSeqRef = useRef<number>(0);
 
@@ -148,6 +156,12 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setPrefersReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
   }, []);
 
   useEffect(() => {
@@ -184,39 +198,48 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
     const vaultAddr = vault.vaultAddress;
     const tokenAddr = vault.rdmaTokenAddress;
     try {
-      const [dwellResult, totalStakedOnChain, walletBal, allowance] = await Promise.all([
-        publicClient.readContract({
-          address: vaultAddr,
-          abi: RADEMA_VAULT_ABI,
-          functionName: 'currentDwellProgress',
-          args: [address],
-        }),
-        publicClient.readContract({
-          address: vaultAddr,
-          abi: RADEMA_VAULT_ABI,
-          functionName: 'totalStaked',
-        }),
-        tokenAddr
-          ? publicClient
-              .readContract({
-                address: tokenAddr,
-                abi: ERC20_ABI,
-                functionName: 'balanceOf',
-                args: [address],
-              })
-              .catch(() => 0n)
-          : Promise.resolve(0n),
-        tokenAddr
-          ? publicClient
-              .readContract({
-                address: tokenAddr,
-                abi: ERC20_ABI,
-                functionName: 'allowance',
-                args: [address, vaultAddr],
-              })
-              .catch(() => 0n)
-          : Promise.resolve(0n),
-      ]);
+      const [dwellResult, totalStakedOnChain, earnedPassiveOnChain, walletBal, allowance] =
+        await Promise.all([
+          publicClient.readContract({
+            address: vaultAddr,
+            abi: RADEMA_VAULT_ABI,
+            functionName: 'currentDwellProgress',
+            args: [address],
+          }),
+          publicClient.readContract({
+            address: vaultAddr,
+            abi: RADEMA_VAULT_ABI,
+            functionName: 'totalStaked',
+          }),
+          publicClient
+            .readContract({
+              address: vaultAddr,
+              abi: RADEMA_VAULT_ABI,
+              functionName: 'earnedPassive',
+              args: [address],
+            })
+            .catch(() => 0n),
+          tokenAddr
+            ? publicClient
+                .readContract({
+                  address: tokenAddr,
+                  abi: ERC20_ABI,
+                  functionName: 'balanceOf',
+                  args: [address],
+                })
+                .catch(() => 0n)
+            : Promise.resolve(0n),
+          tokenAddr
+            ? publicClient
+                .readContract({
+                  address: tokenAddr,
+                  abi: ERC20_ABI,
+                  functionName: 'allowance',
+                  args: [address, vaultAddr],
+                })
+                .catch(() => 0n)
+            : Promise.resolve(0n),
+        ]);
 
       if (seq !== readSeqRef.current) return;
       const [stakedBal, weightedEntryTime, maturityBps] = dwellResult;
@@ -228,6 +251,8 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
         weightedEntryTimeSec: Number(weightedEntryTime),
         maturityBps: Number(maturityBps),
         totalStakedWei: BigInt(totalStakedOnChain),
+        earnedPassiveWei: BigInt(earnedPassiveOnChain),
+        fetchedAtMs: Date.now(),
       });
     } catch {
       // Fall back silently to /api/vault snapshot if direct RPC read fails transiently
@@ -267,7 +292,68 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
     vault?.ewmrReleasableWei !== undefined
       ? safeBigInt(vault.ewmrReleasableWei)
       : (availableReserveWei * 1_000n) / 10_000n;
-  const jackpotEstimateWei = (ewmrReleasableWei * 1_500n) / 10_000n;
+  // Walk-Away Vault v2: Jackpot is 15/70 of the 70% arena partition (= 15% of total vault inflows).
+  const jackpotEstimateWei = (ewmrReleasableWei * 1_500n) / 7_000n;
+
+  // Autonomous 30% passive native HYPE stream telemetry (live 1s ticker bounded by streamPeriodFinishSec)
+  const nowSec = Math.floor(nowMs / 1000);
+  const passivePoolReservedWei = safeBigInt(vault?.passiveStream?.passivePoolReservedWei);
+  const passiveRewardRateScaled = safeBigInt(vault?.passiveStream?.rewardRateScaled);
+  const streamPeriodFinishSec = vault?.passiveStream?.streamPeriodFinishSec ?? 0;
+  const streamDurationHours = Math.max(
+    1,
+    Math.round(((vault?.passiveStream?.streamDurationSec ?? 0) || 21_600) / 3600),
+  );
+  const baseEarnedPassiveWei = activeLiveReads
+    ? activeLiveReads.earnedPassiveWei
+    : safeBigInt(vault?.user?.earnedPassiveWei);
+  const baseEarnedFetchedSec = Math.floor(
+    (activeLiveReads ? activeLiveReads.fetchedAtMs : (vault?.fetchedAtMs ?? nowMs)) / 1000,
+  );
+  const isPassiveStreamActive =
+    mounted && streamPeriodFinishSec > nowSec && passiveRewardRateScaled > 0n;
+
+  const liveEarnedPassiveWei = useMemo(() => {
+    if (
+      !mounted ||
+      prefersReducedMotion ||
+      userStakedWei === 0n ||
+      totalStakedWei === 0n ||
+      passiveRewardRateScaled === 0n ||
+      streamPeriodFinishSec <= 0 ||
+      baseEarnedFetchedSec >= streamPeriodFinishSec
+    ) {
+      return baseEarnedPassiveWei;
+    }
+    const effectiveEndSec = Math.min(nowSec, streamPeriodFinishSec);
+    const elapsedSec = Math.max(0, effectiveEndSec - baseEarnedFetchedSec);
+    if (elapsedSec === 0) return baseEarnedPassiveWei;
+    const accruedDeltaWei =
+      (passiveRewardRateScaled * userStakedWei * BigInt(elapsedSec)) /
+      (totalStakedWei * STREAM_PRECISION);
+    return baseEarnedPassiveWei + accruedDeltaWei;
+  }, [
+    baseEarnedFetchedSec,
+    baseEarnedPassiveWei,
+    mounted,
+    nowSec,
+    passiveRewardRateScaled,
+    prefersReducedMotion,
+    streamPeriodFinishSec,
+    totalStakedWei,
+    userStakedWei,
+  ]);
+
+  const globalPassivePerHourWei = isPassiveStreamActive
+    ? (passiveRewardRateScaled * 3_600n) / STREAM_PRECISION
+    : 0n;
+  const userPassivePerHourWei =
+    isPassiveStreamActive && userStakedWei > 0n && totalStakedWei > 0n
+      ? (passiveRewardRateScaled * userStakedWei * 3_600n) / (totalStakedWei * STREAM_PRECISION)
+      : 0n;
+  const streamRemainingMs = isPassiveStreamActive
+    ? Math.max(0, streamPeriodFinishSec * 1000 - nowMs)
+    : 0;
 
   // Live 1-second interpolated hold loyalty progress
   const liveMaturityPct = useMemo(() => {
@@ -330,31 +416,65 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
       const claims = (data.claims ?? []).filter((c) => safeBigInt(c.amountWei) > 0n);
       if (claims.length === 0) return [];
 
-      const statusByEpoch = new Map<number, { claimed: boolean; unknown: boolean }>();
+      const statusByEpoch = new Map<
+        number,
+        { claimed: boolean; unknown: boolean; claimableAtSec: number; vetoed: boolean }
+      >();
       if (vault?.vaultAddress && publicClient) {
         const vaultAddr = vault.vaultAddress;
         for (let i = 0; i < claims.length; i += CLAIMS_MULTICALL_CHUNK) {
           const chunk = claims.slice(i, i + CLAIMS_MULTICALL_CHUNK);
           try {
-            const results = await publicClient.multicall({
-              contracts: chunk.map((item) => ({
+            const contracts = chunk.flatMap((item) => [
+              {
                 address: vaultAddr,
                 abi: RADEMA_VAULT_ABI,
                 functionName: 'claimed' as const,
                 args: [BigInt(item.epochId), address] as const,
-              })),
+              },
+              {
+                address: vaultAddr,
+                abi: RADEMA_VAULT_ABI,
+                functionName: 'epochs' as const,
+                args: [BigInt(item.epochId)] as const,
+              },
+            ]);
+            const results = await publicClient.multicall({
+              contracts,
               allowFailure: true,
             });
             for (let j = 0; j < chunk.length; j += 1) {
               const item = chunk[j]!;
-              const outcome = results[j];
-              if (outcome && outcome.status === 'success') {
+              const claimedOutcome = results[j * 2];
+              const epochOutcome = results[j * 2 + 1];
+              if (
+                claimedOutcome &&
+                claimedOutcome.status === 'success' &&
+                epochOutcome &&
+                epochOutcome.status === 'success'
+              ) {
+                const epochTuple = epochOutcome.result as readonly [
+                  `0x${string}`,
+                  `0x${string}`,
+                  bigint,
+                  bigint,
+                  bigint,
+                  bigint,
+                  boolean,
+                ];
                 statusByEpoch.set(item.epochId, {
-                  claimed: Boolean(outcome.result),
+                  claimed: Boolean(claimedOutcome.result),
                   unknown: false,
+                  claimableAtSec: Number(epochTuple[5] ?? 0n),
+                  vetoed: Boolean(epochTuple[6]),
                 });
               } else {
-                statusByEpoch.set(item.epochId, { claimed: false, unknown: true });
+                statusByEpoch.set(item.epochId, {
+                  claimed: false,
+                  unknown: true,
+                  claimableAtSec: 0,
+                  vetoed: false,
+                });
               }
             }
           } catch {
@@ -362,18 +482,33 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             await Promise.all(
               chunk.map(async (item) => {
                 try {
-                  const isClaimed = await publicClient.readContract({
-                    address: vaultAddr,
-                    abi: RADEMA_VAULT_ABI,
-                    functionName: 'claimed',
-                    args: [BigInt(item.epochId), address],
-                  });
+                  const [isClaimed, epochTuple] = await Promise.all([
+                    publicClient.readContract({
+                      address: vaultAddr,
+                      abi: RADEMA_VAULT_ABI,
+                      functionName: 'claimed',
+                      args: [BigInt(item.epochId), address],
+                    }),
+                    publicClient.readContract({
+                      address: vaultAddr,
+                      abi: RADEMA_VAULT_ABI,
+                      functionName: 'epochs',
+                      args: [BigInt(item.epochId)],
+                    }),
+                  ]);
                   statusByEpoch.set(item.epochId, {
                     claimed: Boolean(isClaimed),
                     unknown: false,
+                    claimableAtSec: Number(epochTuple[5] ?? 0n),
+                    vetoed: Boolean(epochTuple[6]),
                   });
                 } catch {
-                  statusByEpoch.set(item.epochId, { claimed: false, unknown: true });
+                  statusByEpoch.set(item.epochId, {
+                    claimed: false,
+                    unknown: true,
+                    claimableAtSec: 0,
+                    vetoed: false,
+                  });
                 }
               }),
             );
@@ -381,7 +516,12 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
         }
       } else if (vault?.vaultAddress) {
         for (const item of claims) {
-          statusByEpoch.set(item.epochId, { claimed: false, unknown: true });
+          statusByEpoch.set(item.epochId, {
+            claimed: false,
+            unknown: true,
+            claimableAtSec: 0,
+            vetoed: false,
+          });
         }
       }
 
@@ -394,6 +534,8 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
           entry: item.entry,
           claimedOnChain: st ? st.claimed : false,
           claimStatusUnknown: st ? st.unknown : false,
+          claimableAtSec: st ? st.claimableAtSec : 0,
+          vetoedOnChain: st ? st.vetoed : false,
         };
       });
     },
@@ -401,8 +543,15 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
 
   const claimRows = claimableQuery.data ?? [];
   const unclaimedRows = useMemo(
-    () => claimRows.filter((row) => !row.claimedOnChain && !row.claimStatusUnknown),
-    [claimRows],
+    () =>
+      claimRows.filter(
+        (row) =>
+          !row.claimedOnChain &&
+          !row.claimStatusUnknown &&
+          !row.vetoedOnChain &&
+          row.claimableAtSec <= nowSec,
+      ),
+    [claimRows, nowSec],
   );
   const totalClaimableWei = useMemo(
     () => unclaimedRows.reduce((acc, row) => acc + safeBigInt(row.amountWei), 0n),
@@ -594,8 +743,95 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
     }
   };
 
+  const handleClaimPassive = async () => {
+    if (!vaultConfigured || !vault?.vaultAddress) return;
+    if (!isConnected || !address) {
+      pushToast({
+        status: 'error',
+        title: 'Wallet Required',
+        description: 'Connect your wallet in the top bar to claim passive HYPE yield.',
+      });
+      return;
+    }
+    if (!publicClient) {
+      pushToast({
+        status: 'error',
+        title: 'Connecting to Elysium',
+        description: 'Wait a moment for the network client to finish initializing.',
+      });
+      return;
+    }
+    if (!(await ensureCorrectChain())) return;
+    if (liveEarnedPassiveWei <= 0n) {
+      pushToast({
+        status: 'error',
+        title: 'No Passive HYPE Accrued Yet',
+        description: 'Stake $RDMA to receive 30% of vault fees streamed on-chain every second.',
+      });
+      return;
+    }
+
+    setIsClaimingPassive(true);
+    const toastId = pushToast({
+      status: 'pending',
+      title: 'Claiming Passive HYPE Stream',
+      description: `Confirm RademaVault.claimPassiveYield() for ${formatHypeWei(liveEarnedPassiveWei.toString(), 6)} HYPE.`,
+    });
+
+    try {
+      const txHash = await writeContractAsync({
+        address: vault.vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'claimPassiveYield',
+        args: [],
+        chainId: activeChain.id,
+      });
+      updateToast(toastId, {
+        status: 'pending',
+        title: 'Confirming Passive HYPE Claim',
+        txHash,
+      });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== 'success') {
+        throw new Error('claimPassiveYield transaction reverted');
+      }
+      await refreshLiveWalletReads();
+      updateToast(toastId, {
+        status: 'confirmed',
+        title: 'Passive HYPE Claimed',
+        description: 'Accrued on-chain HYPE stream transferred directly to your wallet.',
+        txHash,
+      });
+      refreshAll();
+    } catch (err) {
+      updateToast(toastId, {
+        status: 'error',
+        title: 'Passive Yield Claim Failed',
+        description: getReadableError(err),
+      });
+    } finally {
+      setIsClaimingPassive(false);
+    }
+  };
+
   const handleClaimSingle = async (row: ClaimableEpochRow) => {
     if (!vaultConfigured || !vault?.vaultAddress || !address) return;
+    if (row.vetoedOnChain) {
+      pushToast({
+        status: 'error',
+        title: `Round #${row.epochId} Vetoed`,
+        description: 'This round was vetoed during its 1-hour challenge window and returned to reserve.',
+      });
+      return;
+    }
+    if (row.claimableAtSec > Math.floor(Date.now() / 1000)) {
+      pushToast({
+        status: 'error',
+        title: `Round #${row.epochId} in 1h Challenge Window`,
+        description: 'Claims unlock automatically once the optimistic challenge window elapses.',
+      });
+      return;
+    }
     if (!publicClient) {
       pushToast({
         status: 'error',
@@ -859,6 +1095,88 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             </div>
           </div>
         )}
+      </motion.section>
+
+      {/* Autonomous Passive HYPE Stream Hero Card */}
+      <motion.section
+        variants={PANEL_VARIANTS}
+        className="radema-glass relative overflow-hidden rounded-2xl border border-[#2EE59D]/25 bg-gradient-to-br from-[#0B1015]/95 via-[#070A0F]/95 to-[#0D0B07]/95 p-5 sm:p-6 shadow-[0_24px_60px_-28px_rgba(46,229,157,0.35)]"
+      >
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/35 bg-[#2EE59D]/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#2EE59D] uppercase">
+                <Zap className="h-3 w-3" />
+                Autonomous Passive HYPE Stream
+              </span>
+              {isPassiveStreamActive && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-[#FFD166]">
+                  <Clock className="h-3 w-3 text-[#F5A623]" />
+                  {streamDurationHours}h Stream · {formatCountdown(streamRemainingMs)} left
+                </span>
+              )}
+            </div>
+
+            <h2 className="mt-2.5 font-display text-lg font-semibold tracking-tight text-[#F5F2EB]">
+              Live On-Chain Staker Yield
+            </h2>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#9FA8BE]">
+              30% of vault fees stream on-chain every second — 1-click O(1) claim anytime, zero lockup, zero keeper dependency.
+            </p>
+          </div>
+
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center lg:shrink-0">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl border border-[#2EE59D]/25 bg-[#050608]/85 px-4 py-3">
+                <div className="text-[10.5px] text-[#8F98AD]">Claimable Passive HYPE</div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#2EE59D]">
+                  {mounted && isConnected && vaultConfigured
+                    ? `${formatHypeWei(liveEarnedPassiveWei.toString(), 6)} HYPE`
+                    : '—'}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                  {mounted && isConnected && vaultConfigured && userPassivePerHourWei > 0n
+                    ? `+${formatHypeWei(userPassivePerHourWei.toString(), 4)} HYPE/hr`
+                    : 'Zero lockup · O(1) gas'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.08] bg-[#050608]/85 px-4 py-3">
+                <div className="text-[10.5px] text-[#8F98AD]">
+                  Active {streamDurationHours}h Stream Rate
+                </div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
+                  {vaultConfigured
+                    ? `${formatHypeWei(globalPassivePerHourWei.toString(), 4)} HYPE/hr`
+                    : '—'}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                  Pool: {vaultConfigured ? `${formatHypeWei(passivePoolReservedWei.toString(), 3)} HYPE` : '—'}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={
+                !mounted ||
+                !vaultConfigured ||
+                !isConnected ||
+                isClaimingPassive ||
+                (!wrongChain && liveEarnedPassiveWei === 0n)
+              }
+              onClick={() => void handleClaimPassive()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2EE59D]/55 bg-gradient-to-b from-[#2EE59D] to-[#19B97A] px-5 py-3.5 font-display text-xs font-semibold tracking-wide text-[#050608] shadow-[0_12px_28px_-12px_rgba(46,229,157,0.75)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+            >
+              {isClaimingPassive ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Zap className="h-4 w-4" />
+              )}
+              {wrongChain ? `Switch to ${activeChain.name}` : 'Claim Passive HYPE'}
+            </button>
+          </div>
+        </div>
       </motion.section>
 
       {/* Main Two-Column Console */}
@@ -1214,6 +1532,14 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                     <tbody className="divide-y divide-white/[0.05]">
                       {claimRows.map((row) => {
                         const isRowClaiming = claimingEpochId === row.epochId;
+                        const inChallengeWindow =
+                          !row.claimedOnChain &&
+                          !row.claimStatusUnknown &&
+                          !row.vetoedOnChain &&
+                          row.claimableAtSec > nowSec;
+                        const challengeMinsLeft = inChallengeWindow
+                          ? Math.max(1, Math.ceil((row.claimableAtSec - nowSec) / 60))
+                          : 0;
                         return (
                           <tr key={row.epochId} className="hover:bg-white/[0.02]">
                             <td className="px-3.5 py-3 font-semibold tabular-nums text-[#F5F2EB]">
@@ -1262,6 +1588,16 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                                   Status Unverified · Retry
                                   <RefreshCw className="h-2.5 w-2.5" />
                                 </button>
+                              ) : row.vetoedOnChain ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[#FF4D6D]/40 bg-[#FF4D6D]/12 px-2.5 py-1 text-[10px] font-medium text-[#FF4D6D]">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  Vetoed · Returned to Reserve
+                                </span>
+                              ) : inChallengeWindow ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/12 px-2.5 py-1 text-[10px] font-medium tabular-nums text-[#FFD166]">
+                                  <Clock className="h-3 w-3 text-[#F5A623]" />
+                                  Challenge Window · Claimable in {challengeMinsLeft}m
+                                </span>
                               ) : (
                                 <button
                                   type="button"

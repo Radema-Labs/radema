@@ -1235,8 +1235,7 @@ async function fetchOnChainSettlementInputs(
   knownStakers: readonly Address[],
   lastStakerScanBlock?: string,
 ): Promise<{
-  vaultBalanceWei: bigint;
-  totalUnclaimedAllocatedWei: bigint;
+  availableReserveWei: bigint;
   lastFinalizedAtSec: bigint;
   epochDurationSec: bigint;
   epochEndBlockNumber: number;
@@ -1258,18 +1257,17 @@ async function fetchOnChainSettlementInputs(
   const epochEndSec = BigInt(Math.floor(epochEndMs / 1000));
   const canonical = await findCanonicalEpochEndBlock(client, epochEndSec, deployBlock);
 
+  // RademaVault v2 availableReserve() returns the exact 70% arena partition (excluding 30% passive stream & unclaimed allocations).
   const [
-    vaultBalanceWei,
-    totalUnclaimedAllocatedWei,
+    availableReserveWei,
     lastFinalizedAtSec,
     epochDurationSec,
     totalStakedAtPinnedBlock,
   ] = await Promise.all([
-    client.getBalance({ address: vaultAddress }),
     client.readContract({
       address: vaultAddress,
       abi: RADEMA_VAULT_ABI,
-      functionName: 'totalUnclaimedAllocated',
+      functionName: 'availableReserve',
     }),
     client.readContract({
       address: vaultAddress,
@@ -1370,8 +1368,7 @@ async function fetchOnChainSettlementInputs(
   }
 
   return {
-    vaultBalanceWei,
-    totalUnclaimedAllocatedWei: BigInt(totalUnclaimedAllocatedWei),
+    availableReserveWei: BigInt(availableReserveWei),
     lastFinalizedAtSec: BigInt(lastFinalizedAtSec),
     epochDurationSec: BigInt(epochDurationSec),
     epochEndBlockNumber: Number(canonical.pinnedBlockNumber),
@@ -1424,8 +1421,13 @@ async function resumePendingEpochSettlement(params: {
     client.getBlock({ blockTag: 'latest' }),
   ]);
 
-  const [onChainRoot, , , , onChainFinalizedAt] = onChainEpoch;
+  const [onChainRoot, , , , onChainFinalizedAt, , onChainVetoed] = onChainEpoch;
   if (onChainFinalizedAt > 0n) {
+    if (onChainVetoed) {
+      throw new SettlementAbortError(
+        `Epoch ${pending.epochId} was vetoed on-chain; refusing to promote PENDING proof`,
+      );
+    }
     if (onChainRoot.toLowerCase() !== pending.merkleRoot.toLowerCase()) {
       throw new SettlementAbortError(
         `On-chain merkleRoot mismatch for epoch ${pending.epochId}: on-chain=${onChainRoot}, pending=${pending.merkleRoot}`,
@@ -1512,8 +1514,7 @@ async function settleCompletedEpoch(params: {
     requireVaultDeployBlock();
   }
 
-  let vaultBalanceWei = 0n;
-  let totalUnclaimedAllocatedWei = 0n;
+  let availableReserveWei = 0n;
   let lastFinalizedAtSec = 0n;
   let epochDurationSec = 0n;
   let latestBlockTimestampSec = 0n;
@@ -1526,7 +1527,7 @@ async function settleCompletedEpoch(params: {
   let scannedToBlock = lastStakerScanBlock;
 
   if (vaultAddress && keeperKey) {
-    // Pull Montra fees BEFORE reading vaultBalanceWei so freshly pulled native HYPE enters this epoch's budget.
+    // Pull Montra fees BEFORE reading availableReserve() so freshly pulled native HYPE enters this epoch's 70% arena partition.
     await pullMontraFeesBeforeSettlement(vaultAddress, keeperKey);
 
     try {
@@ -1537,8 +1538,7 @@ async function settleCompletedEpoch(params: {
         knownStakers,
         lastStakerScanBlock,
       );
-      vaultBalanceWei = chainData.vaultBalanceWei;
-      totalUnclaimedAllocatedWei = chainData.totalUnclaimedAllocatedWei;
+      availableReserveWei = chainData.availableReserveWei;
       lastFinalizedAtSec = chainData.lastFinalizedAtSec;
       epochDurationSec = chainData.epochDurationSec;
       epochEndBlockNumber = chainData.epochEndBlockNumber;
@@ -1556,11 +1556,12 @@ async function settleCompletedEpoch(params: {
     }
   }
 
+  // Pass on-chain availableReserve() directly (already excludes passivePoolReserved & totalUnclaimedAllocated).
   const settlement = settleEpoch({
     epochId,
     epochEndBlockHash,
-    vaultBalanceWei,
-    totalUnclaimedAllocatedWei,
+    vaultBalanceWei: availableReserveWei,
+    totalUnclaimedAllocatedWei: 0n,
     scoredStrategies: scored,
     stakers,
   });

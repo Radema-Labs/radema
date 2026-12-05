@@ -38,7 +38,7 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     items: [
       'Sub-second WebSocket mark-to-market curves ($10K / % toggle), 3-tab Battle Rail, and Clone & Beat agent remixing',
       'Safe zero-eval RademaDSL compiler with 6h diagnostic previews, symbolic/LLM mutations, and runnable bot.ts export',
-      'Immutable RademaVault.sol: zero owner sweep, O(1) dwell-weighted TWAB, 1-block revokeKeeper(), and 118 passing tests',
+      'Immutable RademaVault v2 ("Walk-Away Vault"): zero owner sweep, autonomous 30% on-chain O(1) passive HYPE stream, 1h optimistic guard + vetoUnclaimedEpoch(), browser Merkle root recomputation, and 134 passing tests',
       'EIP-191 staker session verification, strict mid-epoch user strategy sealing, and two-phase atomic Merkle settlement',
     ],
   },
@@ -83,6 +83,17 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 ] as const;
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: 'v1.1.0',
+    tag: 'WALK-AWAY VAULT',
+    title: 'RademaVault v2: Autonomous Passive HYPE Stream & 1h Optimistic Guard',
+    highlights: [
+      'Upgraded RademaVault.sol to a disjoint 3-bucket solvency architecture: 30% of vault inflows stream autonomously on-chain over 6 hours via O(1) Synthetix accumulator (claimPassiveYield() / claimPassiveYieldTo()), surviving any keeper downtime with zero lockup.',
+      'Aligned 30-minute Merkle settlement to the 70% arena partition (27.5/70 Pure Skill, 27.5/70 Stake-Backed, 15/70 HYPE Jackpot) and added auto-compound periphery hooks (stakeFor(), claimEpochReward(s)To()).',
+      'Added a 1-hour optimistic challenge window (OPTIMISTIC_CLAIM_DELAY) with non-custodial owner vetoUnclaimedEpoch() returning 100% of rogue allocations to reserve and revoking the keeper in 1 block.',
+      'Shipped live per-second Passive HYPE Stream UI, challenge-window & veto claim badges, and 1-click browser-side 3-way Merkle root recomputation in Proofs (134/134 tests passing).',
+    ],
+  },
   {
     version: 'v1.0.0',
     tag: 'SECURITY & LAUNCH',

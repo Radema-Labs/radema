@@ -7,15 +7,24 @@ interface IRademaVaultClaim {
         uint256 amount,
         bytes32[] calldata proof
     ) external;
+    function claimEpochRewardTo(
+        address recipient,
+        uint256 epochId,
+        uint256 amount,
+        bytes32[] calldata proof
+    ) external;
+    function claimPassiveYield() external returns (uint256);
+    function stake(uint256 amount) external;
 }
 
 /// @title ReentrantClaimer
-/// @notice Malicious receiver contract that attempts to re-enter RademaVault.claimEpochReward during native payout.
+/// @notice Malicious receiver contract that attempts to re-enter RademaVault claim functions during native payout.
 contract ReentrantClaimer {
     IRademaVaultClaim private _vault;
     uint256 private _epochId;
     uint256 private _amount;
     bytes32[] private _proof;
+    uint8 private _mode; // 1 = claimEpochReward, 2 = claimEpochRewardTo, 3 = claimPassiveYield
     bool private _armed;
 
     function attack(
@@ -31,14 +40,46 @@ contract ReentrantClaimer {
         for (uint256 i = 0; i < proof.length; ++i) {
             _proof.push(proof[i]);
         }
+        _mode = 1;
         _armed = true;
         _vault.claimEpochReward(epochId, amount, proof);
+    }
+
+    function attackEpochRewardTo(
+        address vault,
+        uint256 epochId,
+        uint256 amount,
+        bytes32[] calldata proof
+    ) external {
+        _vault = IRademaVaultClaim(vault);
+        _epochId = epochId;
+        _amount = amount;
+        delete _proof;
+        for (uint256 i = 0; i < proof.length; ++i) {
+            _proof.push(proof[i]);
+        }
+        _mode = 2;
+        _armed = true;
+        _vault.claimEpochRewardTo(address(this), epochId, amount, proof);
+    }
+
+    function attackPassive(address vault) external {
+        _vault = IRademaVaultClaim(vault);
+        _mode = 3;
+        _armed = true;
+        _vault.claimPassiveYield();
     }
 
     receive() external payable {
         if (_armed) {
             _armed = false;
-            _vault.claimEpochReward(_epochId, _amount, _proof);
+            if (_mode == 1) {
+                _vault.claimEpochReward(_epochId, _amount, _proof);
+            } else if (_mode == 2) {
+                _vault.claimEpochRewardTo(address(this), _epochId, _amount, _proof);
+            } else if (_mode == 3) {
+                _vault.claimPassiveYield();
+            }
         }
     }
 }

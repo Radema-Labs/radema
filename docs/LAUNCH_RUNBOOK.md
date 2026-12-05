@@ -10,7 +10,7 @@ Never reuse a single private key across contract ownership, automated settlement
 
 | Role | Environment Variable | Custody | Permissions & Blast Radius |
 | :--- | :--- | :--- | :--- |
-| **1. Owner / Deployer** | `DEPLOYER_PRIVATE_KEY` (local CLI only — **never** in Vercel or GitHub) | Hardware wallet / cold multisig recommended | Deploys `RademaVault`, runs one-time `configureMontra(splitter)`, and can propose 24h-timelocked keeper rotations. Cannot sweep funds. |
+| **1. Owner / Deployer** | `DEPLOYER_PRIVATE_KEY` (local CLI only — **never** in Vercel or GitHub) | Hardware wallet / cold multisig recommended | Deploys `RademaVault v2`, runs one-time `configureMontra(splitter)`, can call `revokeKeeper()`, can call non-custodial `vetoUnclaimedEpoch(epochId)` strictly inside the 1h challenge window (returns 100% to reserve + revokes keeper), and can propose 24h-timelocked keeper rotations. Cannot sweep funds. |
 | **2. Settlement Keeper** | `KEEPER_PRIVATE_KEY` (Vercel server secret only) | Dedicated low-balance hot wallet (gas-only HYPE) | Calls `finalizeEpoch()` once per 30m round. Cannot withdraw `HYPE`, cannot modify `montraSplitter` or `rdmaToken`, releases `10%` off-chain EWMR, and is hard-capped at `<= 15%` EWMR on-chain per round. |
 | **3. Team & Compute Treasury** | `NEXT_PUBLIC_TEAM_TREASURY_ADDRESS` (public address only) | Cold wallet / multisig | Receives the fixed `30%` share (`3000 bps`) from Montra's native `FeeSplitter` for compute, RPC, and LLM operations. Never touches vault funds. |
 
@@ -36,7 +36,7 @@ export INITIAL_OWNER="0x..."      # Owner / multisig address
 export INITIAL_KEEPER="0x..."     # Dedicated gas-only keeper address
 export EPOCH_DURATION="1800"      # 30 minutes (30 x 1m bars)
 
-# 1. Compile and run all 15 invariant tests
+# 1. Compile and run all 27 invariant tests
 pnpm --filter @radema/contracts test
 
 # 2. Deploy RademaVault to Elysium Testnet (99801)
@@ -57,7 +57,7 @@ pnpm --filter @radema/contracts exec hardhat verify \
 
 Confirm the verified contract on `https://testnet.elysium.kinetiq.xyz/explorer/address/<VAULT_ADDRESS>` shows:
 - Zero owner sweep / withdraw / pause functions.
-- `MAX_EPOCH_BPS == 1500`, `DWELL_MATURITY == 14400`, `KEEPER_TIMELOCK == 86400`.
+- `PASSIVE_FEE_BPS == 3000`, `STREAM_DURATION == 21600`, `OPTIMISTIC_CLAIM_DELAY == 3600`, `MAX_EPOCH_BPS == 1500`, `DWELL_MATURITY == 14400`, `KEEPER_TIMELOCK == 86400`.
 
 ---
 
@@ -180,13 +180,13 @@ Trigger **Actions → RADEMA 5-Min Engine Tick → Run workflow** manually once 
 Run every verification gate locally before tagging a production release:
 
 ```bash
-# 1. Smart contract invariants (15/15)
+# 1. Smart contract invariants (27/27)
 pnpm --filter @radema/contracts test
 
-# 2. Quantitative engine & settlement invariants (45/45)
+# 2. Quantitative engine & settlement invariants (51/51)
 pnpm --filter @radema/engine test
 
-# 3. API routes, repository & stream tests (24/24+)
+# 3. API routes, repository & stream tests (56/56)
 pnpm --filter @radema/web test
 
 # 4. Strict TypeScript & Next.js production build

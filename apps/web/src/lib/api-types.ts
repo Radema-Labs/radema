@@ -47,8 +47,19 @@ export interface VaultUserSnapshot {
   unlocked: boolean;
   rdmaWalletBalanceWei: string;
   rdmaAllowanceWei: string;
+  earnedPassiveWei: string;
   currentEpochCommitment: `0x${string}` | null;
   nextEpochCommitment?: `0x${string}` | null;
+}
+
+export interface VaultPassiveStreamSnapshot {
+  passivePoolReservedWei: string;
+  accountedArenaReserveWei: string;
+  pendingPassiveNoStakersWei: string;
+  rewardRateScaled: string;
+  streamPeriodFinishSec: number;
+  streamDurationSec: number;
+  optimisticClaimDelaySec: number;
 }
 
 export interface VaultClaimsApiResponse {
@@ -76,6 +87,7 @@ export interface VaultApiResponse {
   lastFinalizedEpoch: number;
   epochStartSec: number;
   epochEndSec: number;
+  passiveStream: VaultPassiveStreamSnapshot;
   montraAddresses: typeof MONTRA_ADDRESSES;
   fetchedAtMs: number;
   user: VaultUserSnapshot | null;

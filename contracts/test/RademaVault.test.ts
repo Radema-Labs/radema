@@ -15,8 +15,12 @@ import {
 const EPOCH_DURATION = 1_800n; // 30 minutes
 const DWELL_MATURITY = 14_400n; // 4 hours
 const KEEPER_TIMELOCK = 86_400n; // 24 hours
+const STREAM_DURATION = 21_600n; // 6 hours
+const OPTIMISTIC_CLAIM_DELAY = 3_600n; // 1 hour
 const BPS_DENOMINATOR = 10_000n;
 const MAX_EPOCH_BPS = 1_500n;
+const PASSIVE_FEE_BPS = 3_000n;
+const ARENA_FEE_BPS = BPS_DENOMINATOR - PASSIVE_FEE_BPS;
 
 function dwellIntegralDelta(bal: bigint, entry: bigint, t0: bigint, t1: bigint): bigint {
   if (bal === 0n || t1 <= t0) return 0n;
@@ -314,7 +318,11 @@ describe("RademaVault Security & Invariant Suite", function () {
 
     await vault.write.pullMontraFees({ account: stranger.account });
     expect(await publicClient.getBalance({ address: vault.address })).to.equal(feeAmount);
-    expect(await vault.read.availableReserve()).to.equal(feeAmount);
+    const expectedPassive = (feeAmount * PASSIVE_FEE_BPS) / BPS_DENOMINATOR;
+    const expectedArena = feeAmount - expectedPassive;
+    expect(await vault.read.availableReserve()).to.equal(expectedArena);
+    expect(await vault.read.accountedArenaReserve()).to.equal(expectedArena);
+    expect(await vault.read.passivePoolReserved()).to.equal(expectedPassive);
   });
 
   it("4. enforces stake/unstake guards, rejects fee-on-transfer tokens, and allows zero-lockup unstake", async function () {
@@ -788,8 +796,10 @@ describe("RademaVault Security & Invariant Suite", function () {
       "InvalidEpochSequence"
     );
 
-    // 15% cap + 1 wei reverts
-    const cap1 = (reserve * MAX_EPOCH_BPS) / BPS_DENOMINATOR; // 15 HYPE
+    // 15% cap against 70% arena reserve + 1 wei reverts
+    const arenaReserve = (reserve * ARENA_FEE_BPS) / BPS_DENOMINATOR; // 70 HYPE
+    const cap1 = (arenaReserve * MAX_EPOCH_BPS) / BPS_DENOMINATOR; // 10.5 HYPE
+    expect(await vault.read.availableReserve()).to.equal(arenaReserve);
     expect(await vault.read.maxEpochPayout()).to.equal(cap1);
     await expectRevertWithError(
       vault.write.finalizeEpoch([1n, root1, cap1 + 1n, cid1], {
@@ -801,12 +811,12 @@ describe("RademaVault Security & Invariant Suite", function () {
     // Exact 15% cap succeeds
     await vault.write.finalizeEpoch([1n, root1, cap1, cid1], { account: keeper.account });
     expect(await vault.read.lastFinalizedEpoch()).to.equal(1n);
-    expect(await vault.read.availableReserve()).to.equal(reserve - cap1);
+    expect(await vault.read.availableReserve()).to.equal(arenaReserve - cap1);
 
-    // Epoch 2 ceiling compounds down to 15% of remaining 85 HYPE = 12.75 HYPE
+    // Epoch 2 ceiling compounds down to 15% of remaining 59.5 HYPE arena reserve
     const ep1FinalizedAt = await vault.read.lastFinalizedAt();
     await mineAtTimestamp(ep1FinalizedAt + EPOCH_DURATION);
-    const cap2 = ((reserve - cap1) * MAX_EPOCH_BPS) / BPS_DENOMINATOR;
+    const cap2 = ((arenaReserve - cap1) * MAX_EPOCH_BPS) / BPS_DENOMINATOR;
     expect(await vault.read.maxEpochPayout()).to.equal(cap2);
     await expectRevertWithError(
       vault.write.finalizeEpoch([2n, keccak256(toBytes("root-2")), cap2 + 1n, cid1], {
@@ -818,7 +828,7 @@ describe("RademaVault Security & Invariant Suite", function () {
 
   it("11. supports empty epoch advancement and 3-epoch downtime sequential catch-up (2 -> 3 -> 4)", async function () {
     const { vault, owner, keeper, genesisTime } = await deployConfiguredFixture();
-    await owner.sendTransaction({ to: vault.address, value: parseEther("20") });
+    await owner.sendTransaction({ to: vault.address, value: parseEther("30") });
 
     const root1 = keccak256(toBytes("epoch-1-root"));
     const cid = keccak256(toBytes("snapshot-cid"));
@@ -869,7 +879,7 @@ describe("RademaVault Security & Invariant Suite", function () {
     const { vault, owner, keeper, alice, bob, genesisTime, publicClient } =
       await deployConfiguredFixture();
 
-    await owner.sendTransaction({ to: vault.address, value: parseEther("50") });
+    await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
 
     const aliceEp1 = parseEther("3");
     const bobEp1 = parseEther("2");
@@ -896,10 +906,14 @@ describe("RademaVault Security & Invariant Suite", function () {
     await vault.write.finalizeEpoch([1n, tree1.root as Hex, aliceEp1 + bobEp1, cid], {
       account: keeper.account,
     });
-    await setNextTimestamp(genesisTime + EPOCH_DURATION * 2n);
+    const tEp2Finalize = genesisTime + EPOCH_DURATION * 2n;
+    await setNextTimestamp(tEp2Finalize);
     await vault.write.finalizeEpoch([2n, tree2.root as Hex, aliceEp2 + bobEp2, cid], {
       account: keeper.account,
     });
+
+    // Advance past 1-hour optimistic challenge window for both epochs
+    await mineAtTimestamp(tEp2Finalize + OPTIMISTIC_CLAIM_DELAY);
 
     // Alice single claim for Epoch 1
     const aliceProof1 = tree1.getProof([
@@ -973,10 +987,13 @@ describe("RademaVault Security & Invariant Suite", function () {
     await vault.write.finalizeEpoch([1n, tree1.root as Hex, ep1Amount, cid], {
       account: keeper.account,
     });
-    await setNextTimestamp(genesisTime + EPOCH_DURATION * 2n);
+    const tEp2Finalize = genesisTime + EPOCH_DURATION * 2n;
+    await setNextTimestamp(tEp2Finalize);
     await vault.write.finalizeEpoch([2n, tree2.root as Hex, parseEther("1"), cid], {
       account: keeper.account,
     });
+
+    await mineAtTimestamp(tEp2Finalize + OPTIMISTIC_CLAIM_DELAY);
 
     const rogueProof = tree2.getProof([
       2n.toString(),
@@ -1025,10 +1042,13 @@ describe("RademaVault Security & Invariant Suite", function () {
     await vault.write.finalizeEpoch([1n, tree1.root as Hex, aliceAmount + attackerAmount, cid], {
       account: keeper.account,
     });
-    await setNextTimestamp(genesisTime + EPOCH_DURATION * 2n);
+    const tEp2Finalize = genesisTime + EPOCH_DURATION * 2n;
+    await setNextTimestamp(tEp2Finalize);
     await vault.write.finalizeEpoch([2n, tree2.root as Hex, parseEther("1"), cid], {
       account: keeper.account,
     });
+
+    await mineAtTimestamp(tEp2Finalize + OPTIMISTIC_CLAIM_DELAY);
 
     const aliceProof1 = tree1.getProof([
       1n.toString(),
@@ -1280,7 +1300,8 @@ describe("RademaVault Security & Invariant Suite", function () {
     );
 
     // Compromised keeper is immediately blocked from finalizing Epoch 2
-    await mineAtTimestamp(genesisTime + EPOCH_DURATION * 2n);
+    // Advance past both Epoch 2 end and Epoch 1's 1-hour optimistic challenge window
+    await mineAtTimestamp(genesisTime + EPOCH_DURATION + OPTIMISTIC_CLAIM_DELAY);
     await expectRevertWithError(
       vault.write.finalizeEpoch([2n, keccak256(toBytes("rogue-root")), parseEther("1"), cid], {
         account: keeper.account,
@@ -1425,5 +1446,596 @@ describe("RademaVault Security & Invariant Suite", function () {
     // Zero-payout epoch with snapshotCid == bytes32(0) is allowed
     await vault.write.finalizeEpoch([1n, zeroHash, 0n, zeroHash], { account: keeper.account });
     expect(await vault.read.lastFinalizedEpoch()).to.equal(1n);
+  });
+
+  it("21. enforces exact 3-bucket HYPE solvency partition and 30/70 automatic split across all lifecycle mutations", async function () {
+    const { vault, rdma, splitter, owner, keeper, alice, stranger, genesisTime, publicClient } =
+      await deployConfiguredFixture();
+
+    const assertSolvency = async () => {
+      const [arena, passive, unclaimed, bal] = await Promise.all([
+        vault.read.accountedArenaReserve(),
+        vault.read.passivePoolReserved(),
+        vault.read.totalUnclaimedAllocated(),
+        publicClient.getBalance({ address: vault.address }),
+      ]);
+      expect(arena + passive + unclaimed).to.equal(bal);
+      return { arena, passive, unclaimed, bal };
+    };
+
+    await rdma.write.mint([alice.account.address, parseEther("1000")]);
+    await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
+
+    // Stake first so passive stream activates immediately on fee pull
+    await setNextTimestamp(genesisTime);
+    await vault.write.stake([parseEther("1000")], { account: alice.account });
+    await assertSolvency();
+
+    // 1. Pull 100 HYPE from Montra FeeSplitter -> exact 70 arena / 30 passive
+    const pull1 = parseEther("100");
+    await owner.sendTransaction({ to: splitter.address, value: pull1 });
+    await splitter.write.setOwed([vault.address, pull1]);
+    await vault.write.pullMontraFees({ account: stranger.account });
+
+    const s1 = await assertSolvency();
+    expect(s1.arena).to.equal(parseEther("70"));
+    expect(s1.passive).to.equal(parseEther("30"));
+    expect(s1.unclaimed).to.equal(0n);
+    expect(await vault.read.availableReserve()).to.equal(parseEther("70"));
+
+    // 2. Direct HYPE transfer (odd wei amount = 10_000_000_000_000_000_003 wei) previews exact 70% in availableReserve()
+    const directSend = 10_000_000_000_000_000_003n;
+    await owner.sendTransaction({ to: vault.address, value: directSend });
+    const expectedDirectPassive = (directSend * PASSIVE_FEE_BPS) / BPS_DENOMINATOR;
+    const expectedDirectArena = directSend - expectedDirectPassive;
+    expect(await vault.read.availableReserve()).to.equal(parseEther("70") + expectedDirectArena);
+
+    // 3. finalizeEpoch syncs unsynced transfer, deducts payout from accountedArenaReserve -> totalUnclaimedAllocated
+    const ep1Payout = parseEther("5");
+    const tree1 = StandardMerkleTree.of(
+      [[1n.toString(), alice.account.address, ep1Payout.toString()]],
+      ["uint256", "address", "uint256"]
+    );
+    const tEp1 = genesisTime + EPOCH_DURATION;
+    await setNextTimestamp(tEp1);
+    await vault.write.finalizeEpoch([1n, tree1.root as Hex, ep1Payout, keccak256(toBytes("c1"))], {
+      account: keeper.account,
+    });
+    const s2 = await assertSolvency();
+    expect(s2.arena).to.equal(parseEther("70") + expectedDirectArena - ep1Payout);
+    expect(s2.passive).to.equal(parseEther("30") + expectedDirectPassive);
+    expect(s2.unclaimed).to.equal(ep1Payout);
+
+    // 4. Advance past both challenge window & full 6h stream, claim both passive yield and epoch reward
+    await mineAtTimestamp(tEp1 + STREAM_DURATION);
+    await vault.write.claimPassiveYield({ account: alice.account });
+    await assertSolvency();
+
+    const proof1 = tree1.getProof([
+      1n.toString(),
+      alice.account.address,
+      ep1Payout.toString(),
+    ]) as Hex[];
+    await vault.write.claimEpochReward([1n, ep1Payout, proof1], { account: alice.account });
+    const s3 = await assertSolvency();
+    expect(s3.unclaimed).to.equal(0n);
+
+    // 5. Unstake preserves exact 3-bucket solvency
+    await vault.write.unstake([parseEther("1000")], { account: alice.account });
+    await assertSolvency();
+  });
+
+  it("22. parks passive HYPE cleanly when totalStaked == 0 and pauses/resumes mid-stream with zero lost HYPE", async function () {
+    const { vault, rdma, splitter, owner, alice, bob, stranger, genesisTime, publicClient } =
+      await deployConfiguredFixture();
+
+    await rdma.write.mint([alice.account.address, parseEther("1000")]);
+    await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
+    await rdma.write.mint([bob.account.address, parseEther("500")]);
+    await rdma.write.approve([vault.address, parseEther("500")], { account: bob.account });
+
+    // Part A: 10 HYPE arrives when totalStaked == 0 -> 3 HYPE parks in pendingPassiveNoStakers
+    const feeAmount = parseEther("10");
+    await owner.sendTransaction({ to: splitter.address, value: feeAmount });
+    await splitter.write.setOwed([vault.address, feeAmount]);
+    await setNextTimestamp(genesisTime);
+    await vault.write.pullMontraFees({ account: stranger.account });
+
+    expect(await vault.read.totalStaked()).to.equal(0n);
+    expect(await vault.read.passivePoolReserved()).to.equal(parseEther("3"));
+    expect(await vault.read.pendingPassiveNoStakers()).to.equal(parseEther("3"));
+    expect(await vault.read.rewardRateScaled()).to.equal(0n);
+
+    // Wait 12 hours with zero stakers — ZERO HYPE lost!
+    const tAliceStake = genesisTime + 43_200n;
+    await setNextTimestamp(tAliceStake);
+    await vault.write.stake([parseEther("1000")], { account: alice.account });
+
+    // Auto-flushed into a fresh 6-hour stream
+    expect(await vault.read.pendingPassiveNoStakers()).to.equal(0n);
+    expect(await vault.read.streamPeriodFinish()).to.equal(tAliceStake + STREAM_DURATION);
+    expect((await vault.read.rewardRateScaled()) > 0n).to.equal(true);
+
+    // Part B: Alice exits 100% exactly halfway through the 6h stream (after 3h -> 1.5 HYPE earned, 1.5 HYPE unstreamed)
+    const tAliceExit = tAliceStake + STREAM_DURATION / 2n;
+    await setNextTimestamp(tAliceExit);
+    await vault.write.unstake([parseEther("1000")], { account: alice.account });
+
+    expect(await vault.read.totalStaked()).to.equal(0n);
+    expect(await vault.read.rewardRateScaled()).to.equal(0n);
+    expect(await vault.read.streamPeriodFinish()).to.equal(tAliceExit);
+
+    const aliceAccrued = await vault.read.earnedPassive([alice.account.address]);
+    const parkedMidStream = await vault.read.pendingPassiveNoStakers();
+    // Exact floor-division dust is bounded by totalStaked / 1e18 (~1,000 wei = 1e-15 HYPE)
+    expect(
+      aliceAccrued >= parseEther("1.5") - 2_000n && aliceAccrued <= parseEther("1.5")
+    ).to.equal(true);
+    expect(
+      parkedMidStream >= parseEther("1.5") - 2_000n && parkedMidStream <= parseEther("1.5")
+    ).to.equal(true);
+
+    // Wait 2 hours with zero stakers, then Bob stakes -> resumes fresh 6-hour stream for remaining 1.5 HYPE
+    const tBobStake = tAliceExit + 7_200n;
+    await setNextTimestamp(tBobStake);
+    await vault.write.stake([parseEther("500")], { account: bob.account });
+
+    expect(await vault.read.pendingPassiveNoStakers()).to.equal(0n);
+    expect(await vault.read.streamPeriodFinish()).to.equal(tBobStake + STREAM_DURATION);
+
+    // Advance past Bob's 6h stream and verify both Alice and Bob claim their exact shares
+    await mineAtTimestamp(tBobStake + STREAM_DURATION);
+
+    const aliceBefore = await publicClient.getBalance({ address: alice.account.address });
+    const txA = await vault.write.claimPassiveYield({ account: alice.account });
+    const rA = await publicClient.waitForTransactionReceipt({ hash: txA });
+    const aliceNet =
+      (await publicClient.getBalance({ address: alice.account.address })) -
+      aliceBefore +
+      rA.gasUsed * rA.effectiveGasPrice;
+
+    const bobBefore = await publicClient.getBalance({ address: bob.account.address });
+    const txB = await vault.write.claimPassiveYield({ account: bob.account });
+    const rB = await publicClient.waitForTransactionReceipt({ hash: txB });
+    const bobNet =
+      (await publicClient.getBalance({ address: bob.account.address })) -
+      bobBefore +
+      rB.gasUsed * rB.effectiveGasPrice;
+
+    expect(aliceNet >= parseEther("1.5") - 2_000n && aliceNet <= parseEther("1.5")).to.equal(true);
+    expect(bobNet >= parseEther("1.5") - 2_000n && bobNet <= parseEther("1.5")).to.equal(true);
+    // Total claimed across Alice + Bob equals 3 HYPE within tiny floor-division wei dust (< 4,000 wei = 4e-15 HYPE)
+    expect(parseEther("3") - (aliceNet + bobNet) <= 4_000n).to.equal(true);
+
+    // Exact 3-bucket solvency holds
+    const [arena, passive, unclaimed, bal] = await Promise.all([
+      vault.read.accountedArenaReserve(),
+      vault.read.passivePoolReserved(),
+      vault.read.totalUnclaimedAllocated(),
+      publicClient.getBalance({ address: vault.address }),
+    ]);
+    expect(arena + passive + unclaimed).to.equal(bal);
+  });
+
+  it("23. streams proportional O(1) passive HYPE across multiple stakers, blends mid-stream fees, and defeats 1-second flash-stakers (<0.01%)", async function () {
+    const { vault, rdma, owner, alice, bob, carol, genesisTime, publicClient } =
+      await deployConfiguredFixture();
+    const testClient = await hre.viem.getTestClient();
+
+    const aliceStake = parseEther("3000"); // 75%
+    const bobStake = parseEther("1000"); // 25%
+    const carolFlash = parseEther("1000000"); // 1M RDMA flash-staker!
+
+    await rdma.write.mint([alice.account.address, aliceStake]);
+    await rdma.write.approve([vault.address, aliceStake], { account: alice.account });
+    await rdma.write.mint([bob.account.address, bobStake]);
+    await rdma.write.approve([vault.address, bobStake], { account: bob.account });
+    await rdma.write.mint([carol.account.address, carolFlash]);
+    await rdma.write.approve([vault.address, carolFlash], { account: carol.account });
+
+    // Alice & Bob stake in same block at genesisTime
+    await testClient.setAutomine(false);
+    const txA = await vault.write.stake([aliceStake], { account: alice.account });
+    const txB = await vault.write.stake([bobStake], { account: bob.account });
+    await testClient.setNextBlockTimestamp({ timestamp: genesisTime });
+    await testClient.mine({ blocks: 1 });
+    await testClient.setAutomine(true);
+    expect((await publicClient.getTransactionReceipt({ hash: txA })).status).to.equal("success");
+    expect((await publicClient.getTransactionReceipt({ hash: txB })).status).to.equal("success");
+
+    // 100 HYPE arrives -> 30 HYPE streams over 6h
+    await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
+    await setNextTimestamp(genesisTime + 10n);
+    await vault.write.pullMontraFees({ account: alice.account });
+
+    // 1 hour into stream, Carol flash-stakes 1,000,000 RDMA for 1 second then exits
+    const tFlashIn = genesisTime + 3_610n;
+    await setNextTimestamp(tFlashIn);
+    await vault.write.stake([carolFlash], { account: carol.account });
+    await setNextTimestamp(tFlashIn + 1n);
+    await vault.write.unstake([carolFlash], { account: carol.account });
+
+    const carolEarned = await vault.read.earnedPassive([carol.account.address]);
+    // 1s out of 21,600s is ~0.0046% (< 0.01% of 30 HYPE = 0.003 HYPE)
+    expect(carolEarned > 0n).to.equal(true);
+    expect(carolEarned * 10_000n < parseEther("30")).to.equal(true);
+
+    // Mid-stream top-up at 3h: another 100 HYPE arrives (30 more passive HYPE blended with remaining ~15 HYPE)
+    const tTopUp = genesisTime + 10n + STREAM_DURATION / 2n;
+    await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
+    await setNextTimestamp(tTopUp);
+    await vault.write.pullMontraFees({ account: bob.account });
+    expect(await vault.read.streamPeriodFinish()).to.equal(tTopUp + STREAM_DURATION);
+
+    // Advance past blended stream completion
+    await mineAtTimestamp(tTopUp + STREAM_DURATION);
+
+    const aliceEarned = await vault.read.earnedPassive([alice.account.address]);
+    const bobEarned = await vault.read.earnedPassive([bob.account.address]);
+
+    // Total distributed ~60 HYPE (floor-division dust bounded by peak totalStaked / 1e18 ~ 2e-12 HYPE); Alice gets exact 3x Bob
+    const totalEarned = aliceEarned + bobEarned + carolEarned;
+    expect(totalEarned <= parseEther("60")).to.equal(true);
+    expect(parseEther("60") - totalEarned <= 2_000_000n).to.equal(true);
+    const ratioDiff =
+      aliceEarned > bobEarned * 3n ? aliceEarned - bobEarned * 3n : bobEarned * 3n - aliceEarned;
+    expect(ratioDiff <= 10_000n).to.equal(true);
+
+    // Alice claims in 1 tx and cannot double-claim
+    const aliceBalBefore = await publicClient.getBalance({ address: alice.account.address });
+    const claimTx = await vault.write.claimPassiveYield({ account: alice.account });
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: claimTx });
+    const aliceNet =
+      (await publicClient.getBalance({ address: alice.account.address })) -
+      aliceBalBefore +
+      receipt.gasUsed * receipt.effectiveGasPrice;
+    expect(aliceNet).to.equal(aliceEarned);
+
+    await expectRevertWithError(
+      vault.write.claimPassiveYield({ account: alice.account }),
+      "ZeroAmount"
+    );
+  });
+
+  it("24. enforces 1-hour optimistic challenge window on epoch claims with exact boundary opening", async function () {
+    const { vault, owner, keeper, alice, genesisTime } = await deployConfiguredFixture();
+    await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
+
+    const payout = parseEther("4");
+    const tree1 = StandardMerkleTree.of(
+      [[1n.toString(), alice.account.address, payout.toString()]],
+      ["uint256", "address", "uint256"]
+    );
+    const proof1 = tree1.getProof([
+      1n.toString(),
+      alice.account.address,
+      payout.toString(),
+    ]) as Hex[];
+
+    const tFinalize = genesisTime + EPOCH_DURATION;
+    await setNextTimestamp(tFinalize);
+    await vault.write.finalizeEpoch([1n, tree1.root as Hex, payout, keccak256(toBytes("cid-1"))], {
+      account: keeper.account,
+    });
+
+    const ep1 = await vault.read.epochs([1n]);
+    expect(ep1[5]).to.equal(tFinalize + OPTIMISTIC_CLAIM_DELAY); // claimableAt
+    expect(ep1[6]).to.equal(false); // vetoed
+
+    // Claiming 1 second before claimableAt reverts with EpochInChallengeWindow
+    await setNextTimestamp(tFinalize + OPTIMISTIC_CLAIM_DELAY - 1n);
+    await expectRevertWithError(
+      vault.write.claimEpochReward([1n, payout, proof1], { account: alice.account }),
+      "EpochInChallengeWindow"
+    );
+
+    // Claiming at exact claimableAt succeeds
+    await setNextTimestamp(tFinalize + OPTIMISTIC_CLAIM_DELAY);
+    await vault.write.claimEpochReward([1n, payout, proof1], { account: alice.account });
+    expect(await vault.read.claimed([1n, alice.account.address])).to.equal(true);
+
+    // Empty epoch has claimableAt == 0
+    await setNextTimestamp(tFinalize + OPTIMISTIC_CLAIM_DELAY + 10n);
+    await vault.write.finalizeEpoch([2n, zeroHash, 0n, zeroHash], { account: keeper.account });
+    const ep2 = await vault.read.epochs([2n]);
+    expect(ep2[5]).to.equal(0n);
+    expect(ep2[6]).to.equal(false);
+  });
+
+  it("25. enforces non-custodial vetoUnclaimedEpoch: returns 100% to reserve, sends 0 HYPE to owner, revokes keeper, and locks permanently after claimableAt", async function () {
+    const { vault, owner, keeper, alice, stranger, genesisTime, publicClient } =
+      await deployConfiguredFixture();
+    await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
+
+    const ep1Payout = parseEther("5");
+    const ep2Payout = parseEther("4");
+    const tree1 = StandardMerkleTree.of(
+      [[1n.toString(), alice.account.address, ep1Payout.toString()]],
+      ["uint256", "address", "uint256"]
+    );
+    const tree2 = StandardMerkleTree.of(
+      [[2n.toString(), alice.account.address, ep2Payout.toString()]],
+      ["uint256", "address", "uint256"]
+    );
+
+    // Finalize Epoch 1 (t1) and Epoch 2 (t1 + 1800s) — both inside Epoch 1's 1h challenge window at t1 + 1800s
+    const t1 = genesisTime + EPOCH_DURATION;
+    await setNextTimestamp(t1);
+    await vault.write.finalizeEpoch([1n, tree1.root as Hex, ep1Payout, keccak256(toBytes("c1"))], {
+      account: keeper.account,
+    });
+
+    const t2 = genesisTime + EPOCH_DURATION * 2n;
+    await setNextTimestamp(t2);
+    await vault.write.finalizeEpoch([2n, tree2.root as Hex, ep2Payout, keccak256(toBytes("c2"))], {
+      account: keeper.account,
+    });
+
+    // Non-owner cannot veto
+    await expectRevertWithError(
+      vault.write.vetoUnclaimedEpoch([2n], { account: stranger.account }),
+      "OwnableUnauthorizedAccount"
+    );
+    // Unfinalized / epoch 0 cannot be vetoed
+    await expectRevertWithError(
+      vault.write.vetoUnclaimedEpoch([0n], { account: owner.account }),
+      "EpochNotFinalized"
+    );
+    await expectRevertWithError(
+      vault.write.vetoUnclaimedEpoch([3n], { account: owner.account }),
+      "EpochNotFinalized"
+    );
+
+    // Owner vetoes rogue Epoch 2 within challenge window
+    const arenaBefore = await vault.read.accountedArenaReserve();
+    const unclaimedBefore = await vault.read.totalUnclaimedAllocated();
+    const ownerBalBefore = await publicClient.getBalance({ address: owner.account.address });
+    const vaultBalBefore = await publicClient.getBalance({ address: vault.address });
+
+    const vetoTx = await vault.write.vetoUnclaimedEpoch([2n], { account: owner.account });
+    const vetoReceipt = await publicClient.waitForTransactionReceipt({ hash: vetoTx });
+    const vetoGas = vetoReceipt.gasUsed * vetoReceipt.effectiveGasPrice;
+
+    // Owner receives 0 HYPE (paid gas only), vault balance unchanged, 100% returned to accountedArenaReserve, keeper revoked!
+    expect(await publicClient.getBalance({ address: owner.account.address })).to.equal(
+      ownerBalBefore - vetoGas
+    );
+    expect(await publicClient.getBalance({ address: vault.address })).to.equal(vaultBalBefore);
+    expect(await vault.read.accountedArenaReserve()).to.equal(arenaBefore + ep2Payout);
+    expect(await vault.read.totalUnclaimedAllocated()).to.equal(unclaimedBefore - ep2Payout);
+    expect(await vault.read.keeper()).to.equal(zeroAddress);
+
+    const ep2After = await vault.read.epochs([2n]);
+    expect(ep2After[0]).to.equal(zeroHash); // merkleRoot wiped
+    expect(ep2After[6]).to.equal(true); // vetoed
+
+    // Duplicate veto reverts
+    await expectRevertWithError(
+      vault.write.vetoUnclaimedEpoch([2n], { account: owner.account }),
+      "EpochVetoed"
+    );
+
+    // Claiming vetoed Epoch 2 reverts with EpochVetoed (even after claimableAt!)
+    const proof2 = tree2.getProof([
+      2n.toString(),
+      alice.account.address,
+      ep2Payout.toString(),
+    ]) as Hex[];
+    await setNextTimestamp(t2 + OPTIMISTIC_CLAIM_DELAY);
+    await expectRevertWithError(
+      vault.write.claimEpochReward([2n, ep2Payout, proof2], { account: alice.account }),
+      "EpochVetoed"
+    );
+
+    // Trying to veto Epoch 1 AFTER its claimableAt reverts with ChallengeWindowElapsed
+    await expectRevertWithError(
+      vault.write.vetoUnclaimedEpoch([1n], { account: owner.account }),
+      "ChallengeWindowElapsed"
+    );
+
+    // Epoch 1 remains 100% claimable by Alice!
+    const proof1 = tree1.getProof([
+      1n.toString(),
+      alice.account.address,
+      ep1Payout.toString(),
+    ]) as Hex[];
+    await vault.write.claimEpochReward([1n, ep1Payout, proof1], { account: alice.account });
+    expect(await vault.read.claimed([1n, alice.account.address])).to.equal(true);
+  });
+
+  it("26. supports auto-compound periphery hooks (stakeFor, claimPassiveYieldTo, claimEpochRewardTo, claimEpochRewardsTo) with zero-address & reentrancy guards", async function () {
+    const { vault, rdma, owner, keeper, alice, bob, carol, genesisTime, publicClient } =
+      await deployConfiguredFixture();
+
+    await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
+
+    // Zero-address checks
+    await rdma.write.mint([alice.account.address, parseEther("1000")]);
+    await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
+    await expectRevertWithError(
+      vault.write.stakeFor([zeroAddress, parseEther("100")], { account: alice.account }),
+      "InvalidRecipient"
+    );
+    await expectRevertWithError(
+      vault.write.claimPassiveYieldTo([zeroAddress], { account: alice.account }),
+      "InvalidRecipient"
+    );
+
+    // Alice calls stakeFor(bob, 1000 RDMA): tokens pulled from Alice, stake + passive yield credited to Bob!
+    await setNextTimestamp(genesisTime);
+    await vault.write.stakeFor([bob.account.address, parseEther("1000")], {
+      account: alice.account,
+    });
+    expect(await rdma.read.balanceOf([alice.account.address])).to.equal(0n);
+    expect(await vault.read.stakedBalanceOf([alice.account.address])).to.equal(0n);
+    expect(await vault.read.stakedBalanceOf([bob.account.address])).to.equal(parseEther("1000"));
+    expect(await vault.read.totalStaked()).to.equal(parseEther("1000"));
+
+    // Prepare Epoch 1 and Epoch 2 rewards for Alice, Bob & ReentrantClaimer
+    const attacker = await hre.viem.deployContract("ReentrantClaimer");
+    const aliceEp1 = parseEther("1");
+    const bobEp1 = parseEther("2");
+    const bobEp2 = parseEther("3");
+    const attackerEp1 = parseEther("1");
+
+    const tree1 = StandardMerkleTree.of(
+      [
+        [1n.toString(), alice.account.address, aliceEp1.toString()],
+        [1n.toString(), bob.account.address, bobEp1.toString()],
+        [1n.toString(), attacker.address, attackerEp1.toString()],
+      ],
+      ["uint256", "address", "uint256"]
+    );
+    const tree2 = StandardMerkleTree.of(
+      [[2n.toString(), bob.account.address, bobEp2.toString()]],
+      ["uint256", "address", "uint256"]
+    );
+
+    const t1 = genesisTime + EPOCH_DURATION;
+    await setNextTimestamp(t1);
+    await vault.write.finalizeEpoch(
+      [1n, tree1.root as Hex, aliceEp1 + bobEp1 + attackerEp1, keccak256(toBytes("c1"))],
+      { account: keeper.account }
+    );
+    const t2 = genesisTime + EPOCH_DURATION * 2n;
+    await setNextTimestamp(t2);
+    await vault.write.finalizeEpoch([2n, tree2.root as Hex, bobEp2, keccak256(toBytes("c2"))], {
+      account: keeper.account,
+    });
+
+    // Also stake for attacker via stakeFor so attacker accrues passive yield for reentrancy test
+    await rdma.write.mint([alice.account.address, parseEther("1000")]);
+    await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
+    await vault.write.stakeFor([attacker.address, parseEther("1000")], { account: alice.account });
+
+    // Advance past stream & challenge window
+    await mineAtTimestamp(t2 + STREAM_DURATION);
+
+    // Bob calls claimPassiveYieldTo(carol) -> Carol receives Bob's passive HYPE
+    const expectedPassive = await vault.read.earnedPassive([bob.account.address]);
+    expect(expectedPassive > 0n).to.equal(true);
+    const carolBeforePassive = await publicClient.getBalance({ address: carol.account.address });
+    await vault.write.claimPassiveYieldTo([carol.account.address], { account: bob.account });
+    expect(
+      (await publicClient.getBalance({ address: carol.account.address })) - carolBeforePassive
+    ).to.equal(expectedPassive);
+
+    // Zero-address checks on claimEpochRewardTo & claimEpochRewardsTo
+    const bobProof1 = tree1.getProof([
+      1n.toString(),
+      bob.account.address,
+      bobEp1.toString(),
+    ]) as Hex[];
+    const bobProof2 = tree2.getProof([
+      2n.toString(),
+      bob.account.address,
+      bobEp2.toString(),
+    ]) as Hex[];
+
+    await expectRevertWithError(
+      vault.write.claimEpochRewardTo([zeroAddress, 1n, bobEp1, bobProof1], {
+        account: bob.account,
+      }),
+      "InvalidRecipient"
+    );
+    await expectRevertWithError(
+      vault.write.claimEpochRewardsTo([zeroAddress, [1n, 2n], [bobEp1, bobEp2], [bobProof1, bobProof2]], {
+        account: bob.account,
+      }),
+      "InvalidRecipient"
+    );
+
+    // Wrong sender cannot redirect Bob's proof via claimEpochRewardTo
+    await expectRevertWithError(
+      vault.write.claimEpochRewardTo([alice.account.address, 1n, bobEp1, bobProof1], {
+        account: alice.account,
+      }),
+      "InvalidMerkleProof"
+    );
+
+    // Alice claims her single Epoch 1 reward directly to Carol via claimEpochRewardTo
+    const aliceProof1 = tree1.getProof([
+      1n.toString(),
+      alice.account.address,
+      aliceEp1.toString(),
+    ]) as Hex[];
+    const carolBeforeSingle = await publicClient.getBalance({ address: carol.account.address });
+    await vault.write.claimEpochRewardTo([carol.account.address, 1n, aliceEp1, aliceProof1], {
+      account: alice.account,
+    });
+    expect(
+      (await publicClient.getBalance({ address: carol.account.address })) - carolBeforeSingle
+    ).to.equal(aliceEp1);
+    expect(await vault.read.claimed([1n, alice.account.address])).to.equal(true);
+
+    // Bob claims Epoch 1 + Epoch 2 batch directly to Carol via claimEpochRewardsTo
+    const carolBeforeBatch = await publicClient.getBalance({ address: carol.account.address });
+    await vault.write.claimEpochRewardsTo(
+      [carol.account.address, [1n, 2n], [bobEp1, bobEp2], [bobProof1, bobProof2]],
+      { account: bob.account }
+    );
+    expect(
+      (await publicClient.getBalance({ address: carol.account.address })) - carolBeforeBatch
+    ).to.equal(bobEp1 + bobEp2);
+    expect(await vault.read.claimed([1n, bob.account.address])).to.equal(true);
+    expect(await vault.read.claimed([2n, bob.account.address])).to.equal(true);
+
+    // Reentrancy attacks against claimPassiveYield & claimEpochRewardTo revert cleanly
+    await expectRevertWithError(
+      attacker.write.attackPassive([vault.address]),
+      "NativeTransferFailed"
+    );
+    const attackerProof1 = tree1.getProof([
+      1n.toString(),
+      attacker.address,
+      attackerEp1.toString(),
+    ]) as Hex[];
+    await expectRevertWithError(
+      attacker.write.attackEpochRewardTo([vault.address, 1n, attackerEp1, attackerProof1]),
+      "NativeTransferFailed"
+    );
+    expect(await publicClient.getBalance({ address: attacker.address })).to.equal(0n);
+  });
+
+  it("27. verifies v2 ABI exposes all Walk-Away Vault hooks while maintaining zero admin custody/escape functions", async function () {
+    const artifact = await hre.artifacts.readArtifact("RademaVault");
+    const functionNames: string[] = [];
+    for (const entry of artifact.abi) {
+      if (entry.type === "function") {
+        functionNames.push(entry.name);
+      }
+    }
+
+    // Forbidden admin escape / custody patterns MUST remain empty
+    const forbiddenPattern = /sweep|withdraw|drain|rescue|emergency|pause|upgrade|mint|burn/i;
+    expect(functionNames.filter((name) => forbiddenPattern.test(name))).to.deep.equal([]);
+
+    // All required v2 surface functions are present
+    const requiredV2 = [
+      "PASSIVE_FEE_BPS",
+      "STREAM_DURATION",
+      "OPTIMISTIC_CLAIM_DELAY",
+      "accountedArenaReserve",
+      "passivePoolReserved",
+      "pendingPassiveNoStakers",
+      "rewardRateScaled",
+      "streamPeriodFinish",
+      "lastStreamUpdateTime",
+      "rewardPerTokenStored",
+      "userRewardPerTokenPaid",
+      "passiveRewards",
+      "lastTimeRewardApplicable",
+      "rewardPerToken",
+      "earnedPassive",
+      "claimPassiveYield",
+      "claimPassiveYieldTo",
+      "vetoUnclaimedEpoch",
+      "stakeFor",
+      "claimEpochRewardTo",
+      "claimEpochRewardsTo",
+    ];
+    for (const fn of requiredV2) {
+      expect(functionNames, `Missing required v2 function: ${fn}`).to.include(fn);
+    }
   });
 });

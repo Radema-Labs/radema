@@ -10,9 +10,9 @@ const ZERO_BYTES32 = `0x${'00'.repeat(32)}` as const;
 const WEIGHT_SCALE = 1_000_000_000_000n; // 1e12
 const BPS_DENOM = 10_000n;
 export const EPOCH_RELEASE_BPS = 1_000n;
+export const ARENA_SPLIT_DENOM = 7_000n;
 const PURE_SKILL_BPS = 2_750n;
 const STAKE_BACKED_BPS = 2_750n;
-const HOLDER_YIELD_BPS = 3_000n;
 
 export interface StakerWeightInput {
   account: `0x${string}`;
@@ -143,12 +143,12 @@ export function settleEpoch(params: SettlementInput): EpochSettlement {
       : 0n;
   const epochBudgetWei = (availableReserveWei * EPOCH_RELEASE_BPS) / BPS_DENOM;
 
-  // Nominal 4-bucket budget split (27.5% / 27.5% / 30% / 15%)
-  const nominalPureSkillWei = (epochBudgetWei * PURE_SKILL_BPS) / BPS_DENOM;
-  const nominalStakeBackedWei = (epochBudgetWei * STAKE_BACKED_BPS) / BPS_DENOM;
-  let holderYieldPoolWei = (epochBudgetWei * HOLDER_YIELD_BPS) / BPS_DENOM;
-  let superDrawPoolWei =
-    epochBudgetWei - nominalPureSkillWei - nominalStakeBackedWei - holderYieldPoolWei;
+  // Walk-Away Vault v2 split out of the 70% arena+jackpot reserve (27.5/70 : 27.5/70 : 15/70).
+  // The 30% passive holder yield streams autonomously on-chain via claimPassiveYield() and is never Merkle-allocated.
+  const nominalPureSkillWei = (epochBudgetWei * PURE_SKILL_BPS) / ARENA_SPLIT_DENOM;
+  const nominalStakeBackedWei = (epochBudgetWei * STAKE_BACKED_BPS) / ARENA_SPLIT_DENOM;
+  const holderYieldPoolWei = 0n;
+  let superDrawPoolWei = epochBudgetWei - nominalPureSkillWei - nominalStakeBackedWei;
 
   // Normalize & aggregate positive-weight stakers sorted by lowercase address ascending
   const stakerMap = new Map<`0x${string}`, bigint>();
@@ -211,7 +211,7 @@ export function settleEpoch(params: SettlementInput): EpochSettlement {
     activeWeighted.push({ account, skillWeight, stakeWeight });
   }
 
-  // Empty-Bucket 50/50 Fallback for active tracks
+  // Empty-Bucket 50/50 Fallback for active tracks: 50% rolls to Super-Draw (if stakers exist), 50% stays in reserve
   let activeSkillPoolWei = nominalPureSkillWei;
   let activeStakePoolWei = nominalStakeBackedWei;
   let emptyActiveFallbackApplied = false;
@@ -219,11 +219,9 @@ export function settleEpoch(params: SettlementInput): EpochSettlement {
   if (totalSkillWeight === 0n) {
     if (activeSkillPoolWei > 0n) {
       emptyActiveFallbackApplied = true;
-      const rollToHolders = activeSkillPoolWei / 2n;
-      const toYield = (rollToHolders * 2n) / 3n;
-      const toDraw = rollToHolders - toYield;
-      holderYieldPoolWei += toYield;
-      superDrawPoolWei += toDraw;
+      if (totalStakerWeightWei > 0n) {
+        superDrawPoolWei += activeSkillPoolWei / 2n;
+      }
     }
     activeSkillPoolWei = 0n;
   }
@@ -231,21 +229,18 @@ export function settleEpoch(params: SettlementInput): EpochSettlement {
   if (totalStakeWeight === 0n) {
     if (activeStakePoolWei > 0n) {
       emptyActiveFallbackApplied = true;
-      const rollToHolders = activeStakePoolWei / 2n;
-      const toYield = (rollToHolders * 2n) / 3n;
-      const toDraw = rollToHolders - toYield;
-      holderYieldPoolWei += toYield;
-      superDrawPoolWei += toDraw;
+      if (totalStakerWeightWei > 0n) {
+        superDrawPoolWei += activeStakePoolWei / 2n;
+      }
     }
     activeStakePoolWei = 0n;
   }
 
   if (totalStakerWeightWei === 0n) {
-    holderYieldPoolWei = 0n;
     superDrawPoolWei = 0n;
   }
 
-  // Accumulate per-wallet payouts across all 4 tracks
+  // Accumulate per-wallet payouts across Merkle tracks (holderYieldWei remains 0n for v2 parity)
   const ledger = new Map<
     `0x${string}`,
     {
@@ -288,15 +283,6 @@ export function settleEpoch(params: SettlementInput): EpochSettlement {
         if (share > 0n) {
           getBucket(item.account).activeStakeWei += share;
         }
-      }
-    }
-  }
-
-  if (totalStakerWeightWei > 0n && holderYieldPoolWei > 0n) {
-    for (const staker of sortedStakers) {
-      const share = (holderYieldPoolWei * staker.weightWei) / totalStakerWeightWei;
-      if (share > 0n) {
-        getBucket(staker.account).holderYieldWei += share;
       }
     }
   }

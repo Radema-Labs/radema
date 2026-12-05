@@ -21,10 +21,12 @@ interface IFeeSplitter {
 }
 
 /// @title RademaVault
-/// @notice Non-custodial, zero-lockup $RDMA staking and native HYPE Merkle epoch distribution vault.
-/// @dev Enforces on-chain TWAB + 4h dwell-maturity checkpoints, anti-dwell-laundering entry clamping,
-///      15% EWMR per-epoch reserve cap (calibrated for 30-min / 1,800s Mainnet rounds), per-epoch claim isolation,
-///      24h timelocked keeper rotation, and zero owner sweep/drain/upgrade/pause functions.
+/// @notice Non-custodial, zero-lockup $RDMA staking, autonomous 30% passive HYPE streaming, and native HYPE Merkle epoch distribution vault.
+/// @dev Enforces disjoint 3-bucket HYPE solvency (70% arena reserve / 30% O(1) passive stream / unclaimed epoch allocations),
+///      on-chain TWAB + 4h dwell-maturity checkpoints, anti-dwell-laundering entry clamping,
+///      15% EWMR per-epoch reserve cap (calibrated for 30-min / 1,800s Mainnet rounds), 1-hour optimistic challenge guard
+///      with non-custodial owner veto, per-epoch claim isolation, 24h timelocked keeper rotation, auto-compound periphery hooks,
+///      and zero owner sweep/drain/upgrade/pause functions.
 contract RademaVault is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -34,6 +36,10 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
 
     uint256 public constant BPS_DENOMINATOR = 10_000;
     uint256 public constant MAX_EPOCH_BPS = 1_500;
+    uint256 public constant PASSIVE_FEE_BPS = 3_000;
+    uint256 public constant STREAM_DURATION = 6 hours;
+    uint256 private constant STREAM_PRECISION = 1e18;
+    uint64 public constant OPTIMISTIC_CLAIM_DELAY = 1 hours;
     uint64 public constant KEEPER_TIMELOCK = 24 hours;
     uint64 public constant DWELL_MATURITY = 4 hours;
     uint64 public constant MIN_EPOCH_DURATION = 60;
@@ -60,6 +66,8 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         uint128 totalPayout;
         uint128 claimedAmount;
         uint64 finalizedAt;
+        uint64 claimableAt;
+        bool vetoed;
     }
 
     // -------------------------------------------------------------------------
@@ -79,6 +87,17 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     uint256 public lastFinalizedEpoch;
     uint256 public totalUnclaimedAllocated;
 
+    uint256 public accountedArenaReserve;
+    uint256 public passivePoolReserved;
+    uint256 public pendingPassiveNoStakers;
+    uint256 public rewardRateScaled;
+    uint64 public streamPeriodFinish;
+    uint64 public lastStreamUpdateTime;
+    uint256 public rewardPerTokenStored;
+
+    mapping(address => uint256) public userRewardPerTokenPaid;
+    mapping(address => uint256) public passiveRewards;
+
     mapping(address => Checkpoint[]) private _checkpoints;
     mapping(uint256 => mapping(address => bytes32)) public commitments;
     mapping(uint256 => EpochRecord) public epochs;
@@ -90,6 +109,8 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
 
     event MontraConfigured(address indexed splitter, address indexed token);
     event MontraFeesPulled(address indexed caller, uint256 amount);
+    event PassiveStreamNotified(uint256 amount, uint256 rewardRateScaled, uint64 periodFinish);
+    event PassiveYieldClaimed(address indexed account, address indexed recipient, uint256 amount);
     event Staked(
         address indexed user,
         uint256 amount,
@@ -118,6 +139,11 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         bytes32 snapshotCid,
         uint64 finalizedAt
     );
+    event EpochVetoedByOwner(
+        uint256 indexed epochId,
+        uint256 returnedToReserve,
+        address indexed revokedKeeper
+    );
     event RewardClaimed(uint256 indexed epochId, address indexed account, uint256 amount);
     event KeeperProposed(address indexed newKeeper, uint64 effectiveAt);
     event KeeperProposalCancelled(address indexed cancelledKeeper);
@@ -129,6 +155,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     // -------------------------------------------------------------------------
 
     error InvalidKeeper();
+    error InvalidRecipient();
     error InvalidGenesisTime();
     error InvalidEpochDuration();
     error ConfigAlreadyLocked();
@@ -155,6 +182,9 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     error PayoutCooldownActive();
     error ExceedsEpochCap();
     error EpochNotFinalized();
+    error EpochInChallengeWindow();
+    error EpochVetoed();
+    error ChallengeWindowElapsed();
     error AlreadyClaimed();
     error InvalidMerkleProof();
     error EpochAllocationExceeded();
@@ -229,74 +259,43 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         emit MontraConfigured(splitter, tokenAddr);
     }
 
-    /// @notice Permissionlessly pulls accrued native HYPE creator fees from Montra FeeSplitter into the vault reserve.
+    /// @notice Permissionlessly pulls accrued native HYPE creator fees from Montra FeeSplitter and partitions 70/30 between arena reserve and passive stream.
     /// @return received Exact native HYPE wei credited to this vault.
     function pullMontraFees() external nonReentrant returns (uint256 received) {
         if (!configLocked) revert NotConfigured();
 
+        uint256 balanceBefore = address(this).balance;
         // Montra distribute() may revert if the pool has zero pending dust; collect() remains callable regardless.
         try montraSplitter.distribute() {} catch {}
 
         uint256 owedAmount = montraSplitter.owed(address(this));
-        if (owedAmount == 0) return 0;
+        if (owedAmount > 0) {
+            montraSplitter.collect(address(this), owedAmount);
+        }
 
-        uint256 balanceBefore = address(this).balance;
-        montraSplitter.collect(address(this), owedAmount);
         received = address(this).balance - balanceBefore;
-
         if (received > 0) {
             emit MontraFeesPulled(msg.sender, received);
         }
+
+        _syncIncomingFees();
     }
 
     // -------------------------------------------------------------------------
     // Zero-Lockup Staking & TWAB Checkpointing
     // -------------------------------------------------------------------------
 
-    /// @notice Stakes $RDMA tokens and records a TWAB + anti-dwell-laundering checkpoint.
+    /// @notice Stakes $RDMA tokens for caller and records a TWAB + anti-dwell-laundering checkpoint.
     /// @param amount Quantity of $RDMA tokens to stake.
     function stake(uint256 amount) external nonReentrant {
-        if (!configLocked) revert NotConfigured();
-        if (amount == 0) revert ZeroAmount();
+        _stakeInternal(msg.sender, msg.sender, amount);
+    }
 
-        {
-            uint256 tokenBalBefore = rdmaToken.balanceOf(address(this));
-            rdmaToken.safeTransferFrom(msg.sender, address(this), amount);
-            if (rdmaToken.balanceOf(address(this)) - tokenBalBefore != amount) {
-                revert FeeOnTransferNotSupported();
-            }
-        }
-
-        Checkpoint[] storage cps = _checkpoints[msg.sender];
-        uint256 len = cps.length;
-        uint64 nowTs = uint64(block.timestamp);
-
-        uint128 oldBal;
-        uint64 oldTs;
-        uint64 oldEntry;
-        uint256 oldInt;
-        uint256 oldDwellInt;
-
-        if (len > 0) {
-            Checkpoint storage last = cps[len - 1];
-            oldBal = last.balance;
-            oldTs = last.timestamp;
-            oldEntry = last.weightedEntryTime;
-            oldInt = last.twabIntegral;
-            oldDwellInt = last.dwellWeightedIntegral;
-        }
-
-        uint256 newBal256 = uint256(oldBal) + amount;
-        if (newBal256 > type(uint128).max) revert BalanceOverflow();
-
-        uint256 newInt = oldInt + uint256(oldBal) * uint256(nowTs - oldTs);
-        uint256 newDwellInt = oldDwellInt + _dwellIntegralDelta(oldBal, oldEntry, oldTs, nowTs);
-        uint64 newEntry = _computeWeightedEntry(oldBal, oldEntry, amount, newBal256, nowTs);
-
-        _writeCheckpoint(cps, len, nowTs, newEntry, uint128(newBal256), newInt, newDwellInt);
-        totalStaked += amount;
-
-        emit Staked(msg.sender, amount, uint128(newBal256), newEntry, newInt, nowTs);
+    /// @notice Stakes $RDMA tokens pulled from caller on behalf of `beneficiary` (auto-compound periphery hook).
+    /// @param beneficiary Account receiving the staked balance, dwell checkpoints, and passive stream share.
+    /// @param amount Quantity of $RDMA tokens to stake.
+    function stakeFor(address beneficiary, uint256 amount) external nonReentrant {
+        _stakeInternal(msg.sender, beneficiary, amount);
     }
 
     /// @notice Unstakes $RDMA immediately with zero lockup, preserving weightedEntryTime across partial and full exits.
@@ -312,6 +311,9 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         uint128 oldBal = last.balance;
         if (amount > oldBal) revert InsufficientStake();
 
+        _syncIncomingFees();
+        _updatePassiveReward(msg.sender);
+
         uint64 nowTs = uint64(block.timestamp);
         uint128 newBal = uint128(uint256(oldBal) - amount);
         uint256 newInt = last.twabIntegral + uint256(oldBal) * uint256(nowTs - last.timestamp);
@@ -322,20 +324,76 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         _writeCheckpoint(cps, len, nowTs, preservedEntry, newBal, newInt, newDwellInt);
         totalStaked -= amount;
 
+        if (totalStaked == 0 && block.timestamp < streamPeriodFinish && rewardRateScaled > 0) {
+            uint256 unstreamed = (uint256(streamPeriodFinish - block.timestamp) * rewardRateScaled) /
+                STREAM_PRECISION;
+            pendingPassiveNoStakers += unstreamed;
+            rewardRateScaled = 0;
+            streamPeriodFinish = nowTs;
+            lastStreamUpdateTime = nowTs;
+        }
+
         rdmaToken.safeTransfer(msg.sender, amount);
 
         emit Unstaked(msg.sender, amount, newBal, preservedEntry, newInt, nowTs);
     }
 
     // -------------------------------------------------------------------------
-    // TWAB, Dwell & Epoch Views
+    // Autonomous 30% Passive Native HYPE Stream Claims
+    // -------------------------------------------------------------------------
+
+    /// @notice Claims caller's accrued passive native HYPE yield in O(1) gas.
+    /// @return amount Exact native HYPE wei transferred to caller.
+    function claimPassiveYield() external nonReentrant returns (uint256 amount) {
+        return _claimPassive(msg.sender, msg.sender);
+    }
+
+    /// @notice Claims caller's accrued passive native HYPE yield and forwards it to `recipient` (auto-compound periphery hook).
+    /// @param recipient Non-zero address receiving caller's passive native HYPE yield.
+    /// @return amount Exact native HYPE wei transferred to `recipient`.
+    function claimPassiveYieldTo(address recipient) external nonReentrant returns (uint256 amount) {
+        if (recipient == address(0)) revert InvalidRecipient();
+        return _claimPassive(msg.sender, recipient);
+    }
+
+    // -------------------------------------------------------------------------
+    // TWAB, Dwell, Passive Stream & Epoch Views
     // -------------------------------------------------------------------------
 
     /// @notice Returns the current staked $RDMA balance of `user`.
-    function stakedBalanceOf(address user) external view returns (uint128) {
+    function stakedBalanceOf(address user) public view returns (uint128) {
         Checkpoint[] storage cps = _checkpoints[user];
         uint256 len = cps.length;
         return len == 0 ? 0 : cps[len - 1].balance;
+    }
+
+    /// @notice Returns the latest timestamp applicable to the active 6-hour passive HYPE stream.
+    function lastTimeRewardApplicable() public view returns (uint64) {
+        uint64 nowTs = uint64(block.timestamp);
+        return nowTs < streamPeriodFinish ? nowTs : streamPeriodFinish;
+    }
+
+    /// @notice Returns cumulative passive native HYPE reward per staked $RDMA token (scaled by 1e18).
+    function rewardPerToken() public view returns (uint256) {
+        if (totalStaked == 0) {
+            return rewardPerTokenStored;
+        }
+        uint64 applicable = lastTimeRewardApplicable();
+        if (applicable <= lastStreamUpdateTime) {
+            return rewardPerTokenStored;
+        }
+        return
+            rewardPerTokenStored +
+            ((uint256(applicable - lastStreamUpdateTime) * rewardRateScaled) / totalStaked);
+    }
+
+    /// @notice Returns `account`'s currently claimable passive native HYPE yield in wei.
+    function earnedPassive(address account) public view returns (uint256) {
+        return
+            (uint256(stakedBalanceOf(account)) *
+                (rewardPerToken() - userRewardPerTokenPaid[account])) /
+            STREAM_PRECISION +
+            passiveRewards[account];
     }
 
     /// @notice Returns the number of stored checkpoints for `user`.
@@ -477,13 +535,19 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         return uint64(ts);
     }
 
-    /// @notice Returns native HYPE balance unencumbered by finalized unclaimed epoch allocations.
+    /// @notice Returns live arena reserve balance (accountedArenaReserve + 70% of any unsynced incoming native HYPE).
     function availableReserve() public view returns (uint256) {
         uint256 bal = address(this).balance;
-        return bal > totalUnclaimedAllocated ? bal - totalUnclaimedAllocated : 0;
+        uint256 accounted = accountedArenaReserve + passivePoolReserved + totalUnclaimedAllocated;
+        if (bal <= accounted) {
+            return accountedArenaReserve;
+        }
+        uint256 unsynced = bal - accounted;
+        uint256 passiveAdd = (unsynced * PASSIVE_FEE_BPS) / BPS_DENOMINATOR;
+        return accountedArenaReserve + (unsynced - passiveAdd);
     }
 
-    /// @notice Returns the maximum native HYPE payout allowed for the next finalized epoch (15% EWMR cap).
+    /// @notice Returns the maximum native HYPE payout allowed for the next finalized epoch (15% EWMR cap against arena reserve).
     function maxEpochPayout() external view returns (uint256) {
         return (availableReserve() * MAX_EPOCH_BPS) / BPS_DENOMINATOR;
     }
@@ -505,7 +569,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         emit StrategyCommitted(epochId, msg.sender, commitmentHash);
     }
 
-    /// @notice Finalizes the next sequential ended epoch with its Merkle root, payout budget, and snapshot CID.
+    /// @notice Finalizes the next sequential ended epoch with its Merkle root, payout budget, and snapshot CID (subject to 1-hour optimistic challenge window).
     function finalizeEpoch(
         uint256 epochId,
         bytes32 merkleRoot,
@@ -516,7 +580,10 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         if (epochId != lastFinalizedEpoch + 1) revert InvalidEpochSequence();
         if (block.timestamp < epochEndTime(epochId)) revert EpochNotEnded();
 
+        _syncIncomingFees();
+
         uint64 nowTs = uint64(block.timestamp);
+        uint64 claimableAtTs;
 
         if (totalEpochPayout == 0) {
             if (merkleRoot != bytes32(0)) revert InvalidEpochPayoutConfig();
@@ -532,21 +599,25 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
                 revert PayoutCooldownActive();
             }
 
-            uint256 maxPayout = (availableReserve() * MAX_EPOCH_BPS) / BPS_DENOMINATOR;
-            if (totalEpochPayout > maxPayout) revert ExceedsEpochCap();
+            uint256 maxAllowed = (accountedArenaReserve * MAX_EPOCH_BPS) / BPS_DENOMINATOR;
+            if (totalEpochPayout > maxAllowed) revert ExceedsEpochCap();
 
+            accountedArenaReserve -= totalEpochPayout;
+            totalUnclaimedAllocated += totalEpochPayout;
             lastFinalizedAt = nowTs;
+            claimableAtTs = nowTs + OPTIMISTIC_CLAIM_DELAY;
         }
 
         lastFinalizedEpoch = epochId;
-        totalUnclaimedAllocated += totalEpochPayout;
 
         epochs[epochId] = EpochRecord({
             merkleRoot: merkleRoot,
             snapshotCid: snapshotCid,
             totalPayout: uint128(totalEpochPayout),
             claimedAmount: 0,
-            finalizedAt: nowTs
+            finalizedAt: nowTs,
+            claimableAt: claimableAtTs,
+            vetoed: false
         });
 
         emit EpochFinalized(
@@ -558,20 +629,54 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         );
     }
 
+    /// @notice Non-custodial veto of a rogue finalized epoch strictly before its 1-hour challenge window expires.
+    /// @dev Returns 100% of the epoch allocation to `accountedArenaReserve` (zero HYPE leaves the vault) and revokes the keeper.
+    function vetoUnclaimedEpoch(uint256 epochId) external onlyOwner {
+        if (epochId == 0 || epochId > lastFinalizedEpoch) revert EpochNotFinalized();
+
+        EpochRecord storage ep = epochs[epochId];
+        if (ep.vetoed) revert EpochVetoed();
+        if (ep.totalPayout == 0 || ep.claimableAt == 0) revert InvalidEpochPayoutConfig();
+        if (block.timestamp >= ep.claimableAt) revert ChallengeWindowElapsed();
+
+        ep.vetoed = true;
+        ep.merkleRoot = bytes32(0);
+
+        uint256 returned = uint256(ep.totalPayout);
+        totalUnclaimedAllocated -= returned;
+        accountedArenaReserve += returned;
+
+        address prevKeeper = keeper;
+        if (prevKeeper != address(0)) {
+            keeper = address(0);
+            emit KeeperRevoked(prevKeeper);
+        }
+
+        emit EpochVetoedByOwner(epochId, returned, prevKeeper);
+    }
+
     // -------------------------------------------------------------------------
-    // Merkle Reward Claims (Single & Batch)
+    // Merkle Reward Claims (Single, Batch & Auto-Compound Recipient Hooks)
     // -------------------------------------------------------------------------
 
-    /// @notice Claims caller's native HYPE reward for a single finalized epoch.
+    /// @notice Claims caller's native HYPE reward for a single finalized epoch after its 1-hour optimistic delay.
     function claimEpochReward(
         uint256 epochId,
         uint256 amount,
         bytes32[] calldata proof
     ) external nonReentrant {
-        _verifyAndRecordClaim(epochId, msg.sender, amount, proof);
+        _claimEpochRewardInternal(msg.sender, msg.sender, epochId, amount, proof);
+    }
 
-        (bool ok, ) = payable(msg.sender).call{value: amount}("");
-        if (!ok) revert NativeTransferFailed();
+    /// @notice Claims caller's native HYPE reward for a single finalized epoch and forwards it to `recipient`.
+    function claimEpochRewardTo(
+        address recipient,
+        uint256 epochId,
+        uint256 amount,
+        bytes32[] calldata proof
+    ) external nonReentrant {
+        if (recipient == address(0)) revert InvalidRecipient();
+        _claimEpochRewardInternal(msg.sender, recipient, epochId, amount, proof);
     }
 
     /// @notice Claims caller's native HYPE rewards across multiple finalized epochs in a single transaction.
@@ -580,18 +685,18 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         uint256[] calldata amounts,
         bytes32[][] calldata proofs
     ) external nonReentrant {
-        uint256 len = epochIds.length;
-        if (len == 0) revert ZeroAmount();
-        if (len != amounts.length || len != proofs.length) revert ArrayLengthMismatch();
+        _claimEpochRewardsInternal(msg.sender, msg.sender, epochIds, amounts, proofs);
+    }
 
-        uint256 totalAmount;
-        for (uint256 i = 0; i < len; ++i) {
-            _verifyAndRecordClaim(epochIds[i], msg.sender, amounts[i], proofs[i]);
-            totalAmount += amounts[i];
-        }
-
-        (bool ok, ) = payable(msg.sender).call{value: totalAmount}("");
-        if (!ok) revert NativeTransferFailed();
+    /// @notice Claims caller's native HYPE rewards across multiple finalized epochs and forwards total HYPE to `recipient`.
+    function claimEpochRewardsTo(
+        address recipient,
+        uint256[] calldata epochIds,
+        uint256[] calldata amounts,
+        bytes32[][] calldata proofs
+    ) external nonReentrant {
+        if (recipient == address(0)) revert InvalidRecipient();
+        _claimEpochRewardsInternal(msg.sender, recipient, epochIds, amounts, proofs);
     }
 
     // -------------------------------------------------------------------------
@@ -646,6 +751,165 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     // -------------------------------------------------------------------------
     // Internal Helpers
     // -------------------------------------------------------------------------
+
+    function _stakeInternal(address payer, address beneficiary, uint256 amount) private {
+        if (!configLocked) revert NotConfigured();
+        if (beneficiary == address(0)) revert InvalidRecipient();
+        if (amount == 0) revert ZeroAmount();
+
+        {
+            uint256 tokenBalBefore = rdmaToken.balanceOf(address(this));
+            rdmaToken.safeTransferFrom(payer, address(this), amount);
+            if (rdmaToken.balanceOf(address(this)) - tokenBalBefore != amount) {
+                revert FeeOnTransferNotSupported();
+            }
+        }
+
+        _syncIncomingFees();
+        _updatePassiveReward(beneficiary);
+
+        Checkpoint[] storage cps = _checkpoints[beneficiary];
+        uint256 len = cps.length;
+        uint64 nowTs = uint64(block.timestamp);
+
+        uint128 oldBal;
+        uint64 oldTs;
+        uint64 oldEntry;
+        uint256 oldInt;
+        uint256 oldDwellInt;
+
+        if (len > 0) {
+            Checkpoint storage last = cps[len - 1];
+            oldBal = last.balance;
+            oldTs = last.timestamp;
+            oldEntry = last.weightedEntryTime;
+            oldInt = last.twabIntegral;
+            oldDwellInt = last.dwellWeightedIntegral;
+        }
+
+        uint256 newBal256 = uint256(oldBal) + amount;
+        if (newBal256 > type(uint128).max) revert BalanceOverflow();
+
+        uint256 newInt = oldInt + uint256(oldBal) * uint256(nowTs - oldTs);
+        uint256 newDwellInt = oldDwellInt + _dwellIntegralDelta(oldBal, oldEntry, oldTs, nowTs);
+        uint64 newEntry = _computeWeightedEntry(oldBal, oldEntry, amount, newBal256, nowTs);
+
+        _writeCheckpoint(cps, len, nowTs, newEntry, uint128(newBal256), newInt, newDwellInt);
+        totalStaked += amount;
+
+        if (pendingPassiveNoStakers > 0) {
+            _notifyPassiveReward(0);
+        }
+
+        emit Staked(beneficiary, amount, uint128(newBal256), newEntry, newInt, nowTs);
+    }
+
+    function _updatePassiveReward(address account) private {
+        rewardPerTokenStored = rewardPerToken();
+        lastStreamUpdateTime = lastTimeRewardApplicable();
+        if (account != address(0)) {
+            passiveRewards[account] = earnedPassive(account);
+            userRewardPerTokenPaid[account] = rewardPerTokenStored;
+        }
+    }
+
+    function _syncIncomingFees() private {
+        uint256 accounted = accountedArenaReserve + passivePoolReserved + totalUnclaimedAllocated;
+        uint256 bal = address(this).balance;
+        if (bal <= accounted) return;
+
+        uint256 delta = bal - accounted;
+        uint256 passiveAdd = (delta * PASSIVE_FEE_BPS) / BPS_DENOMINATOR;
+        uint256 arenaAdd = delta - passiveAdd;
+
+        accountedArenaReserve += arenaAdd;
+        passivePoolReserved += passiveAdd;
+
+        if (passiveAdd > 0) {
+            _notifyPassiveReward(passiveAdd);
+        }
+    }
+
+    function _notifyPassiveReward(uint256 passiveAdd) private {
+        rewardPerTokenStored = rewardPerToken();
+        lastStreamUpdateTime = lastTimeRewardApplicable();
+
+        uint64 nowTs = uint64(block.timestamp);
+        if (totalStaked == 0) {
+            pendingPassiveNoStakers += passiveAdd;
+            rewardRateScaled = 0;
+            streamPeriodFinish = nowTs;
+            lastStreamUpdateTime = nowTs;
+            return;
+        }
+
+        uint256 totalToStream = passiveAdd + pendingPassiveNoStakers;
+        pendingPassiveNoStakers = 0;
+
+        uint256 leftoverScaled;
+        if (nowTs < streamPeriodFinish) {
+            leftoverScaled = uint256(streamPeriodFinish - nowTs) * rewardRateScaled;
+        }
+
+        rewardRateScaled = (totalToStream * STREAM_PRECISION + leftoverScaled) / STREAM_DURATION;
+        lastStreamUpdateTime = nowTs;
+        streamPeriodFinish = nowTs + uint64(STREAM_DURATION);
+
+        emit PassiveStreamNotified(totalToStream, rewardRateScaled, streamPeriodFinish);
+    }
+
+    function _claimPassive(address account, address recipient) private returns (uint256 owed) {
+        _syncIncomingFees();
+        _updatePassiveReward(account);
+
+        owed = passiveRewards[account];
+        if (owed > passivePoolReserved) {
+            owed = passivePoolReserved;
+        }
+        if (owed == 0) revert ZeroAmount();
+
+        passiveRewards[account] = 0;
+        passivePoolReserved -= owed;
+
+        (bool ok, ) = payable(recipient).call{value: owed}("");
+        if (!ok) revert NativeTransferFailed();
+
+        emit PassiveYieldClaimed(account, recipient, owed);
+    }
+
+    function _claimEpochRewardInternal(
+        address account,
+        address recipient,
+        uint256 epochId,
+        uint256 amount,
+        bytes32[] calldata proof
+    ) private {
+        _verifyAndRecordClaim(epochId, account, amount, proof);
+
+        (bool ok, ) = payable(recipient).call{value: amount}("");
+        if (!ok) revert NativeTransferFailed();
+    }
+
+    function _claimEpochRewardsInternal(
+        address account,
+        address recipient,
+        uint256[] calldata epochIds,
+        uint256[] calldata amounts,
+        bytes32[][] calldata proofs
+    ) private {
+        uint256 len = epochIds.length;
+        if (len == 0) revert ZeroAmount();
+        if (len != amounts.length || len != proofs.length) revert ArrayLengthMismatch();
+
+        uint256 totalAmount;
+        for (uint256 i = 0; i < len; ++i) {
+            _verifyAndRecordClaim(epochIds[i], account, amounts[i], proofs[i]);
+            totalAmount += amounts[i];
+        }
+
+        (bool ok, ) = payable(recipient).call{value: totalAmount}("");
+        if (!ok) revert NativeTransferFailed();
+    }
 
     function _computeWeightedEntry(
         uint128 oldBal,
@@ -739,6 +1003,10 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         if (claimed[epochId][account]) revert AlreadyClaimed();
 
         EpochRecord storage ep = epochs[epochId];
+        if (ep.vetoed) revert EpochVetoed();
+        if (ep.claimableAt > 0 && block.timestamp < ep.claimableAt) {
+            revert EpochInChallengeWindow();
+        }
         if (ep.merkleRoot == bytes32(0)) revert InvalidMerkleProof();
 
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(epochId, account, amount))));

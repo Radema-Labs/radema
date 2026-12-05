@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAddress, type Address } from 'viem';
 import { getActiveChain, getExplorerUrl, MONTRA_ADDRESSES } from '@/lib/chains';
+import type { VaultPassiveStreamSnapshot, VaultUserSnapshot } from '@/lib/api-types';
 import { ERC20_ABI, FEE_SPLITTER_ABI, RADEMA_VAULT_ABI } from '@/lib/vault-abi';
 import { checkRateLimit, extractClientIp } from '@/lib/runtime/rate-limit';
 import {
@@ -40,21 +41,20 @@ interface VaultGlobalSnapshot {
   lastFinalizedEpoch: number;
   epochStartSec: number;
   epochEndSec: number;
+  passiveStream: VaultPassiveStreamSnapshot;
   montraAddresses: typeof MONTRA_ADDRESSES;
   fetchedAtMs: number;
 }
 
-interface VaultUserSnapshot {
-  wallet: Address;
-  stakedBalanceWei: string;
-  weightedEntryTimeSec: number;
-  maturityBps: number;
-  unlocked: boolean;
-  rdmaWalletBalanceWei: string;
-  rdmaAllowanceWei: string;
-  currentEpochCommitment: `0x${string}` | null;
-  nextEpochCommitment: `0x${string}` | null;
-}
+const ZERO_PASSIVE_STREAM: VaultPassiveStreamSnapshot = {
+  passivePoolReservedWei: '0',
+  accountedArenaReserveWei: '0',
+  pendingPassiveNoStakersWei: '0',
+  rewardRateScaled: '0',
+  streamPeriodFinishSec: 0,
+  streamDurationSec: 0,
+  optimisticClaimDelaySec: 0,
+};
 
 const globalVaultCache = new Map<string, { expiresAtMs: number; data: VaultGlobalSnapshot }>();
 const walletVaultCache = new Map<string, { expiresAtMs: number; data: VaultUserSnapshot }>();
@@ -105,6 +105,13 @@ async function fetchGlobalVaultSnapshot(
     configLocked,
     rdmaTokenAddr,
     splitterAddr,
+    passivePoolReservedWei,
+    accountedArenaReserveWei,
+    pendingPassiveNoStakersWei,
+    rewardRateScaled,
+    streamPeriodFinishSec,
+    streamDurationSec,
+    optimisticClaimDelaySec,
   ] = await Promise.all([
     client.getBalance({ address: vaultAddress }),
     client.readContract({
@@ -152,6 +159,55 @@ async function fetchGlobalVaultSnapshot(
       abi: RADEMA_VAULT_ABI,
       functionName: 'montraSplitter',
     }),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'passivePoolReserved',
+      })
+      .catch(() => 0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'accountedArenaReserve',
+      })
+      .catch(() => 0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'pendingPassiveNoStakers',
+      })
+      .catch(() => 0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'rewardRateScaled',
+      })
+      .catch(() => 0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'streamPeriodFinish',
+      })
+      .catch(() => 0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'STREAM_DURATION',
+      })
+      .catch(() => 0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'OPTIMISTIC_CLAIM_DELAY',
+      })
+      .catch(() => 0n),
   ]);
 
   const currentEpochId = Number(currentEpochIdBig);
@@ -225,6 +281,15 @@ async function fetchGlobalVaultSnapshot(
     lastFinalizedEpoch: Number(lastFinalizedEpochBig),
     epochStartSec: Number(epochStartSec),
     epochEndSec: Number(epochEndSec),
+    passiveStream: {
+      passivePoolReservedWei: BigInt(passivePoolReservedWei).toString(),
+      accountedArenaReserveWei: BigInt(accountedArenaReserveWei).toString(),
+      pendingPassiveNoStakersWei: BigInt(pendingPassiveNoStakersWei).toString(),
+      rewardRateScaled: BigInt(rewardRateScaled).toString(),
+      streamPeriodFinishSec: Number(streamPeriodFinishSec),
+      streamDurationSec: Number(streamDurationSec),
+      optimisticClaimDelaySec: Number(optimisticClaimDelaySec),
+    },
     montraAddresses: MONTRA_ADDRESSES,
     fetchedAtMs: nowMs,
   };
@@ -253,51 +318,65 @@ async function fetchWalletVaultSnapshot(
   }
 
   const client = createElysiumPublicClient();
-  const [dwellResult, commitmentHash, nextCommitmentHash, rdmaWalletBalance, rdmaAllowance] =
-    await Promise.all([
-      client.readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'currentDwellProgress',
-        args: [wallet],
-      }),
-      currentEpochId > 0
-        ? client.readContract({
-            address: vaultAddress,
-            abi: RADEMA_VAULT_ABI,
-            functionName: 'commitments',
-            args: [BigInt(currentEpochId), wallet],
-          })
-        : Promise.resolve(null),
-      client
-        .readContract({
+  const [
+    dwellResult,
+    commitmentHash,
+    nextCommitmentHash,
+    rdmaWalletBalance,
+    rdmaAllowance,
+    earnedPassiveWei,
+  ] = await Promise.all([
+    client.readContract({
+      address: vaultAddress,
+      abi: RADEMA_VAULT_ABI,
+      functionName: 'currentDwellProgress',
+      args: [wallet],
+    }),
+    currentEpochId > 0
+      ? client.readContract({
           address: vaultAddress,
           abi: RADEMA_VAULT_ABI,
           functionName: 'commitments',
-          args: [BigInt(currentEpochId + 1), wallet],
+          args: [BigInt(currentEpochId), wallet],
         })
-        .catch(() => null),
-      rdmaTokenAddress
-        ? client
-            .readContract({
-              address: rdmaTokenAddress,
-              abi: ERC20_ABI,
-              functionName: 'balanceOf',
-              args: [wallet],
-            })
-            .catch(() => 0n)
-        : Promise.resolve(0n),
-      rdmaTokenAddress
-        ? client
-            .readContract({
-              address: rdmaTokenAddress,
-              abi: ERC20_ABI,
-              functionName: 'allowance',
-              args: [wallet, vaultAddress],
-            })
-            .catch(() => 0n)
-        : Promise.resolve(0n),
-    ]);
+      : Promise.resolve(null),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'commitments',
+        args: [BigInt(currentEpochId + 1), wallet],
+      })
+      .catch(() => null),
+    rdmaTokenAddress
+      ? client
+          .readContract({
+            address: rdmaTokenAddress,
+            abi: ERC20_ABI,
+            functionName: 'balanceOf',
+            args: [wallet],
+          })
+          .catch(() => 0n)
+      : Promise.resolve(0n),
+    rdmaTokenAddress
+      ? client
+          .readContract({
+            address: rdmaTokenAddress,
+            abi: ERC20_ABI,
+            functionName: 'allowance',
+            args: [wallet, vaultAddress],
+          })
+          .catch(() => 0n)
+      : Promise.resolve(0n),
+    client
+      .readContract({
+        address: vaultAddress,
+        abi: RADEMA_VAULT_ABI,
+        functionName: 'earnedPassive',
+        args: [wallet],
+      })
+      .catch(() => 0n),
+  ]);
 
   const [stakedBalance, weightedEntryTime, maturityBps] = dwellResult;
   const data: VaultUserSnapshot = {
@@ -308,6 +387,7 @@ async function fetchWalletVaultSnapshot(
     unlocked: BigInt(stakedBalance) >= STAKER_UNLOCK_THRESHOLD_WEI,
     rdmaWalletBalanceWei: BigInt(rdmaWalletBalance).toString(),
     rdmaAllowanceWei: BigInt(rdmaAllowance).toString(),
+    earnedPassiveWei: BigInt(earnedPassiveWei).toString(),
     currentEpochCommitment: commitmentHash,
     nextEpochCommitment: nextCommitmentHash,
   };
@@ -366,6 +446,7 @@ export async function GET(request: NextRequest) {
       lastFinalizedEpoch: 0,
       epochStartSec: 0,
       epochEndSec: 0,
+      passiveStream: ZERO_PASSIVE_STREAM,
       montraAddresses: MONTRA_ADDRESSES,
       fetchedAtMs: Date.now(),
       user: null,

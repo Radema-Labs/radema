@@ -14,8 +14,10 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Clock,
   Code2,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   Fingerprint,
@@ -25,7 +27,7 @@ import {
   Trophy,
   Zap,
 } from 'lucide-react';
-import { exportRunnableBot, type StrategyGenome } from '@radema/engine';
+import { buildEpochMerkleTree, exportRunnableBot, type StrategyGenome } from '@radema/engine';
 import type { TerminalSlotContext } from '@/components/TerminalShell';
 import type { EpochProofSnapshot, EpochProofStrategy } from '@/lib/repo/types';
 import { FEE_SPLITTER_ABI, RADEMA_VAULT_ABI } from '@/lib/vault-abi';
@@ -41,6 +43,23 @@ import { PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS } from '@/lib/motion';
 import { useTxToast } from '@/components/TxToastProvider';
 
 const REDACTED_USER_DSL = '[COMMITTED — REVEALED POST-EPOCH]';
+
+interface OnChainEpochStatus {
+  merkleRoot: `0x${string}`;
+  snapshotCid: `0x${string}`;
+  totalPayoutWei: bigint;
+  claimedAmountWei: bigint;
+  finalizedAtSec: number;
+  claimableAtSec: number;
+  vetoed: boolean;
+}
+
+interface LocalRootCheckResult {
+  epochId: number;
+  localRoot: `0x${string}`;
+  leafCount: number;
+  error?: string;
+}
 
 function safeBigInt(val: string | undefined | null): bigint {
   if (!val) return 0n;
@@ -118,6 +137,19 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
   );
   const [isPullingFees, setIsPullingFees] = useState<boolean>(false);
   const [livePendingFees, setLivePendingFees] = useState<{ wei: string; expiresAtMs: number } | null>(null);
+  const [localRootCheck, setLocalRootCheck] = useState<LocalRootCheckResult | null>(null);
+  const [mounted, setMounted] = useState<boolean>(false);
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    setMounted(true);
+    const timer = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setLocalRootCheck(null);
+  }, [selectedEpochId]);
 
   useEffect(() => {
     if (finalizedEpochIds.length === 0) {
@@ -158,7 +190,7 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
 
   const proof = proofQuery.data ?? null;
 
-  const onChainRootQuery = useQuery<`0x${string}` | null>({
+  const onChainEpochQuery = useQuery<OnChainEpochStatus | null>({
     queryKey: ['radema-onchain-epoch-root', vault?.vaultAddress ?? 'none', selectedEpochId],
     enabled: Boolean(vaultConfigured && vault?.vaultAddress && publicClient && selectedEpochId && selectedEpochId > 0),
     staleTime: 60_000,
@@ -170,21 +202,70 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
         functionName: 'epochs',
         args: [BigInt(selectedEpochId)],
       });
-      return epochRecord[0];
+      return {
+        merkleRoot: epochRecord[0],
+        snapshotCid: epochRecord[1],
+        totalPayoutWei: BigInt(epochRecord[2]),
+        claimedAmountWei: BigInt(epochRecord[3]),
+        finalizedAtSec: Number(epochRecord[4]),
+        claimableAtSec: Number(epochRecord[5]),
+        vetoed: Boolean(epochRecord[6]),
+      };
     },
   });
 
-  const onChainRoot = onChainRootQuery.data ?? null;
+  const onChainEpoch = onChainEpochQuery.data ?? null;
+  const onChainRoot = onChainEpoch?.merkleRoot ?? null;
+  const onChainVetoed = Boolean(onChainEpoch?.vetoed);
+  const onChainInChallengeWindow = Boolean(
+    mounted &&
+      onChainEpoch &&
+      !onChainEpoch.vetoed &&
+      onChainEpoch.claimableAtSec > nowSec,
+  );
+  const onChainChallengeMinsLeft = onChainInChallengeWindow && onChainEpoch
+    ? Math.max(1, Math.ceil((onChainEpoch.claimableAtSec - nowSec) / 60))
+    : 0;
   const onChainRootMatches = Boolean(
     proof &&
       onChainRoot &&
+      !onChainVetoed &&
       onChainRoot.toLowerCase() === proof.merkleRoot.toLowerCase(),
   );
   const onChainRootMismatch = Boolean(
     proof &&
       onChainRoot &&
+      !onChainVetoed &&
       onChainRoot.toLowerCase() !== proof.merkleRoot.toLowerCase(),
   );
+
+  const activeLocalCheck =
+    localRootCheck && proof && localRootCheck.epochId === proof.epochId
+      ? localRootCheck
+      : null;
+
+  const handleRecomputeRootLocally = () => {
+    if (!proof) return;
+    try {
+      const parsedEntries = proof.entries.map((entry) => ({
+        account: entry.account,
+        amountWei: BigInt(entry.amountWei),
+      }));
+      const { root } = buildEpochMerkleTree(proof.epochId, parsedEntries);
+      setLocalRootCheck({
+        epochId: proof.epochId,
+        localRoot: root,
+        leafCount: parsedEntries.filter((e) => e.amountWei > 0n).length,
+      });
+    } catch (err) {
+      setLocalRootCheck({
+        epochId: proof.epochId,
+        localRoot: `0x${'00'.repeat(32)}`,
+        leafCount: 0,
+        error: err instanceof Error ? err.message : 'Failed to parse payout entries',
+      });
+    }
+  };
 
   const activePayoutByWallet = useMemo(() => {
     const map = new Map<string, bigint>();
@@ -418,10 +499,22 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
 
           {proof && (
             <div className="flex flex-wrap items-center gap-2">
+              {onChainVetoed && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF4D6D]/45 bg-[#FF4D6D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#FF4D6D]">
+                  <AlertTriangle className="h-3 w-3" />
+                  Epoch Vetoed
+                </span>
+              )}
               {onChainRootMatches && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/40 bg-[#2EE59D]/12 px-3 py-1 font-mono text-[10px] font-semibold text-[#2EE59D]">
                   <ShieldCheck className="h-3 w-3" />
                   On-Chain Root Verified
+                </span>
+              )}
+              {onChainInChallengeWindow && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1 font-mono text-[10px] font-semibold tabular-nums text-[#FFD166]">
+                  <Clock className="h-3 w-3 text-[#F5A623]" />
+                  1h Challenge Window · {onChainChallengeMinsLeft}m left
                 </span>
               )}
               {onChainRootMismatch && (
@@ -447,6 +540,14 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
+              <button
+                type="button"
+                onClick={handleRecomputeRootLocally}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/80 hover:bg-[#F5A623]/25"
+              >
+                <Cpu className="h-3 w-3 text-[#F5A623]" />
+                Recompute Root Locally
+              </button>
             </div>
           )}
         </div>
@@ -513,6 +614,114 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
               ))}
             </div>
 
+            {/* 3-Way Cryptographic Parity Verification Readout */}
+            {activeLocalCheck && (
+              <div className="rounded-xl border border-white/[0.08] bg-[#050608]/90 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                  <div className="flex items-center gap-2">
+                    <Cpu className="h-3.5 w-3.5 text-[#F5A623]" />
+                    <span className="font-display text-xs font-semibold text-[#F5F2EB]">
+                      3-Way Cryptographic Parity Verification
+                    </span>
+                    <span className="font-mono text-[10px] text-[#8F98AD]">
+                      ({activeLocalCheck.leafCount} payout leaves hashed in-browser)
+                    </span>
+                  </div>
+
+                  {(() => {
+                    if (activeLocalCheck.error) {
+                      return (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF4D6D]/45 bg-[#FF4D6D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#FF4D6D]">
+                          <AlertTriangle className="h-3 w-3" />
+                          LOCAL RECOMPUTATION ERROR
+                        </span>
+                      );
+                    }
+                    const localMatchesApi =
+                      activeLocalCheck.localRoot.toLowerCase() === proof.merkleRoot.toLowerCase();
+                    if (onChainVetoed) {
+                      return (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF4D6D]/45 bg-[#FF4D6D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#FF4D6D]">
+                          <AlertTriangle className="h-3 w-3" />
+                          EPOCH VETOED ON-CHAIN
+                        </span>
+                      );
+                    }
+                    if (vaultConfigured && onChainRoot) {
+                      const allThreeMatch =
+                        localMatchesApi &&
+                        onChainRoot.toLowerCase() === activeLocalCheck.localRoot.toLowerCase();
+                      return allThreeMatch ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/45 bg-[#2EE59D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#2EE59D]">
+                          <ShieldCheck className="h-3 w-3" />
+                          3-WAY CRYPTOGRAPHIC MATCH VERIFIED
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF4D6D]/45 bg-[#FF4D6D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#FF4D6D]">
+                          <AlertTriangle className="h-3 w-3" />
+                          CRYPTOGRAPHIC ROOT MISMATCH
+                        </span>
+                      );
+                    }
+                    return localMatchesApi ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/40 bg-[#2EE59D]/12 px-3 py-1 font-mono text-[10px] font-semibold text-[#2EE59D]">
+                        <ShieldCheck className="h-3 w-3" />
+                        2-WAY LOCAL/API MATCH (PRE-VAULT)
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF4D6D]/45 bg-[#FF4D6D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#FF4D6D]">
+                        <AlertTriangle className="h-3 w-3" />
+                        LOCAL / API ROOT MISMATCH
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                {activeLocalCheck.error ? (
+                  <p className="mt-3 font-mono text-xs text-[#FF4D6D]">{activeLocalCheck.error}</p>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-3">
+                    {[
+                      {
+                        label: '1. Local Browser Recomputed Root',
+                        value: activeLocalCheck.localRoot,
+                        copyable: true,
+                      },
+                      {
+                        label: '2. API Published Root',
+                        value: proof.merkleRoot,
+                        copyable: true,
+                      },
+                      {
+                        label: '3. On-Chain Elysium Root',
+                        value: onChainRoot
+                          ? onChainRoot
+                          : vaultConfigured
+                            ? onChainEpochQuery.isLoading
+                              ? 'Reading Elysium RPC…'
+                              : 'Not Yet Finalized On-Chain'
+                            : 'Pre-Vault (Unconfigured)',
+                        copyable: Boolean(onChainRoot),
+                      },
+                    ].map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex flex-col justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-[#0B0D12]/90 px-3 py-2.5"
+                      >
+                        <span className="text-[10.5px] text-[#8F98AD]">{row.label}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-[11px] font-medium tabular-nums text-[#F5F2EB]">
+                            {row.copyable ? truncateHash(row.value, 14, 10) : row.value}
+                          </span>
+                          {row.copyable && <CopyButton value={row.value} label={row.label} />}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Payout Breakdown */}
             <div>
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -528,7 +737,12 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
                 {[
                   { label: 'Agent Skill (27.5%)', wei: proof.activeSkillPoolWei, tone: 'text-[#2EE59D]' },
                   { label: 'Agent Staked (27.5%)', wei: proof.activeStakePoolWei, tone: 'text-[#2EE59D]' },
-                  { label: 'Holder Yield (30%)', wei: proof.holderYieldPoolWei, tone: 'text-[#FFD166]' },
+                  {
+                    label: 'Passive Stream (30%)',
+                    wei: proof.holderYieldPoolWei,
+                    tone: 'text-[#FFD166]',
+                    streamNote: safeBigInt(proof.holderYieldPoolWei) === 0n ? 'On-Chain O(1)' : undefined,
+                  },
                   { label: 'HYPE Jackpot (15%)', wei: proof.superDrawPoolWei, tone: 'text-[#F5A623]' },
                   { label: 'Vault Reserve', wei: proof.unallocatedReserveWei, tone: 'text-[#C5CCD9]' },
                 ].map((pool) => (
@@ -538,7 +752,7 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
                   >
                     <div className="text-[11px] text-[#8F98AD]">{pool.label}</div>
                     <div className={`mt-1 font-mono text-sm font-semibold tabular-nums ${pool.tone}`}>
-                      {formatHypeWei(pool.wei, 4)} HYPE
+                      {pool.streamNote ?? `${formatHypeWei(pool.wei, 4)} HYPE`}
                     </div>
                   </div>
                 ))}

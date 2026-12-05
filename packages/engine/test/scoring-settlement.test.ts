@@ -12,6 +12,7 @@ import {
   type EpochScoringInput,
 } from '../src/scoring/metrics.js';
 import {
+  ARENA_SPLIT_DENOM,
   EPOCH_RELEASE_BPS,
   buildEpochMerkleTree,
   settleEpoch,
@@ -340,39 +341,41 @@ describe('BigInt Wei Settlement, 50/50 Fallback, Super-Draw & OpenZeppelin Merkl
       stakers,
     });
 
-    // epochBudgetWei = 10% of 100 HYPE = 10 HYPE
+    // epochBudgetWei = 10% of 100 HYPE = 10 HYPE (representing the 70% Arena+Jackpot reserve)
     const expectedBudget = 10n * 10n ** 18n;
-    const nominalSkill = (expectedBudget * 2750n) / 10000n; // 2.75 HYPE
-    const nominalStake = (expectedBudget * 2750n) / 10000n; // 2.75 HYPE
-    const nominalHolder = (expectedBudget * 3000n) / 10000n; // 3.0 HYPE
-    const nominalDraw = expectedBudget - nominalSkill - nominalStake - nominalHolder; // 1.5 HYPE
+    const nominalSkill = (expectedBudget * 2_750n) / ARENA_SPLIT_DENOM; // 27.5 / 70
+    const nominalStake = (expectedBudget * 2_750n) / ARENA_SPLIT_DENOM; // 27.5 / 70
+    const nominalDraw = expectedBudget - nominalSkill - nominalStake; // 15 / 70 (+ rounding dust)
 
-    const rollSkill = nominalSkill / 2n; // 1.375 HYPE
-    const rollStake = nominalStake / 2n; // 1.375 HYPE
-    const expectedHolder =
-      nominalHolder + (rollSkill * 2n) / 3n + (rollStake * 2n) / 3n;
-    const expectedDraw =
-      nominalDraw +
-      (rollSkill - (rollSkill * 2n) / 3n) +
-      (rollStake - (rollStake * 2n) / 3n);
+    const rollSkill = nominalSkill / 2n;
+    const rollStake = nominalStake / 2n;
+    const expectedDraw = nominalDraw + rollSkill + rollStake;
+    const expectedUnallocated = (nominalSkill - rollSkill) + (nominalStake - rollStake);
 
     expect(settlement.epochBudgetWei).toBe(expectedBudget);
     expect(settlement.emptyActiveFallbackApplied).toBe(true);
     expect(settlement.activeSkillPoolWei).toBe(0n);
     expect(settlement.activeStakePoolWei).toBe(0n);
-    expect(settlement.holderYieldPoolWei).toBe(expectedHolder);
+    expect(settlement.holderYieldPoolWei).toBe(0n);
     expect(settlement.superDrawPoolWei).toBe(expectedDraw);
 
-    // 50% of unused 5.5 HYPE (2.75 HYPE) stays unallocated in vault EWMR reserve
+    // 50% of unallocated active budget rolls to Super-Draw; 50% stays in arena reserve
+    expect(settlement.totalEpochPayoutWei).toBe(expectedDraw);
     expect(settlement.totalEpochPayoutWei).toBeLessThan(expectedBudget);
-    expect(settlement.unallocatedReserveWei).toBe(expectedBudget - settlement.totalEpochPayoutWei);
-    expect(settlement.unallocatedReserveWei).toBeGreaterThanOrEqual(2_750_000_000_000_000_000n);
+    expect(settlement.unallocatedReserveWei).toBe(expectedUnallocated);
+    expect(settlement.totalEpochPayoutWei + settlement.unallocatedReserveWei).toBe(expectedBudget);
 
     // Neither Genesis, symbolic bot (addr 99), nor failing user (addr 1) receives payouts
     const accounts = settlement.entries.map((e) => e.account.toLowerCase());
     expect(accounts).not.toContain(makeAddr(99));
     expect(accounts).not.toContain(makeAddr(1));
-    expect(accounts).toEqual([makeAddr(10), makeAddr(11)]);
+    // With < 10 stakers and passive yield streamed on-chain, only the 1 Super-Draw winner gets a Merkle leaf
+    expect(settlement.superDrawWinners).toHaveLength(1);
+    expect(accounts).toEqual([settlement.superDrawWinners[0]!.account]);
+    expect([makeAddr(10), makeAddr(11)]).toContain(settlement.superDrawWinners[0]!.account);
+    expect(settlement.entries[0]!.holderYieldWei).toBe(0n);
+    expect(settlement.entries[0]!.superDrawWei).toBe(expectedDraw);
+    expect(settlement.entries[0]!.amountWei).toBe(expectedDraw);
   });
 
   it('produces zero payout and bytes32(0) merkleRoot when there are zero winners and zero stakers', () => {
@@ -387,6 +390,9 @@ describe('BigInt Wei Settlement, 50/50 Fallback, Super-Draw & OpenZeppelin Merkl
 
     expect(settlement.epochBudgetWei).toBe(4n * 10n ** 18n);
     expect(settlement.totalEpochPayoutWei).toBe(0n);
+    expect(settlement.unallocatedReserveWei).toBe(4n * 10n ** 18n);
+    expect(settlement.holderYieldPoolWei).toBe(0n);
+    expect(settlement.superDrawPoolWei).toBe(0n);
     expect(settlement.entries).toHaveLength(0);
     expect(settlement.superDrawWinners).toHaveLength(0);
     expect(settlement.merkleRoot).toBe(ZERO_BYTES32);
@@ -475,25 +481,57 @@ describe('BigInt Wei Settlement, 50/50 Fallback, Super-Draw & OpenZeppelin Merkl
       ],
     });
 
-    expect(settlement.epochBudgetWei).toBe(7_500_000_000_000_000_000n);
+    const expectedBudget = 7_500_000_000_000_000_000n;
+    const expectedSkillPool = (expectedBudget * 2_750n) / ARENA_SPLIT_DENOM;
+    const expectedStakePool = (expectedBudget * 2_750n) / ARENA_SPLIT_DENOM;
+    const expectedDrawPool = expectedBudget - expectedSkillPool - expectedStakePool;
+
+    expect(settlement.epochBudgetWei).toBe(expectedBudget);
     expect(settlement.emptyActiveFallbackApplied).toBe(false);
+    expect(settlement.activeSkillPoolWei).toBe(expectedSkillPool);
+    expect(settlement.activeStakePoolWei).toBe(expectedStakePool);
+    expect(settlement.holderYieldPoolWei).toBe(0n);
+    expect(settlement.superDrawPoolWei).toBe(expectedDrawPool);
+    expect(
+      settlement.activeSkillPoolWei + settlement.activeStakePoolWei + settlement.superDrawPoolWei,
+    ).toBe(expectedBudget);
 
     const entry1 = settlement.entries.find((e) => e.account === w1)!;
     const entry2 = settlement.entries.find((e) => e.account === w2)!;
-    const entry3 = settlement.entries.find((e) => e.account === wStakerOnly)!;
+    const entry3 = settlement.entries.find((e) => e.account === wStakerOnly);
 
     expect(entry1.activeSkillWei).toBeGreaterThan(0n);
     expect(entry1.activeStakeWei).toBe(settlement.activeStakePoolWei); // only staked winner
     expect(entry2.activeSkillWei).toBeGreaterThan(0n);
     expect(entry2.activeStakeWei).toBe(0n); // unstaked winner
-    expect(entry3.activeSkillWei).toBe(0n);
-    expect(entry3.holderYieldWei).toBeGreaterThan(0n);
+
+    // Passive holder yield is streamed on-chain; wStakerOnly appears in Merkle root only if it wins Super-Draw
+    expect(settlement.superDrawWinners).toHaveLength(1);
+    const drawWinner = settlement.superDrawWinners[0]!.account;
+    expect([w1, wStakerOnly]).toContain(drawWinner);
+    if (drawWinner === wStakerOnly) {
+      expect(entry3).toBeDefined();
+      expect(entry3!.activeSkillWei).toBe(0n);
+      expect(entry3!.activeStakeWei).toBe(0n);
+      expect(entry3!.holderYieldWei).toBe(0n);
+      expect(entry3!.superDrawWei).toBe(expectedDrawPool);
+    } else {
+      expect(entry3).toBeUndefined();
+      expect(entry1.superDrawWei).toBe(expectedDrawPool);
+    }
 
     const sumLeaves = settlement.entries.reduce((acc, e) => acc + e.amountWei, 0n);
     expect(sumLeaves).toBe(settlement.totalEpochPayoutWei);
     expect(settlement.totalEpochPayoutWei).toBeLessThanOrEqual(settlement.epochBudgetWei);
+    expect(settlement.totalEpochPayoutWei + settlement.unallocatedReserveWei).toBe(
+      settlement.epochBudgetWei,
+    );
 
     for (const entry of settlement.entries) {
+      expect(entry.holderYieldWei).toBe(0n);
+      expect(
+        entry.activeSkillWei + entry.activeStakeWei + entry.holderYieldWei + entry.superDrawWei,
+      ).toBe(entry.amountWei);
       const proof = settlement.proofs[entry.account]!;
       expect(
         verifyEpochMerkleProof({
@@ -504,6 +542,83 @@ describe('BigInt Wei Settlement, 50/50 Fallback, Super-Draw & OpenZeppelin Merkl
           root: settlement.merkleRoot,
         }),
       ).toBe(true);
+    }
+  });
+
+  it('preserves exact wei conservation across partial empty buckets, 0 stakers, and tiny dust reserves', () => {
+    const passingUser = scoreEpochStrategies([
+      {
+        genome: makeGenome({ id: 'UNSTAKED-WIN', origin: 'user', wallet: makeAddr(301) }),
+        simulation: makeSimulation(buildSeriesWithTStat(3.2, 0.001, 0)),
+      },
+    ]);
+    const oneStaker: StakerWeightInput[] = [{ account: makeAddr(302), weightWei: 1_000n }];
+    const twelveStakers: StakerWeightInput[] = Array.from({ length: 12 }, (_, i) => ({
+      account: makeAddr(310 + i),
+      weightWei: BigInt(i + 1) * 100n,
+    }));
+
+    // Partial fallback: unstaked user passes skill track, stake track is empty -> 50% of stake rolls to Super-Draw
+    const partial = settleEpoch({
+      epochId: 9,
+      epochEndBlockHash: SAMPLE_BLOCK_HASH,
+      vaultBalanceWei: 70n * 10n ** 18n, // budget = 7 HYPE
+      totalUnclaimedAllocatedWei: 0n,
+      scoredStrategies: passingUser,
+      stakers: oneStaker,
+    });
+    const budget7 = 7n * 10n ** 18n;
+    const expectedSkill = (budget7 * 2_750n) / ARENA_SPLIT_DENOM; // 2.75 HYPE exact
+    const nominalStake = (budget7 * 2_750n) / ARENA_SPLIT_DENOM; // 2.75 HYPE exact
+    const nominalDraw = budget7 - expectedSkill - nominalStake; // 1.5 HYPE exact
+    expect(partial.emptyActiveFallbackApplied).toBe(true);
+    expect(partial.activeSkillPoolWei).toBe(expectedSkill);
+    expect(partial.activeStakePoolWei).toBe(0n);
+    expect(partial.holderYieldPoolWei).toBe(0n);
+    expect(partial.superDrawPoolWei).toBe(nominalDraw + nominalStake / 2n);
+    expect(partial.totalEpochPayoutWei + partial.unallocatedReserveWei).toBe(budget7);
+
+    // Passing user with 0 stakers: skill is paid, stake & superDraw stay unallocated in reserve
+    const noStakers = settleEpoch({
+      epochId: 10,
+      epochEndBlockHash: SAMPLE_BLOCK_HASH,
+      vaultBalanceWei: 70n * 10n ** 18n,
+      totalUnclaimedAllocatedWei: 0n,
+      scoredStrategies: passingUser,
+      stakers: [],
+    });
+    expect(noStakers.activeSkillPoolWei).toBe(expectedSkill);
+    expect(noStakers.activeStakePoolWei).toBe(0n);
+    expect(noStakers.holderYieldPoolWei).toBe(0n);
+    expect(noStakers.superDrawPoolWei).toBe(0n);
+    expect(noStakers.totalEpochPayoutWei).toBe(expectedSkill);
+    expect(noStakers.unallocatedReserveWei).toBe(budget7 - expectedSkill);
+
+    // Tiny dust reserves (epochBudgetWei of 0, 1, 2, 3, 7, 13 wei) across staker cardinalities
+    for (const reserveWei of [0n, 10n, 20n, 30n, 70n, 130n]) {
+      for (const stakers of [[], oneStaker, twelveStakers]) {
+        for (const strategies of [[], passingUser]) {
+          const s = settleEpoch({
+            epochId: 11,
+            epochEndBlockHash: SAMPLE_BLOCK_HASH,
+            vaultBalanceWei: reserveWei,
+            totalUnclaimedAllocatedWei: 0n,
+            scoredStrategies: strategies,
+            stakers,
+          });
+          const sumEntries = s.entries.reduce((acc, e) => acc + e.amountWei, 0n);
+          expect(s.holderYieldPoolWei).toBe(0n);
+          expect(sumEntries).toBe(s.totalEpochPayoutWei);
+          expect(s.totalEpochPayoutWei).toBeLessThanOrEqual(s.epochBudgetWei);
+          expect(s.totalEpochPayoutWei + s.unallocatedReserveWei).toBe(s.epochBudgetWei);
+          for (const e of s.entries) {
+            expect(e.holderYieldWei).toBe(0n);
+            expect(e.activeSkillWei + e.activeStakeWei + e.holderYieldWei + e.superDrawWei).toBe(
+              e.amountWei,
+            );
+          }
+        }
+      }
     }
   });
 
