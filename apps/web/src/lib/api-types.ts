@@ -23,11 +23,16 @@ export type {
   PickemWindow,
   SpectatorIdentityKind,
 } from '@/lib/runtime/pickem';
+export type {
+  HallOfFameAgentEntry,
+  HallOfFameApiResponse,
+  HallOfFamePredictorEntry,
+} from '@/lib/runtime/hall-of-fame';
 
 export const REDACTED_USER_DSL = '[COMMITTED — REVEALED POST-EPOCH]' as const;
 
 export type TerminalTab = 'arena' | 'forge' | 'vault' | 'proofs';
-export type ArenaRosterTab = 'cards' | 'users' | 'queue' | 'table' | 'tree' | 'grid';
+export type ArenaRosterTab = 'cards' | 'users' | 'queue' | 'hof' | 'table' | 'tree' | 'grid';
 export type ArenaUnitMode = 'usd' | 'pct';
 export type ArenaStageMode = 'equity' | 'candles';
 

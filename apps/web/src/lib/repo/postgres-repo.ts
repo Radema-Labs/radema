@@ -400,6 +400,19 @@ export class PostgresRepository implements StateRepository {
     return res.rows.map(rowToPickemRecord);
   }
 
+  async listRecentPickemPicks(limit = 5_000): Promise<PickemRecord[]> {
+    await this.ensureSchema();
+    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
+    const res = await this.pool.query<PickemRow>(
+      `SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
+       FROM radema_pickem_picks
+       ORDER BY epoch_id DESC, created_at_ms DESC
+       LIMIT $1`,
+      [safeLimit],
+    );
+    return res.rows.map(rowToPickemRecord);
+  }
+
   async getPickemEpochCounts(epochId: number): Promise<Record<string, number>> {
     await this.ensureSchema();
     const res = await this.pool.query<{ strategy_id: string; pick_count: number | string }>(

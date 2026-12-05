@@ -44,7 +44,16 @@ import { GET as getCronTick, POST as postCronTick } from '@/app/api/cron/tick/ro
 import { GET as getEpochProof } from '@/app/api/epochs/[id]/proof/route';
 import { GET as getOgCard } from '@/app/api/og/card/route';
 import { GET as getPickem, POST as postPickem } from '@/app/api/pickem/route';
-import { PICKEM_OPEN_WINDOW_MS, SPECTATOR_COOKIE_NAME } from '@/lib/runtime/pickem';
+import { GET as getHallOfFame } from '@/app/api/hall-of-fame/route';
+import {
+  createSpectatorCookieValue,
+  PICKEM_OPEN_WINDOW_MS,
+  SPECTATOR_COOKIE_NAME,
+} from '@/lib/runtime/pickem';
+import {
+  formatAnonymizedSpectatorHandle,
+  resetHallOfFameCacheForTesting,
+} from '@/lib/runtime/hall-of-fame';
 import { generateMetadata as generateHomeMetadata } from '@/app/page';
 import {
   buildFlexShareUrl,
@@ -264,6 +273,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
     setRepositoryForTesting(repo);
     resetRateLimitsForTesting();
     resetPreviewMarketCacheForTesting();
+    resetHallOfFameCacheForTesting();
 
     delete process.env.CRON_SECRET;
     delete process.env.AUTH_SESSION_SECRET;
@@ -283,6 +293,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
     resetRepositoryCache();
     resetRateLimitsForTesting();
     resetPreviewMarketCacheForTesting();
+    resetHallOfFameCacheForTesting();
 
     for (const [key, val] of Object.entries(savedEnv)) {
       if (val === undefined) delete process.env[key];
@@ -2937,6 +2948,379 @@ describe('Next.js 15 RADEMA API Routes', () => {
         ),
       );
       expect(fourthRes.status).toBe(429);
+    });
+  });
+
+  describe('GET /api/hall-of-fame', () => {
+    const makeHofProof = (
+      epochId: number,
+      status: 'FINALIZED' | 'PENDING',
+      strategies: Array<{
+        id: string;
+        origin: EpochProofSnapshot['strategies'][number]['origin'];
+        asset?: 'HYPE' | 'BTC' | 'ETH' | 'SOL';
+        wallet?: `0x${string}`;
+        qualityScore: number;
+        netReturnPct: number;
+        dsl?: string;
+      }>,
+    ): EpochProofSnapshot => ({
+      epochId,
+      status,
+      settledAtMs: Date.now() - 5_000,
+      epochStartMs: Date.now() - 1_900_000,
+      epochEndMs: Date.now() - 100_000,
+      epochEndBlockHash: `0x${'11'.repeat(32)}`,
+      snapshotCid: `0x${'22'.repeat(32)}`,
+      merkleRoot: `0x${'33'.repeat(32)}`,
+      epochBudgetWei: '1000000000000000000',
+      totalEpochPayoutWei: '1000000000000000000',
+      unallocatedReserveWei: '0',
+      activeSkillPoolWei: '500000000000000000',
+      activeStakePoolWei: '500000000000000000',
+      holderYieldPoolWei: '0',
+      superDrawPoolWei: '0',
+      emptyActiveFallbackApplied: false,
+      superDrawWinners: [],
+      entries: [],
+      proofs: {},
+      strategies: strategies.map((s) => ({
+        id: s.id,
+        ...(s.wallet ? { wallet: s.wallet } : {}),
+        origin: s.origin,
+        asset: s.asset ?? 'HYPE',
+        canonicalDSL: s.dsl ?? 'tanh(-0.8 * funding_z(24))',
+        stopLossBps: 300,
+        cooldownBars: 4,
+        epochSharpe: 2.0,
+        epochMmc: 0.6,
+        tStat: 2.0,
+        maxDrawdown: 0.015,
+        subWinPos: 3,
+        passedGate: true,
+        uniqueness: 0.9,
+        qualityScore: s.qualityScore,
+        netReturnPct: s.netReturnPct,
+      })),
+    });
+
+    it('returns an honest empty state when zero finalized proofs or graded picks exist', async () => {
+      // Seed a PENDING proof and an ungraded pick to confirm both are strictly ignored
+      await repo.saveEpochProof(
+        makeHofProof(1, 'PENDING', [
+          {
+            id: 'USR-E1-UNSETTLED',
+            origin: 'user',
+            wallet: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            qualityScore: 99,
+            netReturnPct: 25,
+            dsl: 'tanh(ret(5))',
+          },
+        ]),
+      );
+      await repo.savePickemPick({
+        spectatorId: 'anon:0123456789abcdef0123456789abcdef',
+        epochId: 1,
+        strategyId: 'GEN-001',
+        strategyName: 'Funding Contrarian',
+        asset: 'HYPE',
+        createdAtMs: Date.now() - 10_000,
+      });
+
+      const res = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', { method: 'GET' }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      expect(res.headers.get('set-cookie')).toBeNull();
+
+      const body = await res.json();
+      expect(body.roundsAnalyzed).toBe(0);
+      expect(body.latestEpochId).toBeNull();
+      expect(body.topAgents).toEqual([]);
+      expect(body.topPredictors).toEqual([]);
+    });
+
+    it('ranks topAgents accurately across FINALIZED proofs while strictly ignoring PENDING proofs', async () => {
+      const userWallet = '0x1234567890abcdef1234567890abcdef1234abcd' as const;
+
+      // Round 1 FINALIZED: GEN-001 #1, GEN-002 #2, GEN-003 #3, GEN-004 #4
+      await repo.saveEpochProof(
+        makeHofProof(1, 'FINALIZED', [
+          { id: 'GEN-001', origin: 'genesis', asset: 'HYPE', qualityScore: 4.0, netReturnPct: 10 },
+          { id: 'GEN-002', origin: 'genesis', asset: 'BTC', qualityScore: 3.0, netReturnPct: 5 },
+          { id: 'GEN-003', origin: 'genesis', asset: 'ETH', qualityScore: 2.0, netReturnPct: 2 },
+          { id: 'GEN-004', origin: 'genesis', asset: 'SOL', qualityScore: 1.0, netReturnPct: -1 },
+        ]),
+      );
+
+      // Round 2 FINALIZED: GEN-001 #1 again (2 wins, 2 podiums), USR-E2-CHAMP #2, GEN-002 #3
+      await repo.saveEpochProof(
+        makeHofProof(2, 'FINALIZED', [
+          { id: 'GEN-001', origin: 'genesis', asset: 'HYPE', qualityScore: 6.0, netReturnPct: 20 },
+          {
+            id: 'USR-E2-CHAMP',
+            origin: 'user',
+            asset: 'SOL',
+            wallet: userWallet,
+            qualityScore: 5.5,
+            netReturnPct: 15,
+            dsl: 'tanh(0.9 * zscore(12))',
+          },
+          { id: 'GEN-002', origin: 'genesis', asset: 'BTC', qualityScore: 2.5, netReturnPct: -5 },
+          { id: 'GEN-003', origin: 'genesis', asset: 'ETH', qualityScore: 1.5, netReturnPct: 1 },
+        ]),
+      );
+
+      // Round 3 PENDING: must NEVER appear in topAgents or roundsAnalyzed
+      await repo.saveEpochProof(
+        makeHofProof(3, 'PENDING', [
+          {
+            id: 'USR-E3-SECRET',
+            origin: 'user',
+            wallet: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+            qualityScore: 999,
+            netReturnPct: 80,
+            dsl: 'tanh(99 * ret(1))',
+          },
+          { id: 'GEN-004', origin: 'genesis', asset: 'SOL', qualityScore: 50, netReturnPct: 40 },
+        ]),
+      );
+
+      const res = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', { method: 'GET' }),
+      );
+      expect(res.status).toBe(200);
+      const rawText = await res.text();
+      expect(rawText).not.toContain('USR-E3-SECRET');
+      expect(rawText).not.toContain('tanh(99 * ret(1))');
+
+      const body = JSON.parse(rawText);
+      expect(body.roundsAnalyzed).toBe(2);
+      expect(body.latestEpochId).toBe(2);
+
+      // GEN-001: 2 wins, 2 podiums, 2 rounds, compounded (1.10 * 1.20 - 1)*100 = 32%, best 20%, avgQ 5.0
+      const first = body.topAgents[0];
+      expect(first.rank).toBe(1);
+      expect(first.id).toBe('GEN-001');
+      expect(first.name).toBe('Funding Carry & Mean-Rev');
+      expect(first.wins).toBe(2);
+      expect(first.podiums).toBe(2);
+      expect(first.rounds).toBe(2);
+      expect(first.cumulativeReturnPct).toBeCloseTo(32, 6);
+      expect(first.bestRoundPct).toBe(20);
+      expect(first.avgQualityScore).toBeCloseTo(5.0, 6);
+      expect(first.latestEpochId).toBe(2);
+
+      // GEN-002: 0 wins, 2 podiums -> ranks #2 ahead of 1-podium strategies
+      const second = body.topAgents[1];
+      expect(second.id).toBe('GEN-002');
+      expect(second.wins).toBe(0);
+      expect(second.podiums).toBe(2);
+      expect(second.rounds).toBe(2);
+      // (1.05 * 0.95 - 1) * 100 = -0.25%
+      expect(second.cumulativeReturnPct).toBeCloseTo(-0.25, 6);
+
+      // Settled user champion USR-E2-CHAMP: 0 wins, 1 podium, avgQuality 5.5 -> ranks #3 ahead of GEN-003 (avgQuality 1.75)
+      const third = body.topAgents[2];
+      expect(third.id).toBe('USR-E2-CHAMP');
+      expect(third.origin).toBe('user');
+      expect(third.wallet).toBe('0x1234…abcd');
+      expect(third.canonicalDSL).toBe('tanh(0.9 * zscore(12))');
+      expect(rawText).not.toContain(userWallet);
+    });
+
+    it('ranks topPredictors accurately, sets isYou only for the caller, and never leaks raw spectatorId', async () => {
+      // Three finalized rounds + one pending round
+      await repo.saveEpochProof(
+        makeHofProof(10, 'FINALIZED', [
+          { id: 'USR-E10-WHALE', origin: 'user', qualityScore: 99, netReturnPct: 30 },
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 5.0, netReturnPct: 4 },
+          { id: 'GEN-002', origin: 'genesis', qualityScore: 4.0, netReturnPct: 3 },
+          { id: 'GEN-003', origin: 'genesis', qualityScore: 3.0, netReturnPct: 2 },
+          { id: 'GEN-004', origin: 'genesis', qualityScore: 1.0, netReturnPct: -2 },
+        ]),
+      );
+      await repo.saveEpochProof(
+        makeHofProof(11, 'FINALIZED', [
+          { id: 'GEN-002', origin: 'genesis', qualityScore: 6.0, netReturnPct: 5 },
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 4.0, netReturnPct: 2 },
+          { id: 'GEN-003', origin: 'genesis', qualityScore: 3.0, netReturnPct: 1 },
+          { id: 'GEN-004', origin: 'genesis', qualityScore: 1.0, netReturnPct: -1 },
+        ]),
+      );
+      await repo.saveEpochProof(
+        makeHofProof(12, 'PENDING', [
+          { id: 'GEN-004', origin: 'genesis', qualityScore: 9.0, netReturnPct: 8 },
+        ]),
+      );
+
+      const anonHexA = '0123456789abcdef0123456789abcdef';
+      const anonIdA = `anon:${anonHexA}`;
+      const anonHexB = 'fedcba9876543210fedcba9876543210';
+      const anonIdB = `anon:${anonHexB}`;
+      const ungradedHex = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const ungradedId = `anon:${ungradedHex}`;
+
+      const walletSession = await signStakerSessionCookie(`0x${'55'.repeat(32)}`);
+      const walletSpectatorId = `wallet:${walletSession.wallet.toLowerCase()}`;
+
+      // Spectator A (anon): Epoch 10 GEN-001 (#1 -> +2), Epoch 11 GEN-002 (#1 -> +2) => 4 pts, streak 2/2, 2 bullseyes, 100%
+      await repo.savePickemPick({
+        spectatorId: anonIdA,
+        epochId: 10,
+        strategyId: 'GEN-001',
+        strategyName: 'Funding Contrarian',
+        asset: 'HYPE',
+        createdAtMs: 1_700_000_001_000,
+      });
+      await repo.savePickemPick({
+        spectatorId: anonIdA,
+        epochId: 11,
+        strategyId: 'GEN-002',
+        strategyName: 'Momentum Surge',
+        asset: 'BTC',
+        createdAtMs: 1_700_001_801_000,
+      });
+
+      // Wallet Spectator: Epoch 10 GEN-002 (#2 -> +1), Epoch 11 GEN-002 (#1 -> +2) => 3 pts, streak 2/2, 1 bullseye, 100%
+      await repo.savePickemPick({
+        spectatorId: walletSpectatorId,
+        epochId: 10,
+        strategyId: 'GEN-002',
+        strategyName: 'Momentum Surge',
+        asset: 'BTC',
+        createdAtMs: 1_700_000_002_000,
+      });
+      await repo.savePickemPick({
+        spectatorId: walletSpectatorId,
+        epochId: 11,
+        strategyId: 'GEN-002',
+        strategyName: 'Momentum Surge',
+        asset: 'BTC',
+        createdAtMs: 1_700_001_802_000,
+      });
+
+      // Spectator B (anon): Epoch 10 GEN-003 (#3 -> +1), Epoch 11 GEN-004 (#4 -> 0) => 1 pt, streak 0/1, 0 bullseyes, 50%
+      await repo.savePickemPick({
+        spectatorId: anonIdB,
+        epochId: 10,
+        strategyId: 'GEN-003',
+        strategyName: 'ETH Mean Reverter',
+        asset: 'ETH',
+        createdAtMs: 1_700_000_003_000,
+      });
+      await repo.savePickemPick({
+        spectatorId: anonIdB,
+        epochId: 11,
+        strategyId: 'GEN-004',
+        strategyName: 'SOL Vol Breakout',
+        asset: 'SOL',
+        createdAtMs: 1_700_001_803_000,
+      });
+
+      // Ungraded spectator: only picked Epoch 12 (PENDING) -> MUST be excluded!
+      await repo.savePickemPick({
+        spectatorId: ungradedId,
+        epochId: 12,
+        strategyId: 'GEN-004',
+        strategyName: 'SOL Vol Breakout',
+        asset: 'SOL',
+        createdAtMs: 1_700_003_601_000,
+      });
+
+      // Request 1: Authenticated as anon A cookie
+      const anonCookieA = `${SPECTATOR_COOKIE_NAME}=${createSpectatorCookieValue(anonHexA)}`;
+      const resA = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', {
+          method: 'GET',
+          headers: { cookie: anonCookieA },
+        }),
+      );
+      expect(resA.status).toBe(200);
+      const rawTextA = await resA.text();
+
+      // Strict privacy check: ZERO raw spectatorIds or full wallet addresses anywhere in payload!
+      expect(rawTextA).not.toContain(anonHexA);
+      expect(rawTextA).not.toContain(anonHexB);
+      expect(rawTextA).not.toContain(ungradedHex);
+      expect(rawTextA).not.toContain('anon:');
+      expect(rawTextA).not.toContain('wallet:');
+      expect(rawTextA.toLowerCase()).not.toContain(walletSession.wallet.toLowerCase());
+
+      const bodyA = JSON.parse(rawTextA);
+      expect(bodyA.topPredictors).toHaveLength(3);
+
+      const expectedHandleA = formatAnonymizedSpectatorHandle(anonIdA);
+      const expectedHandleWallet = formatAnonymizedSpectatorHandle(walletSpectatorId);
+      const expectedHandleB = formatAnonymizedSpectatorHandle(anonIdB);
+
+      expect(bodyA.topPredictors[0]).toEqual({
+        rank: 1,
+        displayName: expectedHandleA.displayName,
+        identityKind: 'anon',
+        isYou: true,
+        points: 4,
+        currentStreak: 2,
+        bestStreak: 2,
+        bullseyeHits: 2,
+        top3Hits: 2,
+        totalGraded: 2,
+        accuracyPct: 100,
+      });
+      expect(bodyA.topPredictors[1]).toEqual({
+        rank: 2,
+        displayName: expectedHandleWallet.displayName,
+        identityKind: 'wallet',
+        isYou: false,
+        points: 3,
+        currentStreak: 2,
+        bestStreak: 2,
+        bullseyeHits: 1,
+        top3Hits: 2,
+        totalGraded: 2,
+        accuracyPct: 100,
+      });
+      expect(bodyA.topPredictors[2]).toEqual({
+        rank: 3,
+        displayName: expectedHandleB.displayName,
+        identityKind: 'anon',
+        isYou: false,
+        points: 1,
+        currentStreak: 0,
+        bestStreak: 1,
+        bullseyeHits: 0,
+        top3Hits: 1,
+        totalGraded: 2,
+        accuracyPct: 50,
+      });
+
+      // Request 2: Same cached aggregate projected for verified wallet caller flips isYou accurately
+      const resWallet = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', {
+          method: 'GET',
+          headers: { cookie: walletSession.cookiePair },
+        }),
+      );
+      expect(resWallet.status).toBe(200);
+      const bodyWallet = await resWallet.json();
+      expect(bodyWallet.topPredictors.map((p: { isYou: boolean }) => p.isYou)).toEqual([
+        false,
+        true,
+        false,
+      ]);
+
+      // Request 3: Unauthenticated caller gets isYou: false for every row
+      const resAnon = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', { method: 'GET' }),
+      );
+      expect(resAnon.status).toBe(200);
+      const bodyAnon = await resAnon.json();
+      expect(bodyAnon.topPredictors.map((p: { isYou: boolean }) => p.isYou)).toEqual([
+        false,
+        false,
+        false,
+      ]);
     });
   });
 });

@@ -274,6 +274,14 @@ export class JsonFileRepository implements StateRepository {
       .slice(0, safeLimit);
   }
 
+  async listRecentPickemPicks(limit = 5_000): Promise<PickemRecord[]> {
+    const doc = await this.readDocument();
+    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
+    return [...(doc.pickemPicks ?? [])]
+      .sort((a, b) => b.epochId - a.epochId || b.createdAtMs - a.createdAtMs)
+      .slice(0, safeLimit);
+  }
+
   async getPickemEpochCounts(epochId: number): Promise<Record<string, number>> {
     const doc = await this.readDocument();
     const counts: Record<string, number> = {};

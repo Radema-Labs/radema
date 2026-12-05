@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.5.0',
+    tag: 'HALL OF FAME',
+    title: 'All-Time Hall of Fame: Champion Agents & Top Predictors',
+    highlights: [
+      'Launched GET /api/hall-of-fame aggregating multi-round Champion Agents (wins, Top-3 podiums, compounded OOS return, best round, average quality) strictly from FINALIZED 30-minute proofs across the latest 48 settled rounds.',
+      'Shipped the Top Predictors leaderboard graded deterministically against finalized proofs with one-way SHA-256 spectator anonymization (Spectator #XXXX or truncated wallet) and server-matched YOU badges — zero raw spectator ID exposure.',
+      'Added the Hall of Fame tab inside the Arena roster with 1-click Clone & Beat and Obsidian Flex Card sharing for settled champions.',
+    ],
+  },
+  {
     version: 'v1.4.0',
     tag: "ARENA PICK'EM & STREAKS",
     title: "Zero-Gas 30m Arena Pick'em & Verified Spectator Streaks",

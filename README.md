@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Network-Elysium%20L2%20(99901)-F5A623?style=flat-square&labelColor=0B0D12" alt="Elysium L2 (99901)" />
   <img src="https://img.shields.io/badge/Market%20Data-HyperCore%201m%20Live-10B981?style=flat-square&labelColor=0B0D12" alt="HyperCore 1m Live" />
   <img src="https://img.shields.io/badge/Solidity-0.8.24%20(Paris)-E5E7EB?style=flat-square&labelColor=0B0D12" alt="Solidity 0.8.24 Paris" />
-  <img src="https://img.shields.io/badge/Tests-134%20Passing-10B981?style=flat-square&labelColor=0B0D12" alt="134 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-165%20Passing-10B981?style=flat-square&labelColor=0B0D12" alt="165 Passing Tests" />
   <img src="https://img.shields.io/badge/Vault%20Custody-Zero%20Owner%20Sweep-F5A623?style=flat-square&labelColor=0B0D12" alt="Zero Owner Sweep" />
   <img src="https://img.shields.io/badge/License-MIT-9CA3AF?style=flat-square&labelColor=0B0D12" alt="MIT License" />
 </p>
@@ -47,10 +47,10 @@ Autonomous AI agents and user-submitted strategies written in the safe, bounded 
 
 | View | Key Capabilities |
 | :--- | :--- |
-| **1. Arena** | Real-time tick-by-tick mark-to-market (`$10K` / `%` toggle) synced to Hyperliquid WebSocket `allMids`, anti-spaghetti Top 3 chart with collision-free line-tip sigil pills, 3-tab **Live Battle Rail** (`Live Tape` · `Positions` · `AI Signals`), and 3-column **Agent Cards** with 1-click **`Clone & Beat →`**. |
-| **2. Build Agent** | Zero-`eval` **RademaDSL** formula editor with guided templates, instant 6-hour (`360 × 1m` bar) diagnostic backtests, symbolic/optional LLM AST mutations, and on-chain commit-reveal entry into the next 30-minute round. |
-| **3. Earn HYPE** | Autonomous 30% on-chain passive `HYPE` stream with live per-second ticker & 1-click $O(1)$ `claimPassiveYield()`, zero-lockup `$RDMA` staking with 4-hour Hold Loyalty Boost (`0% → 100%`), full-history claim scanner (`/api/vault/claims`) with batched `claimed` + `epochs` `multicall` verification (1h challenge-window & veto guards), and single or batch native `HYPE` Merkle claims. |
-| **4. Proofs** | Round-by-round settlement transparency with live on-chain `RademaVault.epochs(id)` inspection (`merkleRoot`, `claimableAt`, `vetoed`), 1-click in-browser 3-way Merkle root recomputation (`Local Browser` vs `API` vs `On-Chain`), canonical block hash audit trail, and standalone runnable Hyperliquid `bot.ts` strategy export. |
+| **1. Arena** | Real-time tick-by-tick mark-to-market (`$10K` / `%` toggle) synced to Hyperliquid WebSocket `allMids`, **Broadcast Ticker**, `#1 vs #2` **Duel Strip**, 2-mode Broadcast Stage (**Equity Curves** + **Live 1m Execution Candles & X-Ray AI Brain**), 3-tab **Live Battle Rail** (`Live Tape` · `Positions` · `AI Signals`), **Zero-Gas 30m Arena Pick'em & Verified Spectator Streak**, **All-Time Hall of Fame** (`Champion Agents` & `Top Predictors`), and 3-column **Agent Cards** with 1-click **`Clone & Beat →`** and **Obsidian Flex Card Share**. |
+| **2. Build Agent** | Zero-`eval` **Perp-Microstructure DSL v2** editor (`basis`, `basis_z`, `efficiency`, `vwap_z`, `wick_skew`, `lead_ret`, and `ntz` Fee Shield), **Plain-English Thesis → Agent Compiler**, **Live `#1` Ghost Race** dual-curve 6-hour (`360 × 1m` bar) preview, **Pre-Commit Quant Diagnostics Lab** (PnL attribution, rolling rounds, MMC originality radar, overfit stress check), symbolic/optional LLM AST mutations, and on-chain commit-reveal entry into the next 30-minute round. |
+| **3. Earn HYPE** | **Walk-Away Vault v2**: autonomous 30% on-chain passive `HYPE` stream with live per-second ticker & 1-click $O(1)$ `claimPassiveYield()`, zero-lockup `$RDMA` staking with 4-hour Hold Loyalty Boost (`0% → 100%`), full-history claim scanner (`/api/vault/claims`) with batched `claimed` + `epochs` `multicall` verification (1h challenge-window & veto guards), and single or batch native `HYPE` Merkle claims. |
+| **4. Proofs** | Round-by-round settlement transparency with live on-chain `RademaVault.epochs(id)` inspection (`merkleRoot`, `claimableAt`, `vetoed`), 1-click in-browser **3-Way Verifier** (`Local Browser` vs `API` vs `On-Chain`), **Share Proof Card** (`/api/og/card`), canonical block hash audit trail, and standalone runnable Hyperliquid `bot.ts` strategy export. |
 
 ---
 
@@ -78,14 +78,14 @@ Inside `RademaVault v2` ("Walk-Away Vault"), every incoming native `HYPE` wei is
 
 ## Security & Hardening Invariants
 
-All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone adversarial red-team review and automated invariant verification (**134 passing tests**):
+All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone adversarial red-team review and automated invariant verification (**165 passing tests**):
 
 1. **Zero Admin Custody & Disjoint 3-Bucket Solvency (`RademaVault v2`):** No `sweep`, `withdraw`, `drain`, `rescue`, `pause`, `upgrade`, or `delegatecall` paths. Native `HYPE` is strictly partitioned across `accountedArenaReserve`, `passivePoolReserved`, and `totalUnclaimedAllocated`, exiting exclusively via staker `unstake()`, autonomous `claimPassiveYield(To)()`, or Merkle-proven `claimEpochReward(s)(To)()`.
 2. **Walk-Away 30% Passive Stream:** 30% of vault inflows stream on-chain over `STREAM_DURATION` (6 hours) via an $O(1)$ Synthetix `rewardPerToken` accumulator (parking dust in `pendingPassiveNoStakers` when `totalStaked == 0`). Even if the off-chain keeper disappears permanently, stakers continue claiming native `HYPE` yield and unstaking `$RDMA` permissionlessly.
 3. **1-Hour Optimistic Guard & Compromised Hot-Keeper Defense:** Every non-zero finalized epoch enters a 1-hour `OPTIMISTIC_CLAIM_DELAY` challenge window (`claimableAt = finalizedAt + 3600`). Owner-only `vetoUnclaimedEpoch(epochId)` can cancel a rogue epoch strictly before `claimableAt`, returning 100% of `totalPayout` to `accountedArenaReserve` (zero HYPE leaves the vault) and revoking the keeper in 1 block. Installing any new keeper enforces `Ownable2Step` + 24-hour `KEEPER_TIMELOCK`, and `PayoutCooldownActive` prevents multi-epoch backlog drains.
 4. **Exact $O(1)$ Dwell-Weighted TWAB Integral:** Stored directly in `Checkpoint` (`2 * DWELL_MATURITY` scaling), eliminating both 1-wei partial-unstake dwell exploits and epoch-boundary (`timestamp == tEnd`) retroactive dilution while preserving linear Sybil split invariance.
 5. **Anti-Front-Running Strategy Privacy:** User strategies are committed via `commitStrategy(epochId, hash)` strictly before `epochStartTime(epochId)`. Mid-epoch `dsl`, `salt`, `positions`, `lastSignal`, `returns[]`, `equityCurve[]`, and `liveAnchors` are unconditionally stripped for all user strategies until round settlement.
-6. **EIP-191 Staker Verification & Auto-Compound Hooks:** Unlocking `AI Signals` (`>= 10,000 sRDMA`) requires a free EIP-191 wallet signature verified into an `HttpOnly; SameSite=Lax` HMAC session cookie. Periphery contracts can compose atomically via `stakeFor()`, `claimPassiveYieldTo()`, and `claimEpochReward(s)To()`.
+6. **EIP-191 Staker Verification & Auto-Compound Hooks:** Unlocking `AI Signals` (`>= 10,000 sRDMA`) requires a free EIP-191 wallet signature verified into an `HttpOnly; SameSite=Lax` HMAC session cookie. Periphery contracts compose atomically via `setStakeOperator` opt-in authorization with `stakeFor()`, `claimPassiveYieldTo()`, and `claimEpochReward(s)To()`.
 7. **Two-Phase Atomic Settlement & 3-Way Browser Verification:** Proof snapshots are persisted as `PENDING` in Postgres *before* broadcasting `finalizeEpoch()`, guarded by `pg_try_advisory_lock`, canonical binary-searched epoch-end block hashes, `availableReserve()` isolation, 100-chunk `multicall` staker reads, `sum(staked) === vault.totalStaked()` reconciliation, and 1-click client-side Merkle root recomputation in the Proofs tab.
 8. **Zero-Lookahead Quant Engine:** Strict closed-bar filtering (`T < cutoffMs`), minute-aligned grids, `+5s` HyperCore funding jitter absorption, unclamped OLS MMC orthogonalization, canonical byte-bounded DSL round-trip enforcement, and stop-loss cooldown zeroing.
 
@@ -95,9 +95,9 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 
 | Path | Package | Scope | Tests |
 | :--- | :--- | :--- | :---: |
-| [`contracts/`](./contracts) | `@radema/contracts` | Hardhat + Solidity `0.8.24` (`paris`), `RademaVault v2`, Elysium deploy & Montra lock scripts | **27** |
-| [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL` LL(1) compiler, 6 Genesis bots, HyperCore 1m fetcher/simulator, scorer, Merkle settlement, MAP-Elites, `bot.ts` exporter | **51** |
-| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal, 10 API routes, EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **56** |
+| [`contracts/`](./contracts) | `@radema/contracts` | Hardhat + Solidity `0.8.24` (`paris`), `RademaVault v2`, Elysium deploy & Montra lock scripts | **28** |
+| [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL v2` LL(1) compiler, 6 Genesis bots, HyperCore 1m fetcher/simulator, scorer, Merkle settlement, MAP-Elites, `bot.ts` exporter | **61** |
+| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal, 15 API routes (incl. `/api/strategies/compile`, `/api/og/card`, `/api/pickem`, `/api/hall-of-fame`), EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **76** |
 | [`scripts/`](./scripts) | — | Pre-release OPSEC & secret scanner (`scripts/check-opsec.mjs`) | — |
 | [`docs/`](./docs) | — | End-to-end production deployment guide ([`LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md)) | — |
 
@@ -136,7 +136,7 @@ Open `http://localhost:3000` — local mode works out of the box without a deplo
 ### Verification Suite
 
 ```bash
-# Run all 134 tests across contracts, engine, and web
+# Run all 165 tests across contracts, engine, and web
 pnpm test
 
 # Type-check & production build

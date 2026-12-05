@@ -355,5 +355,20 @@ describe('StateRepository (JsonFileRepository & factory)', () => {
     expect(await repo.getPickemEpochCounts(11)).toEqual({
       'GEN-002': 1,
     });
+
+    // listRecentPickemPicks returns all picks sorted by epochId DESC, createdAtMs DESC with limit enforcement
+    const recentAll = await repo.listRecentPickemPicks();
+    expect(recentAll).toHaveLength(4);
+    expect(recentAll.map((p) => `${p.epochId}:${p.createdAtMs}`)).toEqual([
+      '11:1767227410000',
+      '10:1767225640000',
+      '10:1767225630000',
+      '10:1767225610000',
+    ]);
+
+    const recentLimited = await repo.listRecentPickemPicks(2);
+    expect(recentLimited).toHaveLength(2);
+    expect(recentLimited[0]?.epochId).toBe(11);
+    expect(recentLimited[1]?.createdAtMs).toBe(1_767_225_640_000);
   });
 });

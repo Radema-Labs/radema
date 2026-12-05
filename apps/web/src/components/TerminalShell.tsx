@@ -161,7 +161,8 @@ export function TerminalShell({
     void arenaQuery.refetch();
     void vaultQuery.refetch();
     void pickemQuery.refetch();
-  }, [arenaQuery, pickemQuery, vaultQuery]);
+    void queryClient.invalidateQueries({ queryKey: ['radema-hall-of-fame'] });
+  }, [arenaQuery, pickemQuery, queryClient, vaultQuery]);
 
   // Clear verified staker session cookie cleanly when wallet disconnects or switches address.
   useEffect(() => {

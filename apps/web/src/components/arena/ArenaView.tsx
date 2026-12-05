@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useAccount } from 'wagmi';
 import {
@@ -18,6 +19,8 @@ import {
   type ArenaStageMode,
   type ArenaUnitMode,
   type CloneTemplate,
+  type HallOfFameAgentEntry,
+  type HallOfFameApiResponse,
   type PickemApiResponse,
 } from '@/lib/api-types';
 import type { PickemRecord } from '@/lib/repo/types';
@@ -43,6 +46,7 @@ import { AgentBentoGrid } from './AgentBentoGrid';
 import { GenomeInspectorDrawer, PhyloTreePanel } from './PhyloTreePanel';
 import { LeaderboardTable } from './LeaderboardTable';
 import { MapElitesGrid } from './MapElitesGrid';
+import { HallOfFamePanel } from './HallOfFamePanel';
 
 export interface ArenaViewProps {
   arena: ArenaApiResponse | undefined;
@@ -110,11 +114,30 @@ export function ArenaView({
     asset: AssetSymbol;
     returnPct: number;
     pickEpochId?: number;
+    settledEpochId?: number;
   } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
 
   const { address } = useAccount();
+
+  const hallOfFameQuery = useQuery<HallOfFameApiResponse>({
+    queryKey: [
+      'radema-hall-of-fame',
+      address ?? 'public',
+      arena?.sessionWallet ?? 'anon',
+      pickem?.identityKind ?? 'none',
+    ],
+    queryFn: async () => {
+      const res = await fetch('/api/hall-of-fame', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return (await res.json()) as HallOfFameApiResponse;
+    },
+    enabled: rosterTab === 'hof',
+    staleTime: 30_000,
+  });
 
   const { metricsById, liveRankedIds, benchmarkLive } = liveMetrics;
 
@@ -227,6 +250,16 @@ export function ArenaView({
     [metricsById, scoredStrategies],
   );
 
+  const handleShareChampion = useCallback((agent: HallOfFameAgentEntry) => {
+    setShareAgent({
+      id: agent.id,
+      name: agent.name,
+      asset: agent.asset,
+      returnPct: agent.cumulativeReturnPct,
+      settledEpochId: agent.latestEpochId,
+    });
+  }, []);
+
   const handleToggleFocusAsset = (asset: AssetSymbol) => {
     onSelectAsset(asset);
     setFocusAsset((prev) => (prev === asset ? null : asset));
@@ -240,6 +273,7 @@ export function ArenaView({
     { id: 'cards', label: 'Agent Cards' },
     { id: 'users', label: 'User Agents', badge: userAgentCount },
     { id: 'queue', label: 'Next Round', badge: queuedStrategies.length },
+    { id: 'hof', label: 'Hall of Fame' },
     { id: 'table', label: 'Table' },
     { id: 'tree', label: 'Evolution Tree' },
     { id: 'grid', label: 'Strategy Grid' },
@@ -665,6 +699,18 @@ export function ArenaView({
               </div>
             )}
 
+            {rosterTab === 'hof' && (
+              <HallOfFamePanel
+                data={hallOfFameQuery.data}
+                isLoading={hallOfFameQuery.isLoading}
+                isError={hallOfFameQuery.isError}
+                onRetry={() => void hallOfFameQuery.refetch()}
+                onCloneAgent={onCloneAgent}
+                onShareChampion={handleShareChampion}
+                onSwitchToCards={() => onSelectRosterTab('cards')}
+              />
+            )}
+
             {rosterTab === 'tree' && (
               <PhyloTreePanel
                 embedded
@@ -708,42 +754,58 @@ export function ArenaView({
         }}
       />
 
-      {/* Verified Obsidian Flex Card Modal (Public Protocol Agents Only) */}
+      {/* Verified Obsidian Flex Card Modal (Public Protocol Agents & Settled Champions) */}
       <ShareFlexModal
         open={shareAgent !== null}
         onClose={() => setShareAgent(null)}
         title={
           shareAgent
-            ? shareAgent.pickEpochId
-              ? `Share Round #${shareAgent.pickEpochId} Pick`
-              : `Share ${shareAgent.name}`
+            ? shareAgent.settledEpochId
+              ? `Share ${shareAgent.name} (Round #${shareAgent.settledEpochId})`
+              : shareAgent.pickEpochId
+                ? `Share Round #${shareAgent.pickEpochId} Pick`
+                : `Share ${shareAgent.name}`
             : 'Share Agent Flex Card'
         }
         subtitle={
           shareAgent
-            ? shareAgent.pickEpochId
-              ? `${shareAgent.name} · ${shareAgent.asset}-PERP · Round #${shareAgent.pickEpochId} Pick'em`
-              : `${shareAgent.id} · ${shareAgent.asset}-PERP · ${formatSignedPct(shareAgent.returnPct, 2)} live`
+            ? shareAgent.settledEpochId
+              ? `${shareAgent.id} · ${shareAgent.asset}-PERP · ${formatSignedPct(shareAgent.returnPct, 2)} compounded OOS`
+              : shareAgent.pickEpochId
+                ? `${shareAgent.name} · ${shareAgent.asset}-PERP · Round #${shareAgent.pickEpochId} Pick'em`
+                : `${shareAgent.id} · ${shareAgent.asset}-PERP · ${formatSignedPct(shareAgent.returnPct, 2)} live`
             : undefined
         }
-        cardImageUrl={buildOgCardImagePath({ agentId: shareAgent?.id })}
+        cardImageUrl={buildOgCardImagePath({
+          agentId: shareAgent?.id,
+          epochId: shareAgent?.settledEpochId,
+        })}
         sharePath={
-          shareAgent?.pickEpochId
-            ? buildFlexShareUrl('', { agentId: shareAgent.id })
-            : buildFlexShareUrl('', { cloneAgentId: shareAgent?.id })
+          shareAgent?.settledEpochId
+            ? buildFlexShareUrl('', {
+                cloneAgentId: shareAgent.id,
+                epochId: shareAgent.settledEpochId,
+              })
+            : shareAgent?.pickEpochId
+              ? buildFlexShareUrl('', { agentId: shareAgent.id })
+              : buildFlexShareUrl('', { cloneAgentId: shareAgent?.id })
         }
         shareText={
           shareAgent
-            ? shareAgent.pickEpochId
-              ? `I called ${shareAgent.name} (${shareAgent.asset}-PERP) for Round #${shareAgent.pickEpochId} on RADEMA — live out-of-sample on HyperCore 1m. Beat my pick:`
-              : `${shareAgent.name} (${shareAgent.asset}-PERP) is ${formatSignedPct(shareAgent.returnPct, 2)} live on RADEMA. Think you can beat this autonomous agent?`
+            ? shareAgent.settledEpochId
+              ? `${shareAgent.name} (${shareAgent.asset}-PERP) is ${formatSignedPct(shareAgent.returnPct, 2)} compounded OOS in the RADEMA Hall of Fame. Think you can beat this settled champion?`
+              : shareAgent.pickEpochId
+                ? `I called ${shareAgent.name} (${shareAgent.asset}-PERP) for Round #${shareAgent.pickEpochId} on RADEMA — live out-of-sample on HyperCore 1m. Beat my pick:`
+                : `${shareAgent.name} (${shareAgent.asset}-PERP) is ${formatSignedPct(shareAgent.returnPct, 2)} live on RADEMA. Think you can beat this autonomous agent?`
             : 'Beat the live autonomous agents on RADEMA.'
         }
         downloadFilename={
           shareAgent
-            ? shareAgent.pickEpochId
-              ? `radema-pick-r${shareAgent.pickEpochId}-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
-              : `radema-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
+            ? shareAgent.settledEpochId
+              ? `radema-hof-r${shareAgent.settledEpochId}-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
+              : shareAgent.pickEpochId
+                ? `radema-pick-r${shareAgent.pickEpochId}-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
+                : `radema-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
             : 'radema-agent-card.png'
         }
         copyLinkLabel={shareAgent?.pickEpochId ? 'Copy Pick Link' : 'Copy Beat-Me Link'}

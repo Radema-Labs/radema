@@ -280,6 +280,7 @@ export interface StateRepository {
   listEpochProofsForWallet(wallet: `0x${string}`): Promise<WalletClaimRecord[]>;
   savePickemPick(record: PickemRecord): Promise<{ created: boolean; record: PickemRecord }>;
   listPickemPicksBySpectator(spectatorId: string, limit?: number): Promise<PickemRecord[]>;
+  listRecentPickemPicks(limit?: number): Promise<PickemRecord[]>;
   getPickemEpochCounts(epochId: number): Promise<Record<string, number>>;
   withTickLock?<T>(fn: () => Promise<T>): Promise<T | null>;
   isEphemeral(): boolean;
