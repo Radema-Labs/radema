@@ -11,6 +11,8 @@ interface DeploymentRecord {
   initialKeeper: string;
   genesisTime: string;
   epochDuration: string;
+  deployBlock: string;
+  deployTxHash: string;
   deployedAt: string;
   montraSplitter?: string;
   rdmaToken?: string;
@@ -18,6 +20,7 @@ interface DeploymentRecord {
 }
 
 const ELYSIUM_MAINNET_CHAIN_ID = 99901;
+const MAINNET_DEFAULT_EPOCH_DURATION = 1_800n;
 const MIN_MAINNET_GENESIS_LEAD_SECONDS = 60n;
 const MAX_MAINNET_GENESIS_LEAD_SECONDS = 30n * 86_400n;
 
@@ -91,7 +94,17 @@ async function main(): Promise<void> {
         `Mainnet GENESIS_TIME (${genesisTime.toString()}) must be aligned to a 60-second minute boundary (genesisTime % 60 === 0)`
       );
     }
+    if (
+      epochDuration !== MAINNET_DEFAULT_EPOCH_DURATION &&
+      process.env.ALLOW_CUSTOM_MAINNET_EPOCH_DURATION !== "true"
+    ) {
+      throw new Error(
+        `Mainnet EPOCH_DURATION must equal ${MAINNET_DEFAULT_EPOCH_DURATION.toString()}s, got ${epochDuration.toString()}s (set ALLOW_CUSTOM_MAINNET_EPOCH_DURATION=true to override)`
+      );
+    }
   }
+
+  const confirmations = isMainnet ? 2 : 1;
 
   console.log(`Deploying RademaVault to ${hre.network.name} (chainId=${chainId})...`);
   console.log(`  deployer:      ${deployer.account.address}`);
@@ -100,12 +113,17 @@ async function main(): Promise<void> {
   console.log(`  genesisTime:   ${genesisTime.toString()}`);
   console.log(`  epochDuration: ${epochDuration.toString()}s`);
 
-  const vault = await hre.viem.deployContract("RademaVault", [
-    initialOwner,
-    initialKeeper,
-    genesisTime,
-    epochDuration,
-  ]);
+  const { contract: vault, deploymentTransaction } = await hre.viem.sendDeploymentTransaction(
+    "RademaVault",
+    [initialOwner, initialKeeper, genesisTime, epochDuration]
+  );
+  const receipt = await publicClient.waitForTransactionReceipt({
+    hash: deploymentTransaction.hash,
+    confirmations,
+  });
+  if (receipt.status !== "success") {
+    throw new Error(`RademaVault deployment transaction reverted: ${deploymentTransaction.hash}`);
+  }
 
   const record: DeploymentRecord = {
     network: hre.network.name,
@@ -115,6 +133,8 @@ async function main(): Promise<void> {
     initialKeeper,
     genesisTime: genesisTime.toString(),
     epochDuration: epochDuration.toString(),
+    deployBlock: receipt.blockNumber.toString(),
+    deployTxHash: deploymentTransaction.hash,
     deployedAt: new Date().toISOString(),
   };
 
@@ -122,6 +142,8 @@ async function main(): Promise<void> {
   fs.writeFileSync(outputPath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
 
   console.log(`\nRademaVault deployed at: ${record.vault}`);
+  console.log(`VAULT_DEPLOY_BLOCK=${record.deployBlock}`);
+  console.log(`Deployment tx: ${record.deployTxHash} (confirmations=${confirmations})`);
   console.log(`Deployment record saved: deployments/${hre.network.name}.json`);
   console.log("\nVerify on Blockscout:");
   console.log(

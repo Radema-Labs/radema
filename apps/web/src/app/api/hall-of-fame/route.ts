@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRepository } from '@/lib/repo';
+import { checkRateLimit, extractClientIp } from '@/lib/runtime/rate-limit';
 import { resolveSpectatorIdentity } from '@/lib/runtime/pickem';
 import { getHallOfFame } from '@/lib/runtime/hall-of-fame';
 
@@ -9,6 +10,21 @@ const PRIVATE_NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 
 export async function GET(request: NextRequest) {
   try {
+    const ip = extractClientIp(request);
+    const limit = checkRateLimit('hof:get', ip, 60, 60_000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded for Hall of Fame' },
+        {
+          status: 429,
+          headers: {
+            ...PRIVATE_NO_STORE,
+            'Retry-After': String(limit.retryAfterSec),
+          },
+        },
+      );
+    }
+
     const repo = getRepository();
     const nowMs = Date.now();
     // Strictly read-only identity check: never mints or sets cookies on GET.

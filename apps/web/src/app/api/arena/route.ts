@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRepository } from '@/lib/repo';
 import { getVerifiedSessionWallet } from '@/lib/runtime/auth-session';
+import { checkRateLimit, extractClientIp } from '@/lib/runtime/rate-limit';
 import {
   buildPublicBattleEvents,
   checkStakerUnlocked,
@@ -17,6 +18,21 @@ const PRIVATE_NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 
 export async function GET(request: NextRequest) {
   try {
+    const ip = extractClientIp(request);
+    const limit = checkRateLimit('arena:get', ip, 120, 60_000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded for arena telemetry' },
+        {
+          status: 429,
+          headers: {
+            ...PRIVATE_NO_STORE,
+            'Retry-After': String(limit.retryAfterSec),
+          },
+        },
+      );
+    }
+
     const repo = getRepository();
     // Derive staker unlock STRICTLY from cryptographically verified EIP-191 session cookie (never ?wallet=).
     const verifiedWallet = getVerifiedSessionWallet(request);

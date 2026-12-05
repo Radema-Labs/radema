@@ -3,6 +3,7 @@ import path from "node:path";
 import hre from "hardhat";
 import { getAddress, zeroAddress, type Address } from "viem";
 
+const ELYSIUM_MAINNET_CHAIN_ID = 99901;
 const EXPECTED_VAULT_SHARE_BPS = 7_000n;
 const EXPECTED_TREASURY_SHARE_BPS = 3_000n;
 const TOTAL_SHARE_BPS = 10_000n;
@@ -15,23 +16,31 @@ interface DeploymentRecord {
   initialKeeper: string;
   genesisTime: string;
   epochDuration: string;
+  deployBlock?: string;
+  deployTxHash?: string;
   deployedAt: string;
   montraSplitter?: string;
   rdmaToken?: string;
   configLocked?: boolean;
 }
 
-function resolveVaultAddress(deploymentPath: string): Address {
+function readDeploymentRecord(deploymentPath: string): DeploymentRecord | undefined {
+  if (!fs.existsSync(deploymentPath)) {
+    return undefined;
+  }
+  return JSON.parse(fs.readFileSync(deploymentPath, "utf8")) as DeploymentRecord;
+}
+
+function resolveVaultAddress(record: DeploymentRecord | undefined): Address {
   if (process.env.VAULT_ADDRESS) {
     return getAddress(process.env.VAULT_ADDRESS);
   }
-  if (!fs.existsSync(deploymentPath)) {
+  if (!record) {
     throw new Error(
       `Missing VAULT_ADDRESS env var and no deployment record found at deployments/${hre.network.name}.json`
     );
   }
-  const parsed = JSON.parse(fs.readFileSync(deploymentPath, "utf8")) as DeploymentRecord;
-  return getAddress(parsed.vault);
+  return getAddress(record.vault);
 }
 
 async function main(): Promise<void> {
@@ -55,8 +64,31 @@ async function main(): Promise<void> {
     "deployments",
     `${hre.network.name}.json`
   );
-  const vaultAddress = resolveVaultAddress(deploymentPath);
   const publicClient = await hre.viem.getPublicClient();
+  const chainId = await publicClient.getChainId();
+  const isMainnet = chainId === ELYSIUM_MAINNET_CHAIN_ID;
+  const confirmations = isMainnet ? 2 : 1;
+
+  if (isMainnet) {
+    if (!process.env.EXPECTED_RDMA_TOKEN) {
+      throw new Error(
+        "EXPECTED_RDMA_TOKEN environment variable is required on Elysium Mainnet (chainId=99901)"
+      );
+    }
+    if (!process.env.TEAM_TREASURY_ADDRESS) {
+      throw new Error(
+        "TEAM_TREASURY_ADDRESS environment variable is required on Elysium Mainnet (chainId=99901)"
+      );
+    }
+  }
+
+  const existingRecord = readDeploymentRecord(deploymentPath);
+  if (existingRecord && existingRecord.chainId !== Number(chainId)) {
+    throw new Error(
+      `Manifest chainId (${String(existingRecord.chainId)}) in deployments/${hre.network.name}.json does not match connected RPC chainId (${String(chainId)})`
+    );
+  }
+  const vaultAddress = resolveVaultAddress(existingRecord);
 
   const vault = await hre.viem.getContractAt("RademaVault", vaultAddress);
   const alreadyLocked = await vault.read.configLocked();
@@ -132,7 +164,10 @@ async function main(): Promise<void> {
 
   console.log(`Configuring RademaVault (${vaultAddress}) with Montra FeeSplitter (${splitterAddress})...`);
   const txHash = await vault.write.configureMontra([splitterAddress], { account: signer.account });
-  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  const receipt = await publicClient.waitForTransactionReceipt({
+    hash: txHash,
+    confirmations,
+  });
   if (receipt.status !== "success") {
     throw new Error(`configureMontra transaction reverted: ${txHash}`);
   }
@@ -150,17 +185,16 @@ async function main(): Promise<void> {
   console.log(`  montraSplitter: ${configuredSplitter}`);
   console.log(`  rdmaToken:      ${rdmaToken}`);
 
-  if (fs.existsSync(deploymentPath)) {
-    const record = JSON.parse(fs.readFileSync(deploymentPath, "utf8")) as DeploymentRecord;
-    if (getAddress(record.vault) !== vaultAddress) {
+  if (existingRecord) {
+    if (getAddress(existingRecord.vault) !== vaultAddress) {
       throw new Error(
-        `Manifest vault (${record.vault}) in deployments/${hre.network.name}.json does not match configured vault (${vaultAddress}); refusing to overwrite manifest.`
+        `Manifest vault (${existingRecord.vault}) in deployments/${hre.network.name}.json does not match configured vault (${vaultAddress}); refusing to overwrite manifest.`
       );
     }
-    record.montraSplitter = configuredSplitter;
-    record.rdmaToken = rdmaToken;
-    record.configLocked = configLocked;
-    fs.writeFileSync(deploymentPath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+    existingRecord.montraSplitter = configuredSplitter;
+    existingRecord.rdmaToken = rdmaToken;
+    existingRecord.configLocked = configLocked;
+    fs.writeFileSync(deploymentPath, `${JSON.stringify(existingRecord, null, 2)}\n`, "utf8");
   }
 }
 

@@ -513,10 +513,10 @@ function applyMutationOp(
     }
 
     case 'regime_gate_wrap': {
-      // Wrapper: if_gt(volume_z(24), 0.5, target, 0.35 * target) adds +2 depth & +5+subNodes nodes
-      // Or if_gt(hl_range(12), 1.4 * hl_range(72), 0.3 * target, target) adds +2 depth & +6+subNodes nodes
+      // Wrapper: if_gt(volume_z(24), 0.5, target, 0.35 * target) adds +2 depth & +5..6+subNodes nodes
+      // Or if_gt(hl_range(12), 1.4 * hl_range(72), 0.3 * target, target) adds +2 depth & +7+subNodes nodes
       const useVolGate = rng() < 0.5;
-      const extraNodes = useVolGate ? 6 : 5;
+      const extraNodes = useVolGate ? 7 : 6;
       const eligible = slotsA.filter(
         (s) =>
           s.depthFromRoot + 2 + s.subtreeDepth <= DSL_MAX_DEPTH &&
@@ -526,8 +526,9 @@ function applyMutationOp(
         return null;
       }
       const target = pickRandom(eligible, rng);
-      const inner = cloneAst(target.node);
-      const wrapped: AstNode = useVolGate
+      const ntzDelta = target.node.kind === 'ntz' ? target.node.delta : null;
+      const inner = cloneAst(target.node.kind === 'ntz' ? target.node.x : target.node);
+      const gated: AstNode = useVolGate
         ? {
             kind: 'if_gt',
             a: { kind: 'feat1n', fn: 'hl_range', n: 12 },
@@ -557,6 +558,8 @@ function applyMutationOp(
               right: cloneAst(inner),
             },
           };
+      const wrapped: AstNode =
+        ntzDelta !== null ? { kind: 'ntz', x: gated, delta: ntzDelta } : gated;
       target.replace(wrapped);
       return {
         ast: getRoot(),

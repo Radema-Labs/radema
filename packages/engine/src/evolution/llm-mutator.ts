@@ -162,6 +162,15 @@ function parseAndValidateLlmCandidate(
   const canonicalDsl = canonicalPrint(parsedDsl.ast);
 
   const primaryParent = parents[0] ?? GENESIS_GENOMES[0]!;
+  let canonicalParentDsl = primaryParent.dsl;
+  try {
+    canonicalParentDsl = canonicalPrint(parseRademaDSL(primaryParent.dsl).ast);
+  } catch {
+    canonicalParentDsl = primaryParent.dsl;
+  }
+  if (canonicalDsl === primaryParent.dsl || canonicalDsl === canonicalParentDsl) {
+    return null;
+  }
   let asset: AssetSymbol = primaryParent.asset;
   if (parsedJson.asset !== undefined) {
     if (typeof parsedJson.asset !== 'string' || !ASSET_SET.has(parsedJson.asset)) {
@@ -174,7 +183,7 @@ function parseAndValidateLlmCandidate(
   const cooldownBars = clampInt(parsedJson.cooldownBars, primaryParent.cooldownBars, 0, 24);
   const rationale =
     typeof parsedJson.rationale === 'string' && parsedJson.rationale.trim().length > 0
-      ? parsedJson.rationale.trim()
+      ? parsedJson.rationale.trim().slice(0, 240)
       : `Tier-2 ${providerLabel} semantic mutation derived from ${primaryParent.id}.`;
 
   const parentIds = parents.slice(0, 2).map((p) => p.id);

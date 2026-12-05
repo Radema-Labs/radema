@@ -12,7 +12,9 @@ import {
 } from '../src/dsl/parser.js';
 import { canonicalPrint, computeCommitmentHash } from '../src/dsl/printer.js';
 import { GENESIS_GENOMES } from '../src/dsl/genesis.js';
-import type { AstNode, AssetSymbol } from '../src/types.js';
+import { alignCandlesAndFunding, BAR_MS, WARMUP_BARS } from '../src/market/hypercore.js';
+import { createFeatureContext } from '../src/eval/features.js';
+import type { AlignedMarketBundle, AstNode, AssetSymbol } from '../src/types.js';
 
 function collectFeatures(node: AstNode, acc: Set<string>): void {
   switch (node.kind) {
@@ -191,6 +193,53 @@ describe('parseRademaDSL & canonicalPrint grammar and round-trip', () => {
     expect(canonicalPrint(parseRademaDSL('-0.0000001').ast)).toBe('0');
     expect(canonicalPrint({ kind: 'num', value: -0 })).toBe('0');
     expect(canonicalPrint({ kind: 'neg', arg: { kind: 'num', value: 0 } })).toBe('0');
+  });
+
+  it('H3: normalizes sub-micro numeric literals at parse time so raw AST and canonical AST evaluate identically', () => {
+    const evalStartMs = Date.UTC(2026, 5, 1, 12, 0, 0, 0);
+    const evalEndMs = evalStartMs + 5 * BAR_MS;
+    const rawCandles = Array.from({ length: WARMUP_BARS + 5 }, (_, i) => {
+      const t = evalStartMs - WARMUP_BARS * BAR_MS + i * BAR_MS;
+      return { t, T: t + BAR_MS - 1, o: 100, h: 101, l: 99, c: 100, v: 100 };
+    });
+    const aligned = alignCandlesAndFunding({
+      asset: 'HYPE',
+      rawCandles,
+      rawFunding: [],
+      evalStartMs,
+      evalEndMs,
+      cutoffMs: evalEndMs,
+    });
+    const bundle: AlignedMarketBundle = {
+      fetchedAtMs: evalEndMs,
+      cutoffMs: evalEndMs,
+      evalStartMs,
+      evalEndMs,
+      series: { HYPE: aligned, BTC: aligned, ETH: aligned, SOL: aligned },
+    };
+    const ctx = createFeatureContext(bundle);
+
+    const cases = [
+      { expr: 'if_gt(1e-7, 0, 1, -1)', expectedValue: -1, expectedCanonical: 'if_gt(0, 0, 1, -1)' },
+      { expr: 'sign(1e-7)', expectedValue: 0, expectedCanonical: 'sign(0)' },
+      { expr: '1 / 1e-7', expectedValue: 0, expectedCanonical: '1 / 0' },
+      { expr: '--1e-7', expectedValue: 0, expectedCanonical: '0' },
+      { expr: '-(-1e-7)', expectedValue: 0, expectedCanonical: '0' },
+    ];
+
+    for (const tc of cases) {
+      const rawParsed = parseRademaDSL(tc.expr);
+      const canonical = canonicalPrint(rawParsed.ast);
+      const reparsed = parseRademaDSL(canonical);
+
+      expect(canonical).toBe(tc.expectedCanonical);
+      expect(reparsed.ast).toEqual(rawParsed.ast);
+
+      const rawEval = ctx.evalAstAt(rawParsed.ast, 'HYPE', WARMUP_BARS);
+      const canonEval = ctx.evalAstAt(reparsed.ast, 'HYPE', WARMUP_BARS);
+      expect(rawEval).toBe(tc.expectedValue);
+      expect(canonEval).toBe(rawEval);
+    }
   });
 
   it('accepts exact boundary limits (1024 bytes, depth 8, 64 nodes, lookback 2 & 288, literal 1e6)', () => {

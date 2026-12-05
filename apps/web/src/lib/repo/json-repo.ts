@@ -5,8 +5,8 @@ import {
   DuplicateStrategyError,
   type ArenaState,
   type EpochProofSnapshot,
-  type PickemRecord,
   type StateRepository,
+  type StoredPickemRecord,
   type UserStrategyEntry,
   type WalletClaimRecord,
 } from './types';
@@ -17,7 +17,7 @@ interface JsonStoreDocument {
   arenaState: ArenaState | null;
   strategies: Record<string, UserStrategyEntry[]>;
   epochProofs: Record<string, EpochProofSnapshot>;
-  pickemPicks?: PickemRecord[];
+  pickemPicks?: StoredPickemRecord[];
 }
 
 function createEmptyDocument(): JsonStoreDocument {
@@ -182,6 +182,23 @@ export class JsonFileRepository implements StateRepository {
     return doc.epochProofs[String(epochId)] ?? null;
   }
 
+  async getEpochProofsBatch(epochIds: number[]): Promise<EpochProofSnapshot[]> {
+    const uniqueIds = Array.from(
+      new Set(epochIds.filter((id) => Number.isInteger(id) && id > 0)),
+    ).sort((a, b) => a - b);
+    if (uniqueIds.length === 0) return [];
+
+    const doc = await this.readDocument();
+    const proofs: EpochProofSnapshot[] = [];
+    for (const id of uniqueIds) {
+      const proof = doc.epochProofs[String(id)];
+      if (proof && (proof.status ?? 'FINALIZED') === 'FINALIZED') {
+        proofs.push(proof);
+      }
+    }
+    return proofs;
+  }
+
   async listEpochIds(): Promise<number[]> {
     const doc = await this.readDocument();
     return Object.entries(doc.epochProofs)
@@ -229,8 +246,8 @@ export class JsonFileRepository implements StateRepository {
   }
 
   async savePickemPick(
-    record: PickemRecord,
-  ): Promise<{ created: boolean; record: PickemRecord }> {
+    record: StoredPickemRecord,
+  ): Promise<{ created: boolean; record: StoredPickemRecord }> {
     return this.enqueueWrite(async () => {
       const doc = await this.readDocument();
       const picks = Array.isArray(doc.pickemPicks) ? [...doc.pickemPicks] : [];
@@ -245,7 +262,7 @@ export class JsonFileRepository implements StateRepository {
         return { created: false, record: existing };
       }
 
-      const normalizedRecord: PickemRecord = {
+      const normalizedRecord: StoredPickemRecord = {
         ...record,
         spectatorId: normalizedSpectator,
       };
@@ -264,7 +281,7 @@ export class JsonFileRepository implements StateRepository {
   async listPickemPicksBySpectator(
     spectatorId: string,
     limit = 50,
-  ): Promise<PickemRecord[]> {
+  ): Promise<StoredPickemRecord[]> {
     const doc = await this.readDocument();
     const normalizedSpectator = spectatorId.trim().toLowerCase();
     const safeLimit = Math.max(1, Math.min(2_000, Math.floor(limit)));
@@ -274,10 +291,24 @@ export class JsonFileRepository implements StateRepository {
       .slice(0, safeLimit);
   }
 
-  async listRecentPickemPicks(limit = 5_000): Promise<PickemRecord[]> {
+  async listRecentPickemPicks(limit = 5_000): Promise<StoredPickemRecord[]> {
     const doc = await this.readDocument();
     const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
     return [...(doc.pickemPicks ?? [])]
+      .sort((a, b) => b.epochId - a.epochId || b.createdAtMs - a.createdAtMs)
+      .slice(0, safeLimit);
+  }
+
+  async listPickemPicksForEpochs(
+    epochIds: number[],
+    limit = 5_000,
+  ): Promise<StoredPickemRecord[]> {
+    const idSet = new Set(epochIds.filter((id) => Number.isInteger(id) && id > 0));
+    if (idSet.size === 0) return [];
+    const doc = await this.readDocument();
+    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
+    return (doc.pickemPicks ?? [])
+      .filter((item) => idSet.has(item.epochId))
       .sort((a, b) => b.epochId - a.epochId || b.createdAtMs - a.createdAtMs)
       .slice(0, safeLimit);
   }

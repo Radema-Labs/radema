@@ -198,7 +198,18 @@ export function ShareFlexModal({
             <div className="p-5 sm:p-6">
               <div className="relative aspect-[1200/630] w-full overflow-hidden rounded-xl border border-white/[0.09] bg-[#050608]">
                 {!imageLoaded && !imageError && (
-                  <div className="radema-shimmer absolute inset-0" />
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="radema-shimmer absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#050608]/75 px-4 text-center"
+                  >
+                    <Loader2
+                      className={`h-5 w-5 text-[#F5A623] ${prefersReducedMotion ? '' : 'animate-spin'}`}
+                    />
+                    <span className="font-mono text-[11px] tracking-wide text-[#C5CCD9]">
+                      Rendering Verified Obsidian Card…
+                    </span>
+                  </div>
                 )}
 
                 {imageError ? (

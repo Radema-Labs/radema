@@ -1349,21 +1349,22 @@ describe("RademaVault Security & Invariant Suite", function () {
     expect(await vault.read.lastFinalizedEpoch()).to.equal(2n);
   });
 
-  it("19. blocks rapid backlog drain via PayoutCooldownActive while allowing immediate zero-payout catch-up epochs", async function () {
+  it("19. enforces half-epoch PayoutCooldownActive (2x backlog drain) while allowing immediate zero-payout catch-up epochs", async function () {
     const { vault, owner, keeper, genesisTime } = await deployConfiguredFixture();
 
     await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
     const cid = keccak256(toBytes("backlog-cid"));
+    const payoutCooldown = EPOCH_DURATION / 2n;
 
-    // Fast-forward past 4 ended epochs
-    const t4 = genesisTime + EPOCH_DURATION * 4n;
-    await setNextTimestamp(t4);
+    // Fast-forward past 5 ended epochs
+    const t5 = genesisTime + EPOCH_DURATION * 5n;
+    await setNextTimestamp(t5);
 
-    // Epoch 1 non-zero payout succeeds and arms cooldown
+    // Epoch 1 non-zero payout succeeds and arms half-epoch cooldown
     await vault.write.finalizeEpoch([1n, keccak256(toBytes("r1")), parseEther("10"), cid], {
       account: keeper.account,
     });
-    expect(await vault.read.lastFinalizedAt()).to.equal(t4);
+    expect(await vault.read.lastFinalizedAt()).to.equal(t5);
 
     // Immediate non-zero Epoch 2 reverts with PayoutCooldownActive
     await expectRevertWithError(
@@ -1377,10 +1378,10 @@ describe("RademaVault Security & Invariant Suite", function () {
     await vault.write.finalizeEpoch([2n, zeroHash, 0n, zeroHash], { account: keeper.account });
     await vault.write.finalizeEpoch([3n, zeroHash, 0n, zeroHash], { account: keeper.account });
     expect(await vault.read.lastFinalizedEpoch()).to.equal(3n);
-    expect(await vault.read.lastFinalizedAt()).to.equal(t4);
+    expect(await vault.read.lastFinalizedAt()).to.equal(t5);
 
-    // 1 second before cooldown expires still reverts
-    await setNextTimestamp(t4 + EPOCH_DURATION - 1n);
+    // 1 second before half-epoch cooldown expires still reverts
+    await setNextTimestamp(t5 + payoutCooldown - 1n);
     await expectRevertWithError(
       vault.write.finalizeEpoch([4n, keccak256(toBytes("r4")), parseEther("5"), cid], {
         account: keeper.account,
@@ -1388,13 +1389,21 @@ describe("RademaVault Security & Invariant Suite", function () {
       "PayoutCooldownActive"
     );
 
-    // Once full epochDuration elapses, next non-zero payout succeeds
-    await setNextTimestamp(t4 + EPOCH_DURATION);
+    // Once epochDuration / 2 elapses, next non-zero payout succeeds
+    await setNextTimestamp(t5 + payoutCooldown);
     await vault.write.finalizeEpoch([4n, keccak256(toBytes("r4")), parseEther("5"), cid], {
       account: keeper.account,
     });
     expect(await vault.read.lastFinalizedEpoch()).to.equal(4n);
-    expect(await vault.read.lastFinalizedAt()).to.equal(t4 + EPOCH_DURATION);
+    expect(await vault.read.lastFinalizedAt()).to.equal(t5 + payoutCooldown);
+
+    // Another epochDuration / 2 later, Epoch 5 succeeds — backlog drains cleanly at 2x speed
+    await setNextTimestamp(t5 + EPOCH_DURATION);
+    await vault.write.finalizeEpoch([5n, keccak256(toBytes("r5")), parseEther("4"), cid], {
+      account: keeper.account,
+    });
+    expect(await vault.read.lastFinalizedEpoch()).to.equal(5n);
+    expect(await vault.read.lastFinalizedAt()).to.equal(t5 + EPOCH_DURATION);
   });
 
   it("20. rejects zero-share or mismatched FeeSplitter on configureMontra and rejects zero snapshotCid on non-empty epoch payout", async function () {
@@ -2119,5 +2128,49 @@ describe("RademaVault Security & Invariant Suite", function () {
       publicClient.getBalance({ address: vault.address }),
     ]);
     expect(arena + passive + unclaimed).to.equal(bal);
+  });
+
+  it("29. rejects finalizeEpoch with NotConfigured prior to configureMontra and succeeds once locked", async function () {
+    const [owner, keeper] = await hre.viem.getWalletClients();
+    const now = await getLatestTimestamp();
+    const genesisTime = now + 1_000n;
+
+    const vault = await hre.viem.deployContract("RademaVault", [
+      owner.account.address,
+      keeper.account.address,
+      genesisTime,
+      EPOCH_DURATION,
+    ]);
+
+    await owner.sendTransaction({ to: vault.address, value: parseEther("20") });
+    await mineAtTimestamp(genesisTime + EPOCH_DURATION);
+
+    // Both non-zero and zero-payout finalization revert with NotConfigured before configureMontra
+    await expectRevertWithError(
+      vault.write.finalizeEpoch(
+        [1n, keccak256(toBytes("unconfigured-root")), parseEther("1"), keccak256(toBytes("cid"))],
+        { account: keeper.account }
+      ),
+      "NotConfigured"
+    );
+    await expectRevertWithError(
+      vault.write.finalizeEpoch([1n, zeroHash, 0n, zeroHash], { account: keeper.account }),
+      "NotConfigured"
+    );
+
+    // Once Montra is configured, finalizeEpoch succeeds cleanly
+    const rdma = await hre.viem.deployContract("MockERC20", ["RADEMA", "RDMA"]);
+    const splitter = await hre.viem.deployContract("MockFeeSplitter", [
+      rdma.address,
+      zeroAddress,
+      [vault.address],
+    ]);
+    await vault.write.configureMontra([splitter.address], { account: owner.account });
+
+    await vault.write.finalizeEpoch(
+      [1n, keccak256(toBytes("configured-root")), parseEther("1"), keccak256(toBytes("cid"))],
+      { account: keeper.account }
+    );
+    expect(await vault.read.lastFinalizedEpoch()).to.equal(1n);
   });
 });

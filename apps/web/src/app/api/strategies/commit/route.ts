@@ -26,6 +26,7 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const PRIVATE_NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 const ASSET_SET: ReadonlySet<string> = new Set(ASSETS);
 const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/;
 const ZERO_BYTES32 = `0x${'00'.repeat(32)}`;
@@ -51,19 +52,28 @@ export async function POST(request: NextRequest) {
       { error: 'Rate limit exceeded (max 10 commit requests per minute)' },
       {
         status: 429,
-        headers: { 'Retry-After': String(limit.retryAfterSec) },
+        headers: {
+          ...PRIVATE_NO_STORE,
+          'Retry-After': String(limit.retryAfterSec),
+        },
       },
     );
   }
 
   const parsedBody = await readBoundedJsonBody(request);
   if (!parsedBody.ok) {
-    return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+    return NextResponse.json(
+      { error: parsedBody.error },
+      { status: parsedBody.status, headers: PRIVATE_NO_STORE },
+    );
   }
   const rawBody = parsedBody.data;
 
   if (rawBody === null || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
-    return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Request body must be a JSON object' },
+      { status: 400, headers: PRIVATE_NO_STORE },
+    );
   }
   const body = rawBody as CommitBody;
 
@@ -71,23 +81,29 @@ export async function POST(request: NextRequest) {
   if (!Number.isInteger(epochId) || epochId < 1 || epochId > MAX_PG_INT32) {
     return NextResponse.json(
       { error: `Field "epochId" must be an integer between 1 and ${MAX_PG_INT32}` },
-      { status: 400 },
+      { status: 400, headers: PRIVATE_NO_STORE },
     );
   }
 
   if (typeof body.wallet !== 'string' || !isAddress(body.wallet)) {
-    return NextResponse.json({ error: 'Field "wallet" must be a valid EVM address' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Field "wallet" must be a valid EVM address' },
+      { status: 400, headers: PRIVATE_NO_STORE },
+    );
   }
   const wallet = body.wallet.toLowerCase() as `0x${string}`;
 
   if (typeof body.dsl !== 'string' || body.dsl.trim().length === 0) {
-    return NextResponse.json({ error: 'Field "dsl" must be a non-empty string' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Field "dsl" must be a non-empty string' },
+      { status: 400, headers: PRIVATE_NO_STORE },
+    );
   }
 
   if (typeof body.asset !== 'string' || !ASSET_SET.has(body.asset)) {
     return NextResponse.json(
       { error: `Field "asset" must be one of ${ASSETS.join(', ')}` },
-      { status: 400 },
+      { status: 400, headers: PRIVATE_NO_STORE },
     );
   }
   const asset = body.asset as AssetSymbol;
@@ -97,20 +113,20 @@ export async function POST(request: NextRequest) {
   if (!Number.isInteger(stopLossBps) || stopLossBps < 0 || stopLossBps > 10_000) {
     return NextResponse.json(
       { error: 'Field "stopLossBps" must be an integer between 0 and 10000' },
-      { status: 400 },
+      { status: 400, headers: PRIVATE_NO_STORE },
     );
   }
   if (!Number.isInteger(cooldownBars) || cooldownBars < 0 || cooldownBars > 1000) {
     return NextResponse.json(
       { error: 'Field "cooldownBars" must be an integer between 0 and 1000' },
-      { status: 400 },
+      { status: 400, headers: PRIVATE_NO_STORE },
     );
   }
 
   if (typeof body.salt !== 'string' || !BYTES32_RE.test(body.salt)) {
     return NextResponse.json(
       { error: 'Field "salt" must be a 32-byte 0x-prefixed hex string' },
-      { status: 400 },
+      { status: 400, headers: PRIVATE_NO_STORE },
     );
   }
   const salt = body.salt.toLowerCase() as `0x${string}`;
@@ -121,9 +137,15 @@ export async function POST(request: NextRequest) {
     canonicalDSL = canonicalPrint(parsed.ast);
   } catch (err) {
     if (err instanceof DslParseError) {
-      return NextResponse.json({ error: err.message, pos: err.pos }, { status: 400 });
+      return NextResponse.json(
+        { error: err.message, pos: err.pos },
+        { status: 400, headers: PRIVATE_NO_STORE },
+      );
     }
-    return NextResponse.json({ error: 'Invalid RademaDSL expression' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid RademaDSL expression' },
+      { status: 400, headers: PRIVATE_NO_STORE },
+    );
   }
 
   const commitmentHash = computeCommitmentHash({
@@ -135,6 +157,13 @@ export async function POST(request: NextRequest) {
   });
 
   const vaultAddress = getConfiguredVaultAddress();
+  if (!vaultAddress && process.env.NODE_ENV === 'production' && !process.env.VITEST) {
+    return NextResponse.json(
+      { error: 'Vault contract is not configured; strategy commitments are unavailable' },
+      { status: 503, headers: PRIVATE_NO_STORE },
+    );
+  }
+
   if (vaultAddress) {
     try {
       const client = createElysiumPublicClient();
@@ -159,7 +188,7 @@ export async function POST(request: NextRequest) {
           {
             error: `Epoch ${epochId} has already opened; preimage registration closed before round start`,
           },
-          { status: 409 },
+          { status: 409, headers: PRIVATE_NO_STORE },
         );
       }
 
@@ -173,14 +202,14 @@ export async function POST(request: NextRequest) {
             expected: commitmentHash,
             onChain: onChainHash,
           },
-          { status: 409 },
+          { status: 409, headers: PRIVATE_NO_STORE },
         );
       }
     } catch (err) {
       console.error('[RADEMA] POST /api/strategies/commit RPC verification failed:', err);
       return NextResponse.json(
         { error: 'Failed to verify on-chain commitment' },
-        { status: 502 },
+        { status: 502, headers: PRIVATE_NO_STORE },
       );
     }
   }
@@ -214,7 +243,7 @@ export async function POST(request: NextRequest) {
         canonicalDSL,
         strategy: entry,
       },
-      { status: 201 },
+      { status: 201, headers: PRIVATE_NO_STORE },
     );
   } catch (err) {
     if (err instanceof DuplicateStrategyError) {
@@ -237,18 +266,21 @@ export async function POST(request: NextRequest) {
               canonicalDSL: existing.dsl,
               strategy: existing,
             },
-            { status: 200 },
+            { status: 200, headers: PRIVATE_NO_STORE },
           );
         }
       } catch (lookupErr) {
         console.error('[RADEMA] Idempotent commit lookup failed:', lookupErr);
       }
-      return NextResponse.json({ error: err.message }, { status: 409 });
+      return NextResponse.json(
+        { error: err.message },
+        { status: 409, headers: PRIVATE_NO_STORE },
+      );
     }
     console.error('[RADEMA] POST /api/strategies/commit persistence failed:', err);
     return NextResponse.json(
       { error: 'Failed to persist strategy commitment' },
-      { status: 500 },
+      { status: 500, headers: PRIVATE_NO_STORE },
     );
   }
 }

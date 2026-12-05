@@ -11,6 +11,46 @@ export const runtime = 'nodejs';
 const CARD_WIDTH = 1200;
 const CARD_HEIGHT = 630;
 const CACHE_CONTROL_HEADER = 'public, max-age=30, s-maxage=30, stale-while-revalidate=60';
+const OG_PNG_CACHE_TTL_MS = 30_000;
+const MAX_OG_PNG_CACHE_ENTRIES = 64;
+
+interface CachedOgPng {
+  bytes: ArrayBuffer;
+  expiresAtMs: number;
+}
+
+const ogPngCache = new Map<string, CachedOgPng>();
+
+function buildOgCacheKey(card: FlexCardData): string {
+  if (card.kind === 'settled_epoch') {
+    return `settled_epoch:${card.epochId}:-`;
+  }
+  if (card.kind === 'live_agent') {
+    return `live_agent:${card.epochId}:${card.agentId}:${card.isFallbackBenchmark ? 'bench' : 'live'}`;
+  }
+  return `settled_agent:${card.epochId}:${card.agentId}`;
+}
+
+function setBoundedOgCache(key: string, bytes: ArrayBuffer, nowMs: number): void {
+  if (ogPngCache.has(key)) {
+    ogPngCache.delete(key);
+  } else if (ogPngCache.size >= MAX_OG_PNG_CACHE_ENTRIES) {
+    for (const [k, entry] of ogPngCache) {
+      if (entry.expiresAtMs <= nowMs) {
+        ogPngCache.delete(k);
+      }
+    }
+    while (ogPngCache.size >= MAX_OG_PNG_CACHE_ENTRIES) {
+      const oldestKey = ogPngCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      ogPngCache.delete(oldestKey);
+    }
+  }
+  ogPngCache.set(key, {
+    bytes,
+    expiresAtMs: nowMs + OG_PNG_CACHE_TTL_MS,
+  });
+}
 
 function truncateText(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
@@ -727,7 +767,7 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                       }}
                     >
                       <div style={{ display: 'flex', fontSize: 12, color: '#8F98AD' }}>
-                        {isSettledAgent ? 'ROUND TOTAL PAID' : 'TOP WINNING AGENT'}
+                        {isSettledAgent ? 'ROUND TOTAL PAID' : card.topAgentLabel}
                       </div>
                       <div
                         style={{
@@ -811,11 +851,32 @@ export async function GET(request: NextRequest) {
     const agentId = request.nextUrl.searchParams.get('agent');
     const epochId = request.nextUrl.searchParams.get('epoch');
     const card = await resolveFlexCardData({ agentId, epochId });
+    const nowMs = Date.now();
+    const cacheKey = buildOgCacheKey(card);
 
-    return new ImageResponse(<FlexCardCanvas card={card} />, {
+    const cached = ogPngCache.get(cacheKey);
+    if (cached && cached.expiresAtMs > nowMs) {
+      return new Response(cached.bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'Cache-Control': CACHE_CONTROL_HEADER,
+        },
+      });
+    }
+
+    const imageRes = new ImageResponse(<FlexCardCanvas card={card} />, {
       width: CARD_WIDTH,
       height: CARD_HEIGHT,
+    });
+    // Materialize full PNG buffer inside try/catch so mid-stream Satori errors never leak as cached 200s.
+    const bytes = await imageRes.arrayBuffer();
+    setBoundedOgCache(cacheKey, bytes, nowMs);
+
+    return new Response(bytes, {
+      status: 200,
       headers: {
+        'Content-Type': 'image/png',
         'Cache-Control': CACHE_CONTROL_HEADER,
       },
     });

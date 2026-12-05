@@ -90,7 +90,7 @@ export function HallOfFamePanel({
         <div
           role="tablist"
           aria-label="Hall of Fame Leaderboards"
-          className="inline-flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#050608]/85 p-1"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-white/[0.08] bg-[#050608]/85 p-1"
         >
           <button
             type="button"
@@ -197,134 +197,270 @@ export function HallOfFamePanel({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/[0.07] bg-[#050608]/60">
-              <table className="w-full min-w-[760px] border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
-                    <th className="px-4 py-3 font-medium">Rank</th>
-                    <th className="px-4 py-3 font-medium">Agent</th>
-                    <th className="px-4 py-3 text-right font-medium">#1 Wins / Top-3 / Rounds</th>
-                    <th className="px-4 py-3 text-right font-medium">Compounded OOS</th>
-                    <th className="px-4 py-3 text-right font-medium">Best Round</th>
-                    <th className="px-4 py-3 text-right font-medium">Avg Quality</th>
-                    <th className="px-4 py-3 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.05]">
-                  {topAgents.map((agent) => {
-                    const canClone = agent.canonicalDSL.trim().length > 0;
-                    return (
-                      <tr
-                        key={agent.id}
-                        className={`transition-colors hover:bg-white/[0.03] ${
-                          agent.rank === 1 ? 'bg-[#F5A623]/[0.04]' : ''
-                        }`}
-                      >
-                        <td className="px-4 py-3.5 align-middle">
-                          {renderRankBadge(agent.rank)}
-                        </td>
-
-                        <td className="px-4 py-3.5 align-middle">
-                          <div className="flex items-center gap-3">
-                            <AgentSigil
-                              strategyId={agent.id}
-                              size={32}
-                            />
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="truncate font-display text-sm font-semibold text-[#F5F2EB]">
-                                  {agent.name}
-                                </span>
-                                <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C5CCD9]">
-                                  {agent.asset}-PERP
-                                </span>
-                                <span
-                                  className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                                    agent.origin === 'user'
-                                      ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
-                                      : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD]'
-                                  }`}
-                                >
-                                  {formatOriginLabel(agent.origin)}
-                                </span>
-                              </div>
-                              <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-[#8F98AD]">
-                                <span>{agent.id}</span>
-                                {agent.wallet && <span>· {agent.wallet}</span>}
-                                <span>· Latest R#{agent.latestEpochId}</span>
-                              </div>
+            <>
+              {/* Mobile Stacked Obsidian Card List (Zero Horizontal Clipping on 390px) */}
+              <div className="flex flex-col gap-2.5 md:hidden">
+                {topAgents.map((agent) => {
+                  const canClone = agent.canonicalDSL.trim().length > 0;
+                  return (
+                    <article
+                      key={`mobile-agent-${agent.id}`}
+                      className={`rounded-xl border p-3.5 ${
+                        agent.rank === 1
+                          ? 'border-[#F5A623]/35 bg-[#F5A623]/[0.05]'
+                          : 'border-white/[0.08] bg-[#050608]/75'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <AgentSigil strategyId={agent.id} size={30} />
+                          <div className="min-w-0">
+                            <div className="truncate font-display text-sm font-semibold text-[#F5F2EB]">
+                              {agent.name}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C5CCD9]">
+                                {agent.asset}-PERP
+                              </span>
+                              <span
+                                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                  agent.origin === 'user'
+                                    ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                                    : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD]'
+                                }`}
+                              >
+                                {formatOriginLabel(agent.origin)}
+                              </span>
                             </div>
                           </div>
-                        </td>
+                        </div>
+                        <div className="shrink-0">{renderRankBadge(agent.rank)}</div>
+                      </div>
 
-                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
-                          <span className="font-semibold text-[#FFD166]">{agent.wins}</span>
-                          <span className="text-[#647089]"> / </span>
-                          <span className="text-[#F5F2EB]">{agent.podiums}</span>
-                          <span className="text-[#647089]"> / </span>
-                          <span className="text-[#8F98AD]">{agent.rounds}</span>
-                        </td>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#8F98AD]">
+                        <span>{agent.id}</span>
+                        {agent.wallet && <span>· {agent.wallet}</span>}
+                        <span>· Latest R#{agent.latestEpochId}</span>
+                      </div>
 
-                        <td
-                          className={`px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums ${
-                            agent.cumulativeReturnPct >= 0
-                              ? 'text-[#2EE59D]'
-                              : 'text-[#F43F5E]'
-                          }`}
-                        >
-                          {formatSignedPct(agent.cumulativeReturnPct, 2)}
-                        </td>
-
-                        <td
-                          className={`px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums ${
-                            agent.bestRoundPct >= 0 ? 'text-[#2EE59D]' : 'text-[#F43F5E]'
-                          }`}
-                        >
-                          {formatSignedPct(agent.bestRoundPct, 2)}
-                        </td>
-
-                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
-                          {agent.avgQualityScore.toFixed(2)}
-                        </td>
-
-                        <td className="px-4 py-3.5 text-right align-middle">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={!canClone}
-                              onClick={() =>
-                                onCloneAgent({
-                                  sourceName: agent.name,
-                                  asset: agent.asset,
-                                  dsl: agent.canonicalDSL,
-                                  stopLossBps: agent.stopLossBps,
-                                  cooldownBars: agent.cooldownBars,
-                                  autoPreview: true,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
-                            >
-                              Clone &amp; Beat
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-label={`Share ${agent.name} flex card`}
-                              title="Share Obsidian Flex Card"
-                              onClick={() => onShareChampion(agent)}
-                              className="inline-flex items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.04] p-1.5 text-[#9FA8BE] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
-                            >
-                              <Share2 className="h-3.5 w-3.5" />
-                            </button>
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2">
+                          <div className="font-mono text-[9.5px] tracking-wide text-[#8F98AD] uppercase">
+                            Wins / Top-3 / Rounds
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          <div className="mt-0.5 font-mono text-xs tabular-nums">
+                            <span className="font-semibold text-[#FFD166]">{agent.wins}</span>
+                            <span className="text-[#647089]"> / </span>
+                            <span className="text-[#F5F2EB]">{agent.podiums}</span>
+                            <span className="text-[#647089]"> / </span>
+                            <span className="text-[#8F98AD]">{agent.rounds}</span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2">
+                          <div className="font-mono text-[9.5px] tracking-wide text-[#8F98AD] uppercase">
+                            Compounded OOS
+                          </div>
+                          <div
+                            className={`mt-0.5 font-mono text-xs font-semibold tabular-nums ${
+                              agent.cumulativeReturnPct >= 0
+                                ? 'text-[#2EE59D]'
+                                : 'text-[#FF4D6D]'
+                            }`}
+                          >
+                            {formatSignedPct(agent.cumulativeReturnPct, 2)}
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2">
+                          <div className="font-mono text-[9.5px] tracking-wide text-[#8F98AD] uppercase">
+                            Best Round
+                          </div>
+                          <div
+                            className={`mt-0.5 font-mono text-xs font-semibold tabular-nums ${
+                              agent.bestRoundPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                            }`}
+                          >
+                            {formatSignedPct(agent.bestRoundPct, 2)}
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2">
+                          <div className="font-mono text-[9.5px] tracking-wide text-[#8F98AD] uppercase">
+                            Avg Quality
+                          </div>
+                          <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-[#F5F2EB]">
+                            {agent.avgQualityScore.toFixed(2)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!canClone}
+                          onClick={() =>
+                            onCloneAgent({
+                              sourceName: agent.name,
+                              asset: agent.asset,
+                              dsl: agent.canonicalDSL,
+                              stopLossBps: agent.stopLossBps,
+                              cooldownBars: agent.cooldownBars,
+                              autoPreview: true,
+                            })
+                          }
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-3 py-2 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
+                        >
+                          Clone &amp; Beat
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label={`Share ${agent.name} flex card`}
+                          title="Share Obsidian Flex Card"
+                          onClick={() => onShareChampion(agent)}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                          <span>Share</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* Desktop 7-Column Table */}
+              <div className="hidden overflow-x-auto rounded-xl border border-white/[0.07] bg-[#050608]/60 md:block">
+                <table className="w-full min-w-[760px] border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
+                      <th className="px-4 py-3 font-medium">Rank</th>
+                      <th className="px-4 py-3 font-medium">Agent</th>
+                      <th className="px-4 py-3 text-right font-medium">#1 Wins / Top-3 / Rounds</th>
+                      <th className="px-4 py-3 text-right font-medium">Compounded OOS</th>
+                      <th className="px-4 py-3 text-right font-medium">Best Round</th>
+                      <th className="px-4 py-3 text-right font-medium">Avg Quality</th>
+                      <th className="px-4 py-3 text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05]">
+                    {topAgents.map((agent) => {
+                      const canClone = agent.canonicalDSL.trim().length > 0;
+                      return (
+                        <tr
+                          key={agent.id}
+                          className={`transition-colors hover:bg-white/[0.03] ${
+                            agent.rank === 1 ? 'bg-[#F5A623]/[0.04]' : ''
+                          }`}
+                        >
+                          <td className="px-4 py-3.5 align-middle">
+                            {renderRankBadge(agent.rank)}
+                          </td>
+
+                          <td className="px-4 py-3.5 align-middle">
+                            <div className="flex items-center gap-3">
+                              <AgentSigil
+                                strategyId={agent.id}
+                                size={32}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="truncate font-display text-sm font-semibold text-[#F5F2EB]">
+                                    {agent.name}
+                                  </span>
+                                  <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C5CCD9]">
+                                    {agent.asset}-PERP
+                                  </span>
+                                  <span
+                                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                      agent.origin === 'user'
+                                        ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                                        : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD]'
+                                    }`}
+                                  >
+                                    {formatOriginLabel(agent.origin)}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-[#8F98AD]">
+                                  <span>{agent.id}</span>
+                                  {agent.wallet && <span>· {agent.wallet}</span>}
+                                  <span>· Latest R#{agent.latestEpochId}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
+                            <span className="font-semibold text-[#FFD166]">{agent.wins}</span>
+                            <span className="text-[#647089]"> / </span>
+                            <span className="text-[#F5F2EB]">{agent.podiums}</span>
+                            <span className="text-[#647089]"> / </span>
+                            <span className="text-[#8F98AD]">{agent.rounds}</span>
+                          </td>
+
+                          <td
+                            className={`px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums ${
+                              agent.cumulativeReturnPct >= 0
+                                ? 'text-[#2EE59D]'
+                                : 'text-[#FF4D6D]'
+                            }`}
+                          >
+                            {formatSignedPct(agent.cumulativeReturnPct, 2)}
+                          </td>
+
+                          <td
+                            className={`px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums ${
+                              agent.bestRoundPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                            }`}
+                          >
+                            {formatSignedPct(agent.bestRoundPct, 2)}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
+                            {agent.avgQualityScore.toFixed(2)}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right align-middle">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={!canClone}
+                                onClick={() =>
+                                  onCloneAgent({
+                                    sourceName: agent.name,
+                                    asset: agent.asset,
+                                    dsl: agent.canonicalDSL,
+                                    stopLossBps: agent.stopLossBps,
+                                    cooldownBars: agent.cooldownBars,
+                                    autoPreview: true,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
+                              >
+                                Clone &amp; Beat
+                                <ArrowRight className="h-3 w-3" />
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-label={`Share ${agent.name} flex card`}
+                                title="Share Obsidian Flex Card"
+                                onClick={() => onShareChampion(agent)}
+                                className="inline-flex items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.04] p-1.5 text-[#9FA8BE] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                              >
+                                <Share2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </>
       )}
@@ -353,88 +489,169 @@ export function HallOfFamePanel({
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/[0.07] bg-[#050608]/60">
-              <table className="w-full min-w-[640px] border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
-                    <th className="px-4 py-3 font-medium">Rank</th>
-                    <th className="px-4 py-3 font-medium">Predictor</th>
-                    <th className="px-4 py-3 text-right font-medium">Points</th>
-                    <th className="px-4 py-3 text-right font-medium">Current / Best Streak</th>
-                    <th className="px-4 py-3 text-right font-medium">Bullseyes (#1)</th>
-                    <th className="px-4 py-3 text-right font-medium">Top-3 Accuracy</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.05]">
-                  {topPredictors.map((predictor) => (
-                    <tr
-                      key={`${predictor.rank}-${predictor.displayName}`}
-                      className={`transition-colors hover:bg-white/[0.03] ${
-                        predictor.isYou
-                          ? 'bg-[#F5A623]/[0.08]'
-                          : predictor.rank === 1
-                            ? 'bg-[#F5A623]/[0.03]'
-                            : ''
-                      }`}
-                    >
-                      <td className="px-4 py-3.5 align-middle">
+            <>
+              {/* Mobile Stacked Obsidian Predictor Cards */}
+              <div className="flex flex-col gap-2.5 md:hidden">
+                {topPredictors.map((predictor) => (
+                  <article
+                    key={`mobile-predictor-${predictor.rank}-${predictor.displayName}`}
+                    className={`rounded-xl border p-3.5 ${
+                      predictor.isYou
+                        ? 'border-[#F5A623]/45 bg-[#F5A623]/[0.08]'
+                        : predictor.rank === 1
+                          ? 'border-[#F5A623]/30 bg-[#F5A623]/[0.04]'
+                          : 'border-white/[0.08] bg-[#050608]/75'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         {renderRankBadge(predictor.rank)}
-                      </td>
-
-                      <td className="px-4 py-3.5 align-middle">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-[#F5F2EB]">
-                            {predictor.displayName}
+                        <span className="truncate font-mono text-xs font-semibold text-[#F5F2EB]">
+                          {predictor.displayName}
+                        </span>
+                        <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#8F98AD] uppercase">
+                          {predictor.identityKind === 'wallet' ? 'Wallet' : 'Spectator'}
+                        </span>
+                        {predictor.isYou && (
+                          <span className="rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#FFD166]">
+                            YOU
                           </span>
-                          <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#8F98AD] uppercase">
-                            {predictor.identityKind === 'wallet' ? 'Wallet' : 'Spectator'}
-                          </span>
-                          {predictor.isYou && (
-                            <span className="rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#FFD166]">
-                              YOU
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums text-[#FFD166]">
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#FFD166]">
                         {predictor.points} pts
-                      </td>
+                      </span>
+                    </div>
 
-                      <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
-                        <span className="inline-flex items-center justify-end gap-1">
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5">
+                        <div className="font-mono text-[9px] tracking-wide text-[#8F98AD] uppercase">
+                          Streak
+                        </div>
+                        <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-xs tabular-nums">
                           {predictor.currentStreak > 0 && (
-                            <Flame className="h-3.5 w-3.5 text-[#F5A623]" />
+                            <Flame className="h-3 w-3 text-[#F5A623]" />
                           )}
                           <span className="font-semibold text-[#F5F2EB]">
                             {predictor.currentStreak}
                           </span>
                           <span className="text-[#647089]">/</span>
                           <span className="text-[#9FA8BE]">{predictor.bestStreak}</span>
-                        </span>
-                      </td>
+                        </div>
+                      </div>
 
-                      <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
-                        {predictor.bullseyeHits}
-                      </td>
+                      <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5">
+                        <div className="font-mono text-[9px] tracking-wide text-[#8F98AD] uppercase">
+                          Bullseyes
+                        </div>
+                        <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-[#F5F2EB]">
+                          {predictor.bullseyeHits}
+                        </div>
+                      </div>
 
-                      <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
-                        <span
-                          className={`font-semibold ${
-                            predictor.accuracyPct >= 50 ? 'text-[#2EE59D]' : 'text-[#F5F2EB]'
-                          }`}
-                        >
-                          {predictor.accuracyPct}%
-                        </span>
-                        <span className="ml-1.5 text-[10px] text-[#8F98AD]">
-                          ({predictor.top3Hits}/{predictor.totalGraded})
-                        </span>
-                      </td>
+                      <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5">
+                        <div className="font-mono text-[9px] tracking-wide text-[#8F98AD] uppercase">
+                          Top-3 Acc
+                        </div>
+                        <div className="mt-0.5 font-mono text-xs tabular-nums">
+                          <span
+                            className={`font-semibold ${
+                              predictor.accuracyPct >= 50 ? 'text-[#2EE59D]' : 'text-[#F5F2EB]'
+                            }`}
+                          >
+                            {predictor.accuracyPct}%
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto rounded-xl border border-white/[0.07] bg-[#050608]/60 md:block">
+                <table className="w-full min-w-[640px] border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
+                      <th className="px-4 py-3 font-medium">Rank</th>
+                      <th className="px-4 py-3 font-medium">Predictor</th>
+                      <th className="px-4 py-3 text-right font-medium">Points</th>
+                      <th className="px-4 py-3 text-right font-medium">Current / Best Streak</th>
+                      <th className="px-4 py-3 text-right font-medium">Bullseyes (#1)</th>
+                      <th className="px-4 py-3 text-right font-medium">Top-3 Accuracy</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05]">
+                    {topPredictors.map((predictor) => (
+                      <tr
+                        key={`${predictor.rank}-${predictor.displayName}`}
+                        className={`transition-colors hover:bg-white/[0.03] ${
+                          predictor.isYou
+                            ? 'bg-[#F5A623]/[0.08]'
+                            : predictor.rank === 1
+                              ? 'bg-[#F5A623]/[0.03]'
+                              : ''
+                        }`}
+                      >
+                        <td className="px-4 py-3.5 align-middle">
+                          {renderRankBadge(predictor.rank)}
+                        </td>
+
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-[#F5F2EB]">
+                              {predictor.displayName}
+                            </span>
+                            <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#8F98AD] uppercase">
+                              {predictor.identityKind === 'wallet' ? 'Wallet' : 'Spectator'}
+                            </span>
+                            {predictor.isYou && (
+                              <span className="rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#FFD166]">
+                                YOU
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums text-[#FFD166]">
+                          {predictor.points} pts
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
+                          <span className="inline-flex items-center justify-end gap-1">
+                            {predictor.currentStreak > 0 && (
+                              <Flame className="h-3.5 w-3.5 text-[#F5A623]" />
+                            )}
+                            <span className="font-semibold text-[#F5F2EB]">
+                              {predictor.currentStreak}
+                            </span>
+                            <span className="text-[#647089]">/</span>
+                            <span className="text-[#9FA8BE]">{predictor.bestStreak}</span>
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
+                          {predictor.bullseyeHits}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
+                          <span
+                            className={`font-semibold ${
+                              predictor.accuracyPct >= 50 ? 'text-[#2EE59D]' : 'text-[#F5F2EB]'
+                            }`}
+                          >
+                            {predictor.accuracyPct}%
+                          </span>
+                          <span className="ml-1.5 text-[10px] text-[#8F98AD]">
+                            ({predictor.top3Hits}/{predictor.totalGraded})
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </>
       )}

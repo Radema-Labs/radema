@@ -607,7 +607,7 @@ export function TerminalShell({
           <section className="flex flex-col gap-4">
             {/* Unobstructed Official RADEMA Banner with Obsidian Edge Fades */}
             <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-[#050608] shadow-[inset_0_1px_0_rgba(245,242,235,0.08),0_26px_64px_-32px_rgba(0,0,0,0.95)]">
-              <div className="relative h-[164px] w-full sm:h-[192px] lg:h-[212px]">
+              <div className="relative aspect-[3/1] w-full sm:aspect-auto sm:h-[192px] lg:h-[212px]">
                 <img
                   src="/brand/banner.jpg"
                   alt="RADEMA — Autonomous Agent Arena"

@@ -36,7 +36,14 @@ export interface PickemWindow {
 
 export type GradedPickStatus = 'QUEUED' | 'LIVE' | 'SETTLING' | 'BULLSEYE' | 'TOP3' | 'MISS';
 
-export interface GradedPickemRecord extends PickemRecord {
+export type PublicPickemRecord = Omit<PickemRecord, 'spectatorId'>;
+
+export function stripSpectatorId(record: PickemRecord): PublicPickemRecord {
+  const { spectatorId: _spectatorId, ...publicRecord } = record;
+  return publicRecord;
+}
+
+export interface GradedPickemRecord extends PublicPickemRecord {
   status: GradedPickStatus;
   finalRank: number | null;
   points: number;
@@ -63,7 +70,7 @@ export interface PickemCrowdDistribution {
   byStrategyId: Record<string, PickemCrowdShare>;
 }
 
-export interface ActiveRoundPickSummary extends PickemRecord {
+export interface ActiveRoundPickSummary extends PublicPickemRecord {
   liveRank: number | null;
   totalPublicBots: number;
 }
@@ -73,7 +80,7 @@ export interface PickemApiResponse {
   identityKind: SpectatorIdentityKind;
   window: PickemWindow | null;
   activeRoundPick: ActiveRoundPickSummary | null;
-  targetRoundPick: PickemRecord | null;
+  targetRoundPick: PublicPickemRecord | null;
   activeCrowd: PickemCrowdDistribution;
   targetCrowd: PickemCrowdDistribution;
   stats: PickemStats;
@@ -299,9 +306,10 @@ export async function gradePickemHistory(
   );
 
   const gradedRecords: GradedPickemRecord[] = picks.map((pick) => {
+    const publicPick = stripSpectatorId(pick);
     if (pick.epochId > currentEpochId) {
       return {
-        ...pick,
+        ...publicPick,
         status: 'QUEUED',
         finalRank: null,
         points: 0,
@@ -311,7 +319,7 @@ export async function gradePickemHistory(
 
     if (pick.epochId === currentEpochId) {
       return {
-        ...pick,
+        ...publicPick,
         status: 'LIVE',
         finalRank: null,
         points: 0,
@@ -322,7 +330,7 @@ export async function gradePickemHistory(
     const ranked = rankedByEpoch.get(pick.epochId);
     if (!ranked) {
       return {
-        ...pick,
+        ...publicPick,
         status: 'SETTLING',
         finalRank: null,
         points: 0,
@@ -336,7 +344,7 @@ export async function gradePickemHistory(
 
     if (finalRank === 1) {
       return {
-        ...pick,
+        ...publicPick,
         status: 'BULLSEYE',
         finalRank,
         points: 2,
@@ -345,7 +353,7 @@ export async function gradePickemHistory(
     }
     if (finalRank !== null && finalRank <= 3) {
       return {
-        ...pick,
+        ...publicPick,
         status: 'TOP3',
         finalRank,
         points: 1,
@@ -353,7 +361,7 @@ export async function gradePickemHistory(
       };
     }
     return {
-      ...pick,
+      ...publicPick,
       status: 'MISS',
       finalRank,
       points: 0,

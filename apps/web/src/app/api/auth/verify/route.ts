@@ -6,6 +6,7 @@ import {
   readBoundedJsonBody,
 } from '@/lib/runtime/rate-limit';
 import {
+  consumeAuthNonce,
   createSessionCookieHeader,
   verifyAuthChallengeToken,
 } from '@/lib/runtime/auth-session';
@@ -95,6 +96,13 @@ export async function POST(request: NextRequest) {
     if (!validSig) {
       return NextResponse.json(
         { error: 'Signature verification failed for wallet' },
+        { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
+
+    if (!consumeAuthNonce(tokenCheck.nonce, tokenCheck.expiresAtMs)) {
+      return NextResponse.json(
+        { error: 'Challenge nonce already used; please request a new signature' },
         { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
       );
     }

@@ -89,7 +89,9 @@ export interface SettledEpochFlexCardData {
   totalEpochPayoutHype: string;
   jackpotWinnersCount: number;
   strategiesCount: number;
+  qualifiedCount: number;
   windowLabel: string;
+  topAgentLabel: 'TOP WINNING AGENT' | 'HIGHEST OOS RETURN (0 QUALIFIED)';
   topAgentId: string | null;
   topAgentAsset: AssetSymbol | null;
   topAgentReturnPct: number | null;
@@ -260,6 +262,24 @@ function resolveSettledCard(
   }
 
   const leader = sorted[0] ?? null;
+  const qualifiedCount = sorted.filter((s) => s.passedGate).length;
+  let zeroPayout = false;
+  try {
+    zeroPayout = BigInt(proof.totalEpochPayoutWei) === 0n;
+  } catch {
+    zeroPayout = proof.totalEpochPayoutWei.trim() === '0';
+  }
+  const noQualifiedPayout = zeroPayout && qualifiedCount === 0;
+  const topAgentLabel = noQualifiedPayout
+    ? 'HIGHEST OOS RETURN (0 QUALIFIED)'
+    : 'TOP WINNING AGENT';
+
+  const leaderSuffix = leader
+    ? noQualifiedPayout
+      ? ` · Highest OOS return ${leader.id} (${formatSignedPct(leader.netReturnPct, 2)}, 0 qualified)`
+      : ` · Top agent ${leader.id} (${formatSignedPct(leader.netReturnPct, 2)})`
+    : '';
+
   return {
     kind: 'settled_epoch',
     epochId: proof.epochId,
@@ -268,15 +288,15 @@ function resolveSettledCard(
     totalEpochPayoutHype,
     jackpotWinnersCount: proof.superDrawWinners.length,
     strategiesCount: sorted.length,
+    qualifiedCount,
     windowLabel,
+    topAgentLabel,
     topAgentId: leader?.id ?? null,
     topAgentAsset: leader?.asset ?? null,
     topAgentReturnPct: leader ? leader.netReturnPct : null,
     topAgentQualityScore: leader ? leader.qualityScore : null,
     shareTitle: `Round #${proof.epochId} Settled · ${totalEpochPayoutHype} HYPE Paid · RADEMA`,
-    shareDescription: `Verified on-chain Merkle proof ${merkleRootShort} with ${proof.superDrawWinners.length} Jackpot winner${proof.superDrawWinners.length === 1 ? '' : 's'}${
-      leader ? ` · Top agent ${leader.id} (${formatSignedPct(leader.netReturnPct, 2)})` : ''
-    }.`,
+    shareDescription: `Verified on-chain Merkle proof ${merkleRootShort} with ${proof.superDrawWinners.length} Jackpot winner${proof.superDrawWinners.length === 1 ? '' : 's'}${leaderSuffix}.`,
   };
 }
 

@@ -4,8 +4,8 @@ import {
   DuplicateStrategyError,
   type ArenaState,
   type EpochProofSnapshot,
-  type PickemRecord,
   type StateRepository,
+  type StoredPickemRecord,
   type UserStrategyEntry,
   type WalletClaimRecord,
 } from './types';
@@ -43,9 +43,6 @@ CREATE TABLE IF NOT EXISTS radema_epoch_proofs (
   status TEXT NOT NULL DEFAULT 'FINALIZED'
 );
 
-ALTER TABLE radema_epoch_proofs
-  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'FINALIZED';
-
 CREATE TABLE IF NOT EXISTS radema_pickem_picks (
   spectator_id TEXT NOT NULL,
   epoch_id INTEGER NOT NULL,
@@ -68,7 +65,7 @@ interface PickemRow {
   created_at_ms: number | string;
 }
 
-function rowToPickemRecord(row: PickemRow): PickemRecord {
+function rowToPickemRecord(row: PickemRow): StoredPickemRecord {
   return {
     spectatorId: row.spectator_id,
     epochId: Number(row.epoch_id),
@@ -165,13 +162,24 @@ export class PostgresRepository implements StateRepository {
 
   private async ensureSchema(): Promise<void> {
     if (!this.initializedPromise) {
-      this.initializedPromise = this.pool
-        .query(INIT_DDL)
-        .then(() => undefined)
-        .catch((err: unknown) => {
-          this.initializedPromise = null;
-          throw err;
-        });
+      this.initializedPromise = (async () => {
+        await this.pool.query(INIT_DDL);
+        const colCheck = await this.pool.query(
+          `SELECT 1 FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'radema_epoch_proofs'
+             AND column_name = 'status'`,
+        );
+        if ((colCheck.rowCount ?? 0) === 0) {
+          await this.pool.query(
+            `ALTER TABLE radema_epoch_proofs
+             ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'FINALIZED'`,
+          );
+        }
+      })().catch((err: unknown) => {
+        this.initializedPromise = null;
+        throw err;
+      });
     }
     await this.initializedPromise;
   }
@@ -179,6 +187,12 @@ export class PostgresRepository implements StateRepository {
   async withTickLock<T>(fn: () => Promise<T>): Promise<T | null> {
     const client = await this.pool.connect();
     let locked = false;
+    let unlockFailed = false;
+    const onClientError = (err: Error) => {
+      unlockFailed = true;
+      console.error('[RADEMA] Postgres lock client error:', err);
+    };
+    client.on('error', onClientError);
     try {
       const res = await client.query<{ locked: boolean }>(
         'SELECT pg_try_advisory_lock($1) AS locked',
@@ -190,14 +204,14 @@ export class PostgresRepository implements StateRepository {
       }
       return await fn();
     } finally {
-      let unlockFailed = false;
-      if (locked) {
+      if (locked && !unlockFailed) {
         await client
           .query('SELECT pg_advisory_unlock($1)', [TICK_ADVISORY_LOCK_KEY])
           .catch(() => {
             unlockFailed = true;
           });
       }
+      client.off('error', onClientError);
       client.release(unlockFailed);
     }
   }
@@ -305,6 +319,24 @@ export class PostgresRepository implements StateRepository {
     };
   }
 
+  async getEpochProofsBatch(epochIds: number[]): Promise<EpochProofSnapshot[]> {
+    const uniqueIds = Array.from(
+      new Set(epochIds.filter((id) => Number.isInteger(id) && id > 0)),
+    );
+    if (uniqueIds.length === 0) return [];
+    await this.ensureSchema();
+    const res = await this.pool.query<{ payload: EpochProofSnapshot; status: string }>(
+      `SELECT payload, status FROM radema_epoch_proofs
+       WHERE epoch_id = ANY($1::int[]) AND status = 'FINALIZED'
+       ORDER BY epoch_id ASC`,
+      [uniqueIds],
+    );
+    return res.rows.map((row) => ({
+      ...row.payload,
+      status: (row.status as EpochProofSnapshot['status']) ?? row.payload.status ?? 'FINALIZED',
+    }));
+  }
+
   async listEpochIds(): Promise<number[]> {
     await this.ensureSchema();
     const res = await this.pool.query<{ epoch_id: number }>(
@@ -341,8 +373,8 @@ export class PostgresRepository implements StateRepository {
   }
 
   async savePickemPick(
-    record: PickemRecord,
-  ): Promise<{ created: boolean; record: PickemRecord }> {
+    record: StoredPickemRecord,
+  ): Promise<{ created: boolean; record: StoredPickemRecord }> {
     await this.ensureSchema();
     const spectatorId = record.spectatorId.trim().toLowerCase();
 
@@ -385,7 +417,7 @@ export class PostgresRepository implements StateRepository {
   async listPickemPicksBySpectator(
     spectatorId: string,
     limit = 50,
-  ): Promise<PickemRecord[]> {
+  ): Promise<StoredPickemRecord[]> {
     await this.ensureSchema();
     const normalizedSpectator = spectatorId.trim().toLowerCase();
     const safeLimit = Math.max(1, Math.min(2_000, Math.floor(limit)));
@@ -400,7 +432,7 @@ export class PostgresRepository implements StateRepository {
     return res.rows.map(rowToPickemRecord);
   }
 
-  async listRecentPickemPicks(limit = 5_000): Promise<PickemRecord[]> {
+  async listRecentPickemPicks(limit = 5_000): Promise<StoredPickemRecord[]> {
     await this.ensureSchema();
     const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
     const res = await this.pool.query<PickemRow>(
@@ -409,6 +441,27 @@ export class PostgresRepository implements StateRepository {
        ORDER BY epoch_id DESC, created_at_ms DESC
        LIMIT $1`,
       [safeLimit],
+    );
+    return res.rows.map(rowToPickemRecord);
+  }
+
+  async listPickemPicksForEpochs(
+    epochIds: number[],
+    limit = 5_000,
+  ): Promise<StoredPickemRecord[]> {
+    const uniqueIds = Array.from(
+      new Set(epochIds.filter((id) => Number.isInteger(id) && id > 0)),
+    );
+    if (uniqueIds.length === 0) return [];
+    await this.ensureSchema();
+    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
+    const res = await this.pool.query<PickemRow>(
+      `SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
+       FROM radema_pickem_picks
+       WHERE epoch_id = ANY($1::int[])
+       ORDER BY epoch_id DESC, created_at_ms DESC
+       LIMIT $2`,
+      [uniqueIds, safeLimit],
     );
     return res.rows.map(rowToPickemRecord);
   }

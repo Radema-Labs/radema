@@ -593,6 +593,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
         uint256 totalEpochPayout,
         bytes32 snapshotCid
     ) external {
+        if (!configLocked) revert NotConfigured();
         if (msg.sender != keeper) revert OnlyKeeper();
         if (epochId != lastFinalizedEpoch + 1) revert InvalidEpochSequence();
         if (block.timestamp < epochEndTime(epochId)) revert EpochNotEnded();
@@ -609,9 +610,10 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
                 revert InvalidEpochPayoutConfig();
             }
             if (totalEpochPayout > type(uint128).max) revert PayoutOverflow();
+            // Half-epoch cooldown self-heals clock drift and drains post-veto backlogs at 2x speed while bounding rogue bursts within OPTIMISTIC_CLAIM_DELAY.
             if (
                 lastFinalizedAt != 0 &&
-                uint256(nowTs) < uint256(lastFinalizedAt) + uint256(epochDuration)
+                uint256(nowTs) < uint256(lastFinalizedAt) + uint256(epochDuration) / 2
             ) {
                 revert PayoutCooldownActive();
             }

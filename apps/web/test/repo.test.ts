@@ -370,5 +370,23 @@ describe('StateRepository (JsonFileRepository & factory)', () => {
     expect(recentLimited).toHaveLength(2);
     expect(recentLimited[0]?.epochId).toBe(11);
     expect(recentLimited[1]?.createdAtMs).toBe(1_767_225_640_000);
+
+    // listPickemPicksForEpochs filters strictly to requested epoch IDs
+    const epoch10Only = await repo.listPickemPicksForEpochs([10]);
+    expect(epoch10Only).toHaveLength(3);
+    expect(epoch10Only.every((p) => p.epochId === 10)).toBe(true);
+    expect(await repo.listPickemPicksForEpochs([])).toEqual([]);
+  });
+
+  it('loads FINALIZED proofs in batch via getEpochProofsBatch while excluding PENDING proofs', async () => {
+    const repo = new JsonFileRepository(path.join(tempDir, 'batch-proofs.json'));
+
+    await repo.saveEpochProof({ ...makeEpochProof(1), status: 'FINALIZED' });
+    await repo.saveEpochProof({ ...makeEpochProof(2), status: 'PENDING' });
+    await repo.saveEpochProof({ ...makeEpochProof(3), status: 'FINALIZED' });
+
+    const batch = await repo.getEpochProofsBatch([3, 2, 1, 99]);
+    expect(batch.map((p) => p.epochId)).toEqual([1, 3]);
+    expect(await repo.getEpochProofsBatch([])).toEqual([]);
   });
 });

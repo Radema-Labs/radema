@@ -249,12 +249,16 @@ export interface EpochProofSnapshot {
 }
 
 export interface PickemRecord {
-  spectatorId: string;
+  spectatorId?: string;
   epochId: number;
   strategyId: string;
   strategyName: string;
   asset: AssetSymbol;
   createdAtMs: number;
+}
+
+export interface StoredPickemRecord extends PickemRecord {
+  spectatorId: string;
 }
 
 export class DuplicateStrategyError extends Error {
@@ -276,11 +280,13 @@ export interface StateRepository {
   getUserStrategies(epochId: number): Promise<UserStrategyEntry[]>;
   saveEpochProof(proof: EpochProofSnapshot): Promise<void>;
   getEpochProof(epochId: number): Promise<EpochProofSnapshot | null>;
+  getEpochProofsBatch(epochIds: number[]): Promise<EpochProofSnapshot[]>;
   listEpochIds(): Promise<number[]>;
   listEpochProofsForWallet(wallet: `0x${string}`): Promise<WalletClaimRecord[]>;
-  savePickemPick(record: PickemRecord): Promise<{ created: boolean; record: PickemRecord }>;
-  listPickemPicksBySpectator(spectatorId: string, limit?: number): Promise<PickemRecord[]>;
-  listRecentPickemPicks(limit?: number): Promise<PickemRecord[]>;
+  savePickemPick(record: StoredPickemRecord): Promise<{ created: boolean; record: StoredPickemRecord }>;
+  listPickemPicksBySpectator(spectatorId: string, limit?: number): Promise<StoredPickemRecord[]>;
+  listRecentPickemPicks(limit?: number): Promise<StoredPickemRecord[]>;
+  listPickemPicksForEpochs(epochIds: number[], limit?: number): Promise<StoredPickemRecord[]>;
   getPickemEpochCounts(epochId: number): Promise<Record<string, number>>;
   withTickLock?<T>(fn: () => Promise<T>): Promise<T | null>;
   isEphemeral(): boolean;

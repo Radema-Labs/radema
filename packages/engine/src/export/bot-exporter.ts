@@ -58,8 +58,9 @@ export function exportRunnableBot(
     throw new Error(`Invalid cooldownBars for bot export: ${String(genome.cooldownBars)}`);
   }
 
-  const { ast } = parseRademaDSL(genome.dsl);
-  const canonicalDSL = canonicalPrint(ast);
+  const parsed = parseRademaDSL(genome.dsl);
+  const canonicalDSL = canonicalPrint(parsed.ast);
+  const { ast } = parseRademaDSL(canonicalDSL);
   const requiredAssets = new Set<AssetSymbol>();
   collectReferencedAssets(ast, genome.asset, requiredAssets);
 
@@ -98,6 +99,8 @@ export const CANONICAL_DSL = ${JSON.stringify(canonicalDSL)};
 export const STOP_LOSS_BPS = ${stopLossBps};
 export const COOLDOWN_BARS = ${cooldownBars};
 export const COMMITMENT_HASH = ${JSON.stringify(commitLine)};
+
+import { pathToFileURL } from 'node:url';
 
 const HYPERLIQUID_INFO_URL = 'https://api.hyperliquid.xyz/info';
 const BAR_MS = 60_000;
@@ -148,6 +151,42 @@ function clamp(value: number, lo: number, hi: number): number {
   return value < lo ? lo : value > hi ? hi : value;
 }
 
+function sanitizeCandle(raw: {
+  t: number;
+  T: number;
+  o: string | number;
+  h: string | number;
+  l: string | number;
+  c: string | number;
+  v: string | number;
+}): Candle1m | null {
+  const t = Number(raw.t);
+  const T = Number(raw.T);
+  const c = Number(raw.c);
+  if (!Number.isFinite(t) || !Number.isFinite(T) || !Number.isFinite(c) || c <= 0) {
+    return null;
+  }
+  const oRaw = Number(raw.o);
+  const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
+  const hRaw = Number(raw.h);
+  const lRaw = Number(raw.l);
+  const hBase = Number.isFinite(hRaw) && hRaw > 0 ? hRaw : Math.max(o, c);
+  const lBase = Number.isFinite(lRaw) && lRaw > 0 ? lRaw : Math.min(o, c);
+  const h = Math.max(hBase, o, c);
+  const l = Math.min(lBase, o, c);
+  const vRaw = Number(raw.v);
+  const v = Number.isFinite(vRaw) && vRaw >= 0 ? vRaw : 0;
+  return { t, T, o, h, l, c, v };
+}
+
+function readDefaultPrevPos(): number {
+  const raw =
+    typeof process !== 'undefined' && process.env
+      ? Number(process.env.RADEMA_PREV_POS ?? '0')
+      : 0;
+  return Number.isFinite(raw) ? clamp(raw, -1, 1) : 0;
+}
+
 async function postHyperliquid<T>(payload: Record<string, unknown>): Promise<T> {
   const response = await fetch(HYPERLIQUID_INFO_URL, {
     method: 'POST',
@@ -179,27 +218,16 @@ async function fetchClosedSeries(coin: string, cutoffMs: number): Promise<AssetS
     }),
   ]);
 
-  // Drop unclosed forming bars (T >= cutoffMs) for strict causality
+  // Drop unclosed forming bars (T >= cutoffMs) and sanitize OHLCV parity with hypercore.ts
   const closedCandles: Candle1m[] = [];
   for (const row of rawCandles) {
-    if (row.T >= cutoffMs) {
+    if (!row || Number(row.T) >= cutoffMs) {
       continue;
     }
-    const o = Number(row.o);
-    const h = Number(row.h);
-    const l = Number(row.l);
-    const c = Number(row.c);
-    const v = Number(row.v);
-    if (
-      !Number.isFinite(o) ||
-      !Number.isFinite(h) ||
-      !Number.isFinite(l) ||
-      !Number.isFinite(c) ||
-      !Number.isFinite(v)
-    ) {
-      continue;
+    const clean = sanitizeCandle(row);
+    if (clean !== null) {
+      closedCandles.push(clean);
     }
-    closedCandles.push({ t: row.t, T: row.T, o, h, l, c, v });
   }
 
   if (closedCandles.length === 0) {
@@ -507,7 +535,7 @@ function evalAst(
   }
 }
 
-export async function runOnce(prevPos = 0): Promise<{
+export async function runOnce(prevPos = readDefaultPrevPos()): Promise<{
   asset: string;
   targetPosition: number;
   targetNotionalUsd: number;
@@ -567,7 +595,7 @@ const isDirectRun =
   Array.isArray(process.argv) &&
   typeof process.argv[1] === 'string' &&
   process.argv[1].length > 0 &&
-  import.meta.url.endsWith(process.argv[1].replace(/\\\\/g, '/'));
+  import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isDirectRun) {
   runOnce().catch((err: unknown) => {

@@ -187,6 +187,35 @@ describe('MAP-Elites Archive & Tier-1 Symbolic Mutator (map-elites.ts)', () => {
     expect(opsSeen.has('op_swap')).toBe(true);
     expect(opsSeen.has('regime_gate_wrap')).toBe(true);
   });
+
+  it('M2: keeps ntz at root when regime_gate_wrap mutates an ntz-wrapped parent (never 0.3 * ntz(...))', () => {
+    const ntzParent: StrategyGenome = {
+      id: 'NTZ-ROOT-1',
+      name: 'HYPE NTZ Root',
+      description: 'Parent with ntz at root',
+      asset: 'HYPE',
+      dsl: 'ntz(tanh(ret(6)), 0.15)',
+      stopLossBps: 200,
+      cooldownBars: 4,
+      origin: 'user',
+      generation: 1,
+      parentIds: [],
+    };
+
+    let sawRegimeGate = false;
+    for (let seed = 1; seed <= 120; seed += 1) {
+      const candidate = mutateSymbolic([ntzParent], seed);
+      if (candidate.mutationOp === 'regime_gate_wrap') {
+        sawRegimeGate = true;
+        const parsed = parseRademaDSL(candidate.genome.dsl);
+        expect(parsed.ast.kind).toBe('ntz');
+        expect(candidate.genome.dsl).not.toMatch(/0\.35?\s*\*\s*ntz\(/);
+        expect(parsed.nodes).toBeLessThanOrEqual(DSL_MAX_NODES);
+        expect(parsed.depth).toBeLessThanOrEqual(DSL_MAX_DEPTH);
+      }
+    }
+    expect(sawRegimeGate).toBe(true);
+  });
 });
 
 describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
@@ -332,6 +361,77 @@ describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
     expect(groqRes.origin).toBe('llm');
     expect(groqRes.genome.asset).toBe('ETH');
     expect(groqRes.genome.dsl).toBe('tanh(1.5 * pressure(8) - 0.4 * zscore(24))');
+  });
+
+  it('M5 & L1: rejects verbatim parent echoes from LLM and caps rationale to 240 characters', async () => {
+    const parent = GENESIS_GENOMES[0]!;
+    const echoFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      formula: parent.dsl,
+                      asset: parent.asset,
+                      stopLossBps: 200,
+                      cooldownBars: 4,
+                      rationale: 'Verbatim parent echo should be rejected.',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const echoRes = await mutateWithOptionalLLM({
+      parents: [parent],
+      seed: 201,
+      geminiApiKey: 'mock-gemini-key',
+      fetcher: echoFetch,
+    });
+    // Must reject echo and fall back to Tier-1 symbolic mutation
+    expect(echoRes.origin).toBe('symbolic');
+
+    const longRationale = 'R'.repeat(400);
+    const longRationaleFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      formula: 'tanh(-0.7 * funding_z(24) - 0.4 * vwap_z(18))',
+                      asset: 'HYPE',
+                      stopLossBps: 250,
+                      cooldownBars: 3,
+                      rationale: longRationale,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const cappedRes = await mutateWithOptionalLLM({
+      parents: [parent],
+      seed: 202,
+      geminiApiKey: 'mock-gemini-key',
+      fetcher: longRationaleFetch,
+    });
+    expect(cappedRes.origin).toBe('llm');
+    expect(cappedRes.rationale.length).toBe(240);
+    expect(cappedRes.genome.description.length).toBe(240);
   });
 });
 
@@ -666,6 +766,117 @@ describe('Runnable Hyperliquid bot.ts Exporter (bot-exporter.ts)', () => {
     } finally {
       globalThis.fetch = origFetch;
       console.log = origLog;
+    }
+  });
+
+  it('H3, H4 & L3: serializes canonical AST, uses pathToFileURL for isDirectRun, sanitizes corrupt candles, and defaults prevPos from RADEMA_PREV_POS', async () => {
+    const genome: StrategyGenome = {
+      id: 'USR-HARDEN-1',
+      name: 'Hardened Bot',
+      description: 'Tests canonical AST parity, candle sanitization, pathToFileURL, and RADEMA_PREV_POS',
+      asset: 'HYPE',
+      dsl: 'ntz(if_gt(1e-7, 0, 1, 0.6), 0.2)',
+      stopLossBps: 200,
+      cooldownBars: 4,
+      origin: 'user',
+      generation: 1,
+      parentIds: [],
+    };
+
+    const code = exportRunnableBot(genome);
+    expect(code).toContain("import { pathToFileURL } from 'node:url';");
+    expect(code).toContain('pathToFileURL(process.argv[1]).href');
+    expect(code).toContain('RADEMA_PREV_POS');
+    expect(code).toContain('CANONICAL_DSL = "ntz(if_gt(0, 0, 1, 0.6), 0.2)"');
+    expect(code).not.toContain('1e-7');
+
+    const js = ts.transpileModule(code, {
+      reportDiagnostics: true,
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        strict: true,
+      },
+    });
+    expect(js.diagnostics ?? []).toHaveLength(0);
+
+    const BAR_MS = 60_000;
+    const origFetch = globalThis.fetch;
+    const origLog = console.log;
+    const origEnv = process.env.RADEMA_PREV_POS;
+    console.log = () => {};
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        type?: string;
+        req?: { startTime: number; endTime: number };
+      };
+      if (body.type === 'candleSnapshot' && body.req) {
+        const { startTime, endTime } = body.req;
+        const lastClosedOpen = Math.floor(endTime / BAR_MS) * BAR_MS - BAR_MS;
+        const rows = [];
+        for (let tsBar = startTime; tsBar <= lastClosedOpen; tsBar += BAR_MS) {
+          if (tsBar === lastClosedOpen) {
+            // Corrupt close <= 0 must be rejected by sanitizeCandle; previous bar forward-fills
+            rows.push({
+              t: tsBar,
+              T: tsBar + BAR_MS - 1,
+              o: '25',
+              h: '26',
+              l: '24',
+              c: '0',
+              v: '-5',
+            });
+          } else {
+            // Inverted high/low and negative volume must be clamped cleanly
+            rows.push({
+              t: tsBar,
+              T: tsBar + BAR_MS - 1,
+              o: '0',
+              h: '10',
+              l: '50',
+              c: '25',
+              v: '-100',
+            });
+          }
+        }
+        return new Response(JSON.stringify(rows), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const dataUrl = `data:text/javascript;base64,${Buffer.from(js.outputText, 'utf8').toString('base64')}`;
+      const mod = (await import(dataUrl)) as {
+        runOnce: (prevPos?: number) => Promise<{
+          asset: string;
+          targetPosition: number;
+          targetNotionalUsd: number;
+          dryRun: boolean;
+        }>;
+      };
+
+      // With RADEMA_PREV_POS unset -> defaults to 0 -> if_gt(0, 0, 1, 0.6) evaluates to 0.6
+      delete process.env.RADEMA_PREV_POS;
+      const fresh = await mod.runOnce();
+      expect(fresh.targetPosition).toBeCloseTo(0.6, 9);
+
+      // With RADEMA_PREV_POS=0.5 (within delta=0.2 of 0.6) -> ntz holds 0.5!
+      process.env.RADEMA_PREV_POS = '0.5';
+      const held = await mod.runOnce();
+      expect(held.targetPosition).toBeCloseTo(0.5, 9);
+
+      // Non-finite RADEMA_PREV_POS falls back cleanly to 0 -> evaluates to 0.6
+      process.env.RADEMA_PREV_POS = 'not-a-number';
+      const invalidEnv = await mod.runOnce();
+      expect(invalidEnv.targetPosition).toBeCloseTo(0.6, 9);
+    } finally {
+      globalThis.fetch = origFetch;
+      console.log = origLog;
+      if (origEnv === undefined) {
+        delete process.env.RADEMA_PREV_POS;
+      } else {
+        process.env.RADEMA_PREV_POS = origEnv;
+      }
     }
   });
 });

@@ -115,7 +115,7 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     const priceRet = (currClose - prevClose) / Math.max(prevClose, PRICE_EPS);
     const grossRet = pos * priceRet;
 
-    // Step 4 (Exact Hourly Funding): never charged on k = 0 (entered at boundary open).
+    // Step 4 (Exact Hourly Funding): charged on held prevPos entering the HH:00:00 snapshot (never on k = 0).
     const barTs = candles[idx]!.t;
     const isHourBoundary = barTs % HOUR_MS === 0;
     let fundingRate = 0;
@@ -125,8 +125,8 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
         fundingRate = fundingRates[hourIdx]!;
       }
     }
-    const fundingCost = pos * fundingRate;
-    const fundingPnl = -fundingCost;
+    const fundingCost = prevPos * fundingRate;
+    const fundingPnl = fundingCost === 0 ? 0 : -fundingCost;
 
     // Step 5 (Net Return & Exact 3-Way Attribution: grossReturnPct - feeDragPct + fundingPnlPct === netReturnPct).
     const eqBefore = equity;
@@ -156,7 +156,7 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
         tradePeak = tradeEq;
       }
       if (slThreshold > 0 && tradePeak > 0 && 1 - tradeEq / tradePeak >= slThreshold) {
-        cooldownLeft = cooldownBars;
+        cooldownLeft = Math.max(1, cooldownBars);
         tradeEq = 1;
         tradePeak = 1;
         stopLossTriggers += 1;

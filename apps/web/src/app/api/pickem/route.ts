@@ -16,6 +16,7 @@ import {
   rankLivePublicStrategies,
   resolvePickemWindow,
   resolveSpectatorIdentity,
+  stripSpectatorId,
   type ActiveRoundPickSummary,
   type PickemApiResponse,
   type SpectatorIdentityKind,
@@ -79,8 +80,9 @@ async function buildPickemPayload(
 
   const rawActivePick =
     picks.find((item) => item.epochId === window.currentEpochId) ?? null;
-  const targetRoundPick =
+  const rawTargetPick =
     picks.find((item) => item.epochId === window.targetEpochId) ?? null;
+  const targetRoundPick = rawTargetPick ? stripSpectatorId(rawTargetPick) : null;
 
   let activeRoundPick: ActiveRoundPickSummary | null = null;
   if (rawActivePick) {
@@ -89,7 +91,7 @@ async function buildPickemPayload(
       (s) => s.genome.id === rawActivePick.strategyId,
     );
     activeRoundPick = {
-      ...rawActivePick,
+      ...stripSpectatorId(rawActivePick),
       liveRank: rankIdx >= 0 ? rankIdx + 1 : null,
       totalPublicBots: rankedPublic.length,
     };
@@ -291,7 +293,7 @@ export async function POST(request: NextRequest) {
       const mintLimit = checkRateLimit('pickem:anon-mint', ip, 3, 30 * 60_000);
       if (!mintLimit.allowed) {
         return NextResponse.json(
-          { error: 'Too many new anonymous Pick\'em sessions from this IP; try again next round' },
+          { error: "Too many new anonymous Pick'em sessions from this IP; try again next round" },
           {
             status: 429,
             headers: {
@@ -305,6 +307,27 @@ export async function POST(request: NextRequest) {
       spectatorId = minted.spectatorId;
       identityKind = 'anon';
       setCookieHeader = minted.cookieHeader;
+    } else if (identityKind === 'wallet') {
+      // Bound first-time wallet Pick'em identities per IP per 30m so throwaway zero-stake wallets cannot bypass anon limits.
+      const priorWalletPicks = await repo.listPickemPicksBySpectator(spectatorId, 1);
+      if (priorWalletPicks.length === 0) {
+        const walletLimit = checkRateLimit('pickem:wallet-new', ip, 3, 30 * 60_000);
+        if (!walletLimit.allowed) {
+          return NextResponse.json(
+            {
+              error:
+                "Too many new wallet Pick'em identities from this IP; try again next round",
+            },
+            {
+              status: 429,
+              headers: {
+                ...PRIVATE_NO_STORE,
+                'Retry-After': String(walletLimit.retryAfterSec),
+              },
+            },
+          );
+        }
+      }
     }
 
     const saved = await repo.savePickemPick({
@@ -321,7 +344,7 @@ export async function POST(request: NextRequest) {
         {
           error: 'You already locked a pick for this round',
           code: 'ALREADY_PICKED',
-          existingPick: saved.record,
+          existingPick: stripSpectatorId(saved.record),
         },
         { status: 409, headers: PRIVATE_NO_STORE },
       );

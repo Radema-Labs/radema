@@ -183,7 +183,8 @@ function tokenize(source: string): Token[] {
           start,
         );
       }
-      const value = parsed === 0 ? 0 : parsed;
+      const rounded = Math.round(parsed * 1e6) / 1e6;
+      const value = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
       tokens.push({
         kind: 'number',
         raw,
@@ -272,6 +273,11 @@ export function parseRademaDSL(source: string): ParseResult {
     throw new DslParseError('DSL source must be a string');
   }
 
+  if (source.length > DSL_MAX_BYTES) {
+    throw new DslParseError(
+      `DSL source exceeds maximum size of ${DSL_MAX_BYTES} bytes (got length ${source.length})`,
+    );
+  }
   const byteLength = TEXT_ENCODER.encode(source).byteLength;
   if (byteLength > DSL_MAX_BYTES) {
     throw new DslParseError(

@@ -814,30 +814,6 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   const previewReqIdRef = useRef(0);
   const compileReqIdRef = useRef(0);
 
-  const handleLoadPreset = (genomeId: string) => {
-    const preset = GENESIS_GENOMES.find((g) => g.id === genomeId);
-    if (!preset) return;
-    compileReqIdRef.current += 1;
-    previewReqIdRef.current += 1;
-    setIsCompiling(false);
-    setIsPreviewing(false);
-    const copy = PRESET_COPY[preset.id];
-    setDsl(preset.dsl);
-    setAsset(preset.asset);
-    onSelectAsset(preset.asset);
-    setStopLossBps(preset.stopLossBps);
-    setStopLossPctInput(formatPctInputFromBps(preset.stopLossBps));
-    setCooldownBars(preset.cooldownBars);
-    setCooldownMinInput(String(preset.cooldownBars));
-    setStrategyName(copy ? `${copy.title} Agent` : `${preset.name} Fork`);
-    setActivePresetId(preset.id);
-    setPreviewError(null);
-    setMutationResult(null);
-    if (cloneTemplate) {
-      onClearCloneTemplate();
-    }
-  };
-
   const handleInsertChip = (snippet: string) => {
     const el = textareaRef.current;
     if (!el) {
@@ -914,6 +890,39 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
       }
     },
     [asset, cooldownBars, dsl, liveParse.valid, pushToast, stopLossBps],
+  );
+
+  const handleLoadPreset = useCallback(
+    (genomeId: string) => {
+      const preset = GENESIS_GENOMES.find((g) => g.id === genomeId);
+      if (!preset) return;
+      compileReqIdRef.current += 1;
+      setIsCompiling(false);
+      const copy = PRESET_COPY[preset.id];
+      setDsl(preset.dsl);
+      setAsset(preset.asset);
+      onSelectAsset(preset.asset);
+      setStopLossBps(preset.stopLossBps);
+      setStopLossPctInput(formatPctInputFromBps(preset.stopLossBps));
+      setCooldownBars(preset.cooldownBars);
+      setCooldownMinInput(String(preset.cooldownBars));
+      setStrategyName(copy ? `${copy.title} Agent` : `${preset.name} Fork`);
+      setActivePresetId(preset.id);
+      setPreviewError(null);
+      setMutationResult(null);
+      setCompiledClauses([]);
+      setCompiledTier(null);
+      if (cloneTemplate) {
+        onClearCloneTemplate();
+      }
+      void handleRunPreview({
+        dsl: preset.dsl,
+        asset: preset.asset,
+        stopLossBps: preset.stopLossBps,
+        cooldownBars: preset.cooldownBars,
+      });
+    },
+    [cloneTemplate, handleRunPreview, onClearCloneTemplate, onSelectAsset],
   );
 
   const handleCompileThesis = useCallback(

@@ -5,6 +5,8 @@ import { runEngineTick, SettlementAbortError } from '@/lib/runtime/tick-service'
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+const PRIVATE_NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
+
 function isAuthorized(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) {
@@ -23,7 +25,10 @@ function isAuthorized(request: NextRequest): boolean {
 
 async function handleTick(request: NextRequest) {
   if (!isAuthorized(request)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Unauthorized' },
+      { status: 401, headers: PRIVATE_NO_STORE },
+    );
   }
 
   try {
@@ -40,17 +45,20 @@ async function handleTick(request: NextRequest) {
         mutated: result.mutated,
         settledEpochId: result.settledEpochId,
       },
-      { status: 200 },
+      { status: 200, headers: PRIVATE_NO_STORE },
     );
   } catch (err) {
     console.error('[RADEMA] /api/cron/tick failed:', err);
     if (err instanceof SettlementAbortError) {
       return NextResponse.json(
         { ok: false, error: 'Epoch settlement aborted due to upstream RPC failure' },
-        { status: 502 },
+        { status: 502, headers: PRIVATE_NO_STORE },
       );
     }
-    return NextResponse.json({ ok: false, error: 'Engine tick failed' }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: 'Engine tick failed' },
+      { status: 500, headers: PRIVATE_NO_STORE },
+    );
   }
 }
 

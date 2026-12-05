@@ -268,15 +268,16 @@ export function ArenaView({
   const rosterTabs: ReadonlyArray<{
     id: ArenaRosterTab;
     label: string;
+    mobileLabel: string;
     badge?: number;
   }> = [
-    { id: 'cards', label: 'Agent Cards' },
-    { id: 'users', label: 'User Agents', badge: userAgentCount },
-    { id: 'queue', label: 'Next Round', badge: queuedStrategies.length },
-    { id: 'hof', label: 'Hall of Fame' },
-    { id: 'table', label: 'Table' },
-    { id: 'tree', label: 'Evolution Tree' },
-    { id: 'grid', label: 'Strategy Grid' },
+    { id: 'cards', label: 'Agent Cards', mobileLabel: 'Agents' },
+    { id: 'users', label: 'User Agents', mobileLabel: 'Users', badge: userAgentCount },
+    { id: 'queue', label: 'Next Round', mobileLabel: 'Queue', badge: queuedStrategies.length },
+    { id: 'hof', label: 'Hall of Fame', mobileLabel: 'Hall of Fame' },
+    { id: 'table', label: 'Table', mobileLabel: 'Table' },
+    { id: 'tree', label: 'Evolution Tree', mobileLabel: 'Tree' },
+    { id: 'grid', label: 'Strategy Grid', mobileLabel: 'Grid' },
   ];
 
   const myActiveMetrics = myActiveAgent ? metricsById[myActiveAgent.item.genome.id] : undefined;
@@ -403,7 +404,7 @@ export function ArenaView({
             <div
               role="tablist"
               aria-label="Arena Roster Views"
-              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#050608]/85 p-1"
+              className="flex w-full flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.07] bg-[#050608]/85 p-1.5 sm:inline-flex sm:w-auto sm:gap-1 sm:p-1"
             >
               {rosterTabs.map((tab) => {
                 const isActive = rosterTab === tab.id;
@@ -414,7 +415,7 @@ export function ArenaView({
                     aria-selected={isActive}
                     type="button"
                     onClick={() => onSelectRosterTab(tab.id)}
-                    className={`relative flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-1.5 font-display text-xs font-medium transition-colors focus:outline-none ${
+                    className={`relative flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-display text-xs font-medium whitespace-nowrap transition-colors focus:outline-none sm:gap-2 sm:px-3.5 ${
                       isActive ? 'text-[#F5F2EB]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                     }`}
                   >
@@ -425,7 +426,8 @@ export function ArenaView({
                         className="absolute inset-0 rounded-lg border border-[#F5A623]/40 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/[0.08] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)]"
                       />
                     )}
-                    <span className="relative z-10">{tab.label}</span>
+                    <span className="relative z-10 sm:hidden">{tab.mobileLabel}</span>
+                    <span className="relative z-10 hidden sm:inline">{tab.label}</span>
                     {tab.badge !== undefined && (
                       <span
                         className={`relative z-10 rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${

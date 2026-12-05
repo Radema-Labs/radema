@@ -104,7 +104,7 @@ describe('Plain-English Thesis -> Agent Compiler (thesis-compiler.ts)', () => {
       expect(compiled.name.length).toBeGreaterThan(2);
       expect(compiled.clauses.length).toBeGreaterThanOrEqual(1);
       expect(compiled.stopLossBps).toBeGreaterThanOrEqual(50);
-      expect(compiled.stopLossBps).toBeLessThanOrEqual(1500);
+      expect(compiled.stopLossBps).toBeLessThanOrEqual(1000);
       expect(compiled.cooldownBars).toBeGreaterThanOrEqual(0);
       expect(compiled.cooldownBars).toBeLessThanOrEqual(24);
 
@@ -162,6 +162,22 @@ describe('Plain-English Thesis -> Agent Compiler (thesis-compiler.ts)', () => {
     expect(() =>
       compileThesisDeterministic({ thesis: 'a'.repeat(THESIS_MAX_CHARS + 1) }),
     ).toThrow(/maximum length/i);
+
+    // M1: Non-stop-loss bps mentions must NOT hijack stopLossBps, and stopLossBps is capped at 1000
+    const fundingBpsRes = compileThesisDeterministic({
+      thesis: 'Fade HYPE funding above 5 bps',
+    });
+    expect(fundingBpsRes.stopLossBps).toBe(200);
+
+    const cappedPctRes = compileThesisDeterministic({
+      thesis: 'Fade HYPE funding with 15% stop loss',
+    });
+    expect(cappedPctRes.stopLossBps).toBe(1000);
+
+    const cappedBpsRes = compileThesisDeterministic({
+      thesis: 'Fade HYPE funding with sl=1500 bps',
+    });
+    expect(cappedBpsRes.stopLossBps).toBe(1000);
   });
 
   it('supports optional Tier 2 LLM compilation and falls back cleanly on invalid DSL or HTTP failure', async () => {
@@ -224,6 +240,52 @@ describe('Plain-English Thesis -> Agent Compiler (thesis-compiler.ts)', () => {
     expect(fallbackRes.tier).toBe('deterministic');
     expect(fallbackRes.dsl).toContain('funding_z(24)');
     expect(fallbackRes.dsl).toContain('ntz(');
+
+    // M1: LLM stopLossBps is capped at 1000 and unparseable clauses[].dslFragment are sanitized/dropped
+    const dirtyClausesFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      name: 'HYPE Clean Clauses',
+                      asset: 'HYPE',
+                      formula: 'tanh(-0.8 * funding_z(24))',
+                      stopLossBps: 1500,
+                      cooldownBars: 4,
+                      rationale: 'Fades funding extremes.',
+                      clauses: [
+                        {
+                          label: 'Injected Clause',
+                          dslFragment: 'eval(process.env)',
+                          explanation: 'Should be stripped or replaced.',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+    const sanitizedRes = await compileThesisToStrategy({
+      thesis: 'Fade HYPE funding extremes',
+      geminiApiKey: 'test-gemini-key',
+      fetcher: dirtyClausesFetch,
+    });
+    expect(sanitizedRes.tier).toBe('llm');
+    expect(sanitizedRes.stopLossBps).toBe(1000);
+    expect(sanitizedRes.clauses.length).toBeGreaterThanOrEqual(1);
+    for (const clause of sanitizedRes.clauses) {
+      expect(clause.dslFragment).not.toContain('eval(');
+      expect(() => parseRademaDSL(clause.dslFragment)).not.toThrow();
+    }
   });
 });
 
@@ -359,5 +421,81 @@ describe('Pre-Commit Quant Diagnostics (diagnostics.ts)', () => {
     });
     expect(fragileDiag.robustness.passedCount).toBe(0);
     expect(fragileDiag.robustness.grade).toBe('FRAGILE');
+  });
+
+  it('H5 & M4: scores contrarian negative correlation as 100% ORIGINAL, tail-aligns peers, and slices newest 360 rolling rounds', () => {
+    const evalBars = 420; // > 360 bars: newest 360 bars start at index 60
+    const bundle = makePreviewBundle(evalBars);
+    const ctx = createFeatureContext(bundle);
+
+    const baseGenome: StrategyGenome = {
+      id: 'PUB-BASE-1',
+      name: 'Public Momentum Peer',
+      description: 'Public peer for contrarian originality test',
+      asset: 'HYPE',
+      dsl: 'tanh(25 * ret(6))',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      origin: 'genesis',
+      generation: 0,
+      parentIds: [],
+    };
+    const baseSim = evaluateStrategy({
+      ast: parseRademaDSL(baseGenome.dsl).ast,
+      asset: baseGenome.asset,
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+      featureContext: ctx,
+    });
+
+    // Contrarian opposite strategy (rho ~ -1 against baseSim)
+    const contrarianGenome: StrategyGenome = {
+      ...baseGenome,
+      id: 'USER-CONTRARIAN',
+      name: 'Contrarian User',
+      origin: 'user',
+      dsl: 'tanh(-25 * ret(6))',
+    };
+    const contrarianSim = {
+      ...baseSim,
+      returns: baseSim.returns.map((r) => -r),
+    };
+
+    const diag = runStrategyDiagnostics({
+      genome: contrarianGenome,
+      simulation: contrarianSim,
+      bundle,
+      publicPeers: [{ genome: baseGenome, simulation: baseSim }],
+      featureContext: ctx,
+    });
+
+    // H5: Contrarian negative correlation must NOT be penalized as CROWDED
+    expect(diag.originality.maxAbsCorr).toBe(0);
+    expect(diag.originality.originalityPct).toBe(100);
+    expect(diag.originality.crowdingLevel).toBe('ORIGINAL');
+    expect(diag.originality.mostSimilarId).toBeNull();
+
+    // M4: With 420 bars, rolling rounds must slice newest 360 bars [60..420)
+    expect(diag.rollingRounds.totalRounds).toBe(12);
+    expect(diag.rollingRounds.rounds[0]!.startTs).toBe(contrarianSim.timestamps[60]);
+    expect(diag.rollingRounds.rounds[11]!.endTs).toBe(contrarianSim.timestamps[419]);
+
+    // H5: Tail-alignment when peer has shorter return history (newest 120 bars match exactly)
+    const shortPeerSim = {
+      ...baseSim,
+      returns: baseSim.returns.slice(evalBars - 120),
+      timestamps: baseSim.timestamps.slice(evalBars - 120),
+    };
+    const tailMatchDiag = runStrategyDiagnostics({
+      genome: { ...baseGenome, id: 'USER-TAIL', origin: 'user' },
+      simulation: baseSim,
+      bundle,
+      publicPeers: [{ genome: baseGenome, simulation: shortPeerSim }],
+      featureContext: ctx,
+    });
+    expect(tailMatchDiag.originality.maxAbsCorr).toBeCloseTo(1, 6);
+    expect(tailMatchDiag.originality.crowdingLevel).toBe('CROWDED');
   });
 });

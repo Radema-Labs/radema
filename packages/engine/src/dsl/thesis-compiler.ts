@@ -16,6 +16,8 @@ import { canonicalPrint } from './printer.js';
 export const THESIS_MAX_CHARS = 400;
 
 const LLM_TIMEOUT_MS = 8_000;
+const STOP_LOSS_MIN_BPS = 50;
+const STOP_LOSS_MAX_BPS = 1000;
 const ASSET_SET: ReadonlySet<string> = new Set(ASSETS);
 const TEXT_ENCODER = new TextEncoder();
 
@@ -149,24 +151,24 @@ function resolveAssets(
 
 function extractStopLossBps(thesis: string): number {
   const pctMatch =
-    /(\d+(?:\.\d+)?)\s*%\s*(?:stop(?:\s*-?\s*loss)?|sl)\b|\b(?:stop(?:\s*-?\s*loss)?|sl)\s*(?:at|of|:)?\s*(\d+(?:\.\d+)?)\s*%/i.exec(
+    /(\d+(?:\.\d+)?)\s*%\s*(?:stop(?:\s*-?\s*loss)?|sl)\b|\b(?:stop(?:\s*-?\s*loss)?|sl)\s*(?:at|of|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i.exec(
       thesis,
     );
   if (pctMatch) {
     const num = Number(pctMatch[1] ?? pctMatch[2]);
     if (Number.isFinite(num)) {
-      return clampInt(num * 100, 200, 50, 1500);
+      return clampInt(num * 100, 200, STOP_LOSS_MIN_BPS, STOP_LOSS_MAX_BPS);
     }
   }
 
   const bpsMatch =
-    /(\d+)\s*bps\s*(?:stop(?:\s*-?\s*loss)?|sl)?\b|\b(?:stop(?:\s*-?\s*loss)?|sl)\s*(?:at|of|:)?\s*(\d+)\s*bps\b/i.exec(
+    /(?:stop(?:\s*-?\s*loss)?|sl)\s*(?:at|of|=|:)?\s*(\d+)\s*bps\b|\b(\d+)\s*bps\s*(?:stop(?:\s*-?\s*loss)?|sl)\b/i.exec(
       thesis,
     );
   if (bpsMatch) {
     const num = Number(bpsMatch[1] ?? bpsMatch[2]);
     if (Number.isFinite(num)) {
-      return clampInt(num, 200, 50, 1500);
+      return clampInt(num, 200, STOP_LOSS_MIN_BPS, STOP_LOSS_MAX_BPS);
     }
   }
 
@@ -525,7 +527,7 @@ function buildThesisPrompt(thesis: string, defaultAsset: AssetSymbol): string {
     'Allowed operators: +, -, *, /, tanh(x), abs(x), sign(x), min(a, b), max(a, b), clip(x, lo, hi), if_gt(a, b, then, else), ntz(x, delta) where delta is numeric literal 0.01..0.50.',
     `Strict limits: AST depth <= ${DSL_MAX_DEPTH}, AST nodes <= ${DSL_MAX_NODES}, max ${DSL_MAX_BYTES} bytes.`,
     `User thesis: ${thesis}`,
-    'Return ONLY strict JSON with keys: name (concise English, max 40 chars), asset, formula, stopLossBps (50..1500), cooldownBars (0..24), rationale (concise English), clauses (array of {label, dslFragment, explanation}).',
+    `Return ONLY strict JSON with keys: name (concise English, max 40 chars), asset, formula, stopLossBps (${STOP_LOSS_MIN_BPS}..${STOP_LOSS_MAX_BPS}), cooldownBars (0..24), rationale (concise English), clauses (array of {label, dslFragment, explanation}).`,
   ].join('\n');
 }
 
@@ -631,7 +633,12 @@ function parseLlmThesisResponse(
     typeof parsed.name === 'string' && parsed.name.trim().length > 0
       ? parsed.name.trim().slice(0, 40)
       : fallback.name;
-  const stopLossBps = clampInt(parsed.stopLossBps, fallback.stopLossBps, 50, 1500);
+  const stopLossBps = clampInt(
+    parsed.stopLossBps,
+    fallback.stopLossBps,
+    STOP_LOSS_MIN_BPS,
+    STOP_LOSS_MAX_BPS,
+  );
   const cooldownBars = clampInt(parsed.cooldownBars, fallback.cooldownBars, 0, 24);
   const rationale =
     typeof parsed.rationale === 'string' && parsed.rationale.trim().length > 0
@@ -649,10 +656,16 @@ function parseLlmThesisResponse(
         typeof (item as Record<string, unknown>).explanation === 'string'
       ) {
         const rec = item as Record<string, string>;
+        const label = rec.label!.trim().slice(0, 60);
+        const explanation = rec.explanation!.trim().slice(0, 200);
+        const canonicalFragment = tryCanonicalParse(rec.dslFragment!.trim());
+        if (label.length === 0 || explanation.length === 0 || canonicalFragment === null) {
+          continue;
+        }
         clauses.push({
-          label: rec.label!.trim().slice(0, 60),
-          dslFragment: rec.dslFragment!.trim().slice(0, 160),
-          explanation: rec.explanation!.trim().slice(0, 200),
+          label,
+          dslFragment: canonicalFragment,
+          explanation,
         });
       }
     }

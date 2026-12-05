@@ -196,7 +196,7 @@ export function AgentBentoGrid({
             const liveRetPct = live ? live.liveReturnPct : strategy.simulation.netReturnPct;
             const liveUsdPnl = live ? live.liveDollarPnl : (liveRetPct / 100) * 10_000;
             const liveEq = live ? live.liveEquity : 1 + liveRetPct / 100;
-            const isPositive = liveRetPct >= 0;
+            const isPositive = unitMode === 'usd' ? liveUsdPnl >= 0 : liveRetPct >= 0;
 
             const hasAnchor = Boolean(live?.hasLiveAnchor);
             const livePos = live?.livePosition ?? 0;
@@ -218,20 +218,16 @@ export function AgentBentoGrid({
               statusPillClass = 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]';
             }
 
-            const pnlColorClass =
-              live?.flash === 'up'
-                ? 'text-[#2EE59D]'
-                : live?.flash === 'down'
-                  ? 'text-[#F43F5E]'
-                  : isPositive
-                    ? 'text-[#2EE59D]'
-                    : 'text-[#F43F5E]';
+            // Keep positive PnL strictly Surgical Emerald even on intra-tick pullbacks
+            const pnlColorClass = isPositive ? 'text-[#2EE59D]' : 'text-[#FF4D6D]';
 
             const flashBgClass =
               live?.flash === 'up'
-                ? 'bg-[#10B981]/10'
+                ? 'bg-[#2EE59D]/10'
                 : live?.flash === 'down'
-                  ? 'bg-[#F43F5E]/10'
+                  ? isPositive
+                    ? 'bg-white/[0.06]'
+                    : 'bg-[#FF4D6D]/10'
                   : '';
 
             const bio = getAgentPlainBio(strategy);

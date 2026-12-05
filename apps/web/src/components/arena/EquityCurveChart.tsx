@@ -84,14 +84,14 @@ interface PlottedSeries {
 const CHART_W = 860;
 const CHART_H = 312;
 const PAD_L = 62;
-const PAD_R = 178;
+const PAD_R = 182;
 const PAD_T = 22;
 const PAD_B = 28;
 const PLOT_W = CHART_W - PAD_L - PAD_R;
 const PLOT_H = CHART_H - PAD_T - PAD_B;
-const PILL_W = 152;
+const PILL_W = 156;
 const PILL_H = 24;
-const PILL_MIN_GAP = 30;
+const PILL_MIN_GAP = 32;
 const MAX_PLOTTED_AGENTS = 4;
 
 /**
@@ -112,14 +112,15 @@ export function resolveCalloutYPositions(
   const fallbackY = (safeMinY + safeMaxY) / 2;
 
   const sorted = [...targets]
-    .map((item) => {
+    .map((item, idx) => {
       const rawY = Number.isFinite(item.targetY) ? item.targetY : fallbackY;
       return {
         id: item.id,
+        order: idx,
         y: Math.max(safeMinY, Math.min(safeMaxY, rawY)),
       };
     })
-    .sort((a, b) => a.y - b.y || a.id.localeCompare(b.id));
+    .sort((a, b) => a.y - b.y || a.order - b.order);
 
   // Forward push pass
   for (let i = 1; i < sorted.length; i += 1) {
@@ -745,7 +746,7 @@ export function EquityCurveChart({
                     const pillX = PAD_L + PLOT_W + 22;
                     const pillY = pillCenterY - PILL_H / 2;
                     const valueStr = formatPillValue(series.livePct, unitMode);
-                    const reservedValueWidth = Math.ceil(valueStr.length * 6.5) + 12;
+                    const reservedValueWidth = Math.ceil(valueStr.length * 7.2) + 14;
                     const labelClipW = Math.max(36, PILL_W - 26 - reservedValueWidth);
                     return (
                       <clipPath key={`clip-${series.id}`} id={`radema-pill-label-clip-${idx}`}>
@@ -898,7 +899,7 @@ export function EquityCurveChart({
                   const isHighlighted = hasHighlight && highlightedGenomeId === series.id;
                   const dimmed = hasHighlight && !isHighlighted;
                   const valueStr = formatPillValue(series.livePct, unitMode);
-                  const valueColor = series.livePct >= 0 ? '#2EE59D' : '#F43F5E';
+                  const valueColor = series.livePct >= 0 ? '#2EE59D' : '#FF4D6D';
 
                   return (
                     <g

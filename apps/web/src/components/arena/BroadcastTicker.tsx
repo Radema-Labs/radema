@@ -190,7 +190,7 @@ export function BroadcastTicker({
           setIsHovered(false);
           onHighlightGenome(null);
         }}
-        className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[#F5A623]/55 bg-gradient-to-r from-[#F5A623]/16 via-[#0B0D12]/95 to-[#F5A623]/10 px-3.5 py-2 shadow-[0_0_28px_-10px_rgba(245,166,35,0.55)]"
+        className="flex min-h-[44px] items-center justify-between gap-2 overflow-hidden rounded-xl border border-[#F5A623]/55 bg-gradient-to-r from-[#F5A623]/16 via-[#0B0D12]/95 to-[#F5A623]/10 px-3 py-2 shadow-[0_0_28px_-10px_rgba(245,166,35,0.55)] sm:gap-3 sm:px-3.5"
       >
         <button
           type="button"
@@ -198,7 +198,7 @@ export function BroadcastTicker({
             onHighlightGenome(overtakeAlert.strategyId);
             onInspectStrategy(overtakeAlert.strategyId);
           }}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left sm:gap-2.5"
         >
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#F5A623]/60 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#FFD166]">
             <Crown className="h-3 w-3 text-[#FFD166]" />
@@ -234,10 +234,10 @@ export function BroadcastTicker({
         setIsHovered(false);
         onHighlightGenome(null);
       }}
-      className="radema-card flex min-h-[44px] items-center justify-between gap-3 rounded-xl px-3.5 py-2"
+      className="radema-card flex min-h-[44px] items-center justify-between gap-2 overflow-hidden rounded-xl px-2.5 py-2 sm:gap-3 sm:px-3.5"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#050608]/85 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#FFD166]">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden sm:gap-2.5">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.09] bg-[#050608]/85 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166] sm:gap-1.5 sm:px-2 sm:text-[10px]">
           <Radio
             className={`h-3 w-3 text-[#F5A623] ${prefersReducedMotion ? '' : 'animate-pulse'}`}
           />
@@ -257,35 +257,39 @@ export function BroadcastTicker({
                 onInspectStrategy(activeEvent.strategyId);
               }
             }}
-            className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
+            className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left sm:gap-2 ${
               activeEvent.strategyId ? 'cursor-pointer hover:opacity-95' : 'cursor-default'
             }`}
           >
             {activeEvent.strategyId && (
-              <AgentSigil strategyId={activeEvent.strategyId} size={20} />
+              <span className="hidden shrink-0 sm:inline-flex">
+                <AgentSigil strategyId={activeEvent.strategyId} size={20} />
+              </span>
             )}
             <span
-              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wide ${
+              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide sm:text-[9.5px] ${
                 getTickerBadge(activeEvent.type).className
               }`}
             >
               {getTickerBadge(activeEvent.type).label}
             </span>
-            <span className="shrink-0 font-display text-xs font-semibold text-[#F5F2EB]">
-              {activeEvent.strategyName}
-            </span>
-            <span className="truncate font-mono text-[11px] text-[#9FA8BE]">
-              {activeEvent.detail}
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-display text-xs font-semibold text-[#F5F2EB]">
+                {activeEvent.strategyName}
+              </span>{' '}
+              <span className="font-mono text-[11px] text-[#9FA8BE]">
+                {activeEvent.detail}
+              </span>
             </span>
           </motion.button>
         ) : (
-          <span className="truncate font-mono text-[11px] text-[#8F98AD]">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#8F98AD]">
             Monitoring live HyperCore 1m candles and autonomous protocol agent executions.
           </span>
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {activeEvent && mounted && (
           <span className="hidden font-mono text-[10px] tabular-nums text-[#8F98AD] sm:inline">
             {formatRelativeTime(activeEvent.timestampMs, nowMs)}

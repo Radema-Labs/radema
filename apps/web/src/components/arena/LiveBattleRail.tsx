@@ -148,10 +148,15 @@ export function LiveBattleRail({
     return items;
   }, [liveRankedIds, metricsById, strategies, strategyById]);
 
-  const tabs: ReadonlyArray<{ id: BattleRailTab; label: string; count?: number }> = [
-    { id: 'tape', label: 'Live Tape', count: battleEvents.length },
-    { id: 'positions', label: 'Positions', count: openPositions.length },
-    { id: 'signals', label: 'AI Signals' },
+  const tabs: ReadonlyArray<{
+    id: BattleRailTab;
+    label: string;
+    shortLabel: string;
+    count?: number;
+  }> = [
+    { id: 'tape', label: 'Live Tape', shortLabel: 'Tape', count: battleEvents.length },
+    { id: 'positions', label: 'Positions', shortLabel: 'Open', count: openPositions.length },
+    { id: 'signals', label: 'AI Signals', shortLabel: 'Signals' },
   ];
 
   return (
@@ -174,7 +179,7 @@ export function LiveBattleRail({
               aria-selected={isActive}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`relative flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 font-display text-xs font-medium transition-colors focus:outline-none ${
+              className={`relative flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 font-display text-[11px] font-medium whitespace-nowrap transition-colors focus:outline-none xl:gap-1.5 xl:px-2 xl:text-xs ${
                 isActive ? 'text-[#F5F2EB]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
               }`}
             >
@@ -185,10 +190,15 @@ export function LiveBattleRail({
                   className="absolute inset-0 rounded-lg border border-[#F5A623]/40 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/[0.08] shadow-[inset_0_1px_0_rgba(255,209,102,0.22)]"
                 />
               )}
-              <span className="relative z-10 truncate">{tab.label}</span>
+              <span className="relative z-10 whitespace-nowrap sm:hidden lg:inline xl:hidden">
+                {tab.shortLabel}
+              </span>
+              <span className="relative z-10 hidden whitespace-nowrap sm:inline lg:hidden xl:inline">
+                {tab.label}
+              </span>
               {tab.count !== undefined && (
                 <span
-                  className={`relative z-10 rounded-full px-1.5 py-0.25 font-mono text-[9.5px] tabular-nums ${
+                  className={`relative z-10 shrink-0 rounded-full px-1.5 py-0.25 font-mono text-[9.5px] tabular-nums ${
                     isActive
                       ? 'bg-[#F5A623]/25 text-[#FFD166]'
                       : 'bg-white/[0.06] text-[#8F98AD]'
@@ -336,7 +346,10 @@ export function LiveBattleRail({
                 {openPositions.map(({ strategy, metrics }) => {
                   const isLong = metrics.livePosition > 0;
                   const isHighlighted = highlightedGenomeId === strategy.genome.id;
-                  const isPosProfit = metrics.unrealizedDollar >= 0;
+                  const isPosProfit =
+                    unitMode === 'usd'
+                      ? metrics.unrealizedDollar >= 0
+                      : metrics.unrealizedPct >= 0;
                   const stopBuf = metrics.stopBufferPct ?? 100;
                   const stopBarColor =
                     stopBuf <= 20
@@ -344,14 +357,7 @@ export function LiveBattleRail({
                       : stopBuf <= 45
                         ? 'bg-[#F5A623]'
                         : 'bg-[#10B981]';
-                  const flashClass =
-                    metrics.flash === 'up'
-                      ? 'text-[#2EE59D]'
-                      : metrics.flash === 'down'
-                        ? 'text-[#F43F5E]'
-                        : isPosProfit
-                          ? 'text-[#2EE59D]'
-                          : 'text-[#F43F5E]';
+                  const pnlToneClass = isPosProfit ? 'text-[#2EE59D]' : 'text-[#FF4D6D]';
 
                   return (
                     <div
@@ -399,7 +405,7 @@ export function LiveBattleRail({
                         </div>
 
                         <div className="shrink-0 text-right font-mono tabular-nums">
-                          <div className={`text-xs font-semibold transition-colors ${flashClass}`}>
+                          <div className={`text-xs font-semibold transition-colors ${pnlToneClass}`}>
                             {unitMode === 'usd'
                               ? formatSignedUsd(metrics.unrealizedDollar, 2)
                               : formatSignedPct(metrics.unrealizedPct, 2)}

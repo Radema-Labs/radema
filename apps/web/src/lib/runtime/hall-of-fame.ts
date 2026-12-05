@@ -4,8 +4,8 @@ import { truncateAddress } from '@/lib/format';
 import type {
   EpochProofSnapshot,
   EpochProofStrategy,
-  PickemRecord,
   StateRepository,
+  StoredPickemRecord,
 } from '@/lib/repo/types';
 import { rankPublicProofStrategies } from '@/lib/runtime/pickem';
 
@@ -14,7 +14,6 @@ export const MAX_HOF_ROWS = 15;
 export const HOF_CACHE_TTL_MS = 30_000;
 
 const MAX_PICKEM_PROOF_EPOCHS = 96;
-const PROOF_BATCH_SIZE = 12;
 
 export interface HallOfFameAgentEntry {
   rank: number;
@@ -103,12 +102,15 @@ interface CacheEntry {
 }
 
 let hofCache = new WeakMap<StateRepository, CacheEntry>();
+let pendingHofPromises = new WeakMap<StateRepository, Promise<HallOfFameAggregate>>();
 
 export function resetHallOfFameCacheForTesting(repo?: StateRepository): void {
   if (repo) {
     hofCache.delete(repo);
+    pendingHofPromises.delete(repo);
   } else {
     hofCache = new WeakMap<StateRepository, CacheEntry>();
+    pendingHofPromises = new WeakMap<StateRepository, Promise<HallOfFameAggregate>>();
   }
 }
 
@@ -152,33 +154,15 @@ function rankAllProofStrategies(
   });
 }
 
-async function loadFinalizedProofsInBatches(
-  repo: Pick<StateRepository, 'getEpochProof'>,
-  epochIds: readonly number[],
-): Promise<EpochProofSnapshot[]> {
-  const results: EpochProofSnapshot[] = [];
-  for (let i = 0; i < epochIds.length; i += PROOF_BATCH_SIZE) {
-    const slice = epochIds.slice(i, i + PROOF_BATCH_SIZE);
-    const loaded = await Promise.all(slice.map((id) => repo.getEpochProof(id)));
-    for (const proof of loaded) {
-      if (proof && (proof.status ?? 'FINALIZED') !== 'PENDING') {
-        results.push(proof);
-      }
-    }
-  }
-  return results;
-}
-
 export async function buildHallOfFameAggregate(
   repo: Pick<
     StateRepository,
-    'listEpochIds' | 'getEpochProof' | 'listRecentPickemPicks' | 'getArenaState'
+    'listEpochIds' | 'getEpochProofsBatch' | 'listPickemPicksForEpochs' | 'getArenaState'
   >,
   nowMs = Date.now(),
 ): Promise<HallOfFameAggregate> {
-  const [allEpochIds, picks, arenaState] = await Promise.all([
+  const [allEpochIds, arenaState] = await Promise.all([
     repo.listEpochIds(),
-    repo.listRecentPickemPicks(5_000),
     repo.getArenaState().catch(() => null),
   ]);
 
@@ -188,7 +172,21 @@ export async function buildHallOfFameAggregate(
   const allEpochIdSet = new Set(sortedEpochIdsDesc);
 
   const agentEpochIds = sortedEpochIdsDesc.slice(0, MAX_HOF_EPOCHS);
-  const agentFinalizedProofs = await loadFinalizedProofsInBatches(repo, agentEpochIds);
+  // Restrict Pick'em queries strictly to FINALIZED epochs so Sybil floods into active/next rounds never wipe topPredictors.
+  const pickemEpochIds = sortedEpochIdsDesc.slice(0, MAX_PICKEM_PROOF_EPOCHS);
+
+  const [picks, rawAgentProofs] = await Promise.all([
+    pickemEpochIds.length > 0
+      ? repo.listPickemPicksForEpochs(pickemEpochIds, 5_000)
+      : Promise.resolve<StoredPickemRecord[]>([]),
+    agentEpochIds.length > 0
+      ? repo.getEpochProofsBatch(agentEpochIds)
+      : Promise.resolve<EpochProofSnapshot[]>([]),
+  ]);
+
+  const agentFinalizedProofs = rawAgentProofs.filter(
+    (proof) => (proof.status ?? 'FINALIZED') !== 'PENDING',
+  );
 
   const finalizedProofByEpoch = new Map<number, EpochProofSnapshot>();
   for (const proof of agentFinalizedProofs) {
@@ -317,9 +315,11 @@ export async function buildHallOfFameAggregate(
       .sort((a, b) => b - a)
       .slice(0, remainingProofBudget);
     if (extraEpochIds.length > 0) {
-      const extraProofs = await loadFinalizedProofsInBatches(repo, extraEpochIds);
+      const extraProofs = await repo.getEpochProofsBatch(extraEpochIds);
       for (const proof of extraProofs) {
-        finalizedProofByEpoch.set(proof.epochId, proof);
+        if ((proof.status ?? 'FINALIZED') !== 'PENDING') {
+          finalizedProofByEpoch.set(proof.epochId, proof);
+        }
       }
     }
   }
@@ -331,7 +331,7 @@ export async function buildHallOfFameAggregate(
     publicRankedByEpoch.set(epochId, rankPublicProofStrategies(proof.strategies));
   }
 
-  const picksBySpectator = new Map<string, PickemRecord[]>();
+  const picksBySpectator = new Map<string, StoredPickemRecord[]>();
   for (const pick of picks) {
     if (!publicRankedByEpoch.has(pick.epochId)) continue;
     const normalizedId = pick.spectatorId.trim().toLowerCase();
@@ -470,10 +470,24 @@ export async function getHallOfFame(
     return projectHallOfFameForCaller(cached.aggregate, callerSpectatorId);
   }
 
-  const aggregate = await buildHallOfFameAggregate(repo, nowMs);
-  hofCache.set(repo, {
-    aggregate,
-    expiresAtMs: nowMs + HOF_CACHE_TTL_MS,
-  });
+  let pending = pendingHofPromises.get(repo);
+  if (!pending) {
+    pending = buildHallOfFameAggregate(repo, nowMs)
+      .then((aggregate) => {
+        hofCache.set(repo, {
+          aggregate,
+          expiresAtMs: nowMs + HOF_CACHE_TTL_MS,
+        });
+        return aggregate;
+      })
+      .finally(() => {
+        if (pendingHofPromises.get(repo) === pending) {
+          pendingHofPromises.delete(repo);
+        }
+      });
+    pendingHofPromises.set(repo, pending);
+  }
+
+  const aggregate = await pending;
   return projectHallOfFameForCaller(aggregate, callerSpectatorId);
 }

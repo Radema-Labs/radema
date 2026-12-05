@@ -157,15 +157,10 @@ export function TopPodium({
           const creator = formatAgentCreator(item);
           const pnlPct = live ? live.liveReturnPct : item.simulation.netReturnPct;
           const pnlUsd = live ? live.liveDollarPnl : (pnlPct / 100) * 10_000;
+          const isPositive = unitMode === 'usd' ? pnlUsd >= 0 : pnlPct >= 0;
 
-          const pnlTone =
-            live?.flash === 'up'
-              ? 'text-[#2EE59D]'
-              : live?.flash === 'down'
-                ? 'text-[#F43F5E]'
-                : pnlPct >= 0
-                  ? 'text-[#2EE59D]'
-                  : 'text-[#F43F5E]';
+          // Keep positive PnL strictly Surgical Emerald even on minor intra-tick pullbacks
+          const pnlTone = isPositive ? 'text-[#2EE59D]' : 'text-[#FF4D6D]';
 
           return (
             <motion.button

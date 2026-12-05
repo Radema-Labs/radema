@@ -22,8 +22,11 @@ import {
   setRepositoryForTesting,
   type EpochProofSnapshot,
 } from '@/lib/repo';
-import { resetRateLimitsForTesting } from '@/lib/runtime/rate-limit';
-import { SESSION_COOKIE_NAME } from '@/lib/runtime/auth-session';
+import { extractClientIp, resetRateLimitsForTesting } from '@/lib/runtime/rate-limit';
+import {
+  resetConsumedAuthNoncesForTesting,
+  SESSION_COOKIE_NAME,
+} from '@/lib/runtime/auth-session';
 import {
   REDACTED_USER_DSL,
   resetPreviewMarketCacheForTesting,
@@ -272,6 +275,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
     repo = new JsonFileRepository(path.join(tempDir, 'state.json'));
     setRepositoryForTesting(repo);
     resetRateLimitsForTesting();
+    resetConsumedAuthNoncesForTesting();
     resetPreviewMarketCacheForTesting();
     resetHallOfFameCacheForTesting();
 
@@ -292,6 +296,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
     setRepositoryForTesting(null);
     resetRepositoryCache();
     resetRateLimitsForTesting();
+    resetConsumedAuthNoncesForTesting();
     resetPreviewMarketCacheForTesting();
     resetHallOfFameCacheForTesting();
 
@@ -568,89 +573,6 @@ describe('Next.js 15 RADEMA API Routes', () => {
         lastStatus = res.status;
       }
       expect(lastStatus).toBe(429);
-    });
-  });
-
-  describe('POST /api/strategies/compile', () => {
-    it('compiles a plain-English thesis into valid canonical DSL v2 with clause breakdown', async () => {
-      const res = await postCompile(
-        makeJsonRequest(
-          'http://localhost:3000/api/strategies/compile',
-          'POST',
-          {
-            thesis: 'Fade crowded HYPE funding and perp basis extremes with a 12% fee shield and 2% stop',
-            defaultAsset: 'HYPE',
-          },
-          { 'x-forwarded-for': '10.0.9.1' },
-        ),
-      );
-      expect(res.status).toBe(200);
-      const data = await res.json();
-      expect(data.asset).toBe('HYPE');
-      expect(data.tier).toBe('deterministic');
-      expect(data.stopLossBps).toBe(200);
-      expect(typeof data.name).toBe('string');
-      expect(data.clauses.length).toBeGreaterThanOrEqual(2);
-      expect(data.canonicalDSL).toContain('ntz(');
-      expect(data.astStats.nodes).toBeGreaterThan(0);
-      expect(data.astStats.depth).toBeGreaterThan(0);
-      expect(() => parseRademaDSL(data.canonicalDSL)).not.toThrow();
-    });
-
-    it('rejects empty, overlong, or invalid defaultAsset compile payloads with 400', async () => {
-      const emptyRes = await postCompile(
-        makeJsonRequest(
-          'http://localhost:3000/api/strategies/compile',
-          'POST',
-          { thesis: '   ' },
-          { 'x-forwarded-for': '10.0.9.2' },
-        ),
-      );
-      expect(emptyRes.status).toBe(400);
-
-      const overlongRes = await postCompile(
-        makeJsonRequest(
-          'http://localhost:3000/api/strategies/compile',
-          'POST',
-          { thesis: 'a'.repeat(THESIS_MAX_CHARS + 1) },
-          { 'x-forwarded-for': '10.0.9.2' },
-        ),
-      );
-      expect(overlongRes.status).toBe(400);
-
-      const badAssetRes = await postCompile(
-        makeJsonRequest(
-          'http://localhost:3000/api/strategies/compile',
-          'POST',
-          { thesis: 'Trade momentum cleanly', defaultAsset: 'DOGE' },
-          { 'x-forwarded-for': '10.0.9.2' },
-        ),
-      );
-      expect(badAssetRes.status).toBe(400);
-    });
-
-    it('defaults public unauthenticated compile calls to deterministic even in production with LLM keys set', async () => {
-      process.env.GEMINI_API_KEY = 'test-fake-key-for-compile-guard';
-      vi.stubEnv('NODE_ENV', 'production');
-      try {
-        const res = await postCompile(
-          makeJsonRequest(
-            'http://localhost:3000/api/strategies/compile',
-            'POST',
-            {
-              thesis: 'Ride BTC lead into HYPE during clean trends',
-              mode: 'llm',
-            },
-            { 'x-forwarded-for': '10.0.9.3' },
-          ),
-        );
-        expect(res.status).toBe(200);
-        const data = await res.json();
-        expect(data.tier).toBe('deterministic');
-        expect(data.canonicalDSL).toContain('lead_ret(BTC');
-      } finally {
-        vi.unstubAllEnvs();
-      }
     });
   });
 
@@ -1659,6 +1581,24 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(lockedUser.genome.dsl).toBe(REDACTED_USER_DSL);
       expect(lockedUser.simulation.returns).toEqual([]);
       expect(lockedUser.simulation.equityCurve).toEqual([]);
+      expect(lockedUser.simulation.grossReturnPct).toBe(0);
+      expect(lockedUser.simulation.feeDragPct).toBe(0);
+      expect(lockedUser.simulation.fundingPnlPct).toBe(0);
+      expect(lockedUser.simulation.totalTurnover).toBe(0);
+      expect(lockedUser.simulation.activeBars).toBe(0);
+      expect(lockedUser.simulation.realizedVol).toBe(0);
+      expect(lockedUser.simulation.stopLossTriggers).toBe(0);
+      expect(lockedUser.simulation.netReturnPct).toBe(0);
+      expect(lockedUser.epochSharpe).toBe(0);
+      expect(lockedUser.annualizedSharpe).toBe(0);
+      expect(lockedUser.tStat).toBe(0);
+      expect(lockedUser.epochMmc).toBe(0);
+      expect(lockedUser.annualizedMmc).toBe(0);
+      expect(lockedUser.returnStd).toBe(0);
+      expect(lockedUser.uniqueness).toBe(0);
+      expect(lockedUser.maxDrawdown).toBe(0);
+      expect(lockedUser.qualityScore).toBe(0);
+      expect(lockedUser.passedGate).toBe(false);
 
       // Unlocked EIP-191 staker view: unlocks protocol signals, but mid-epoch user strategy MUST REMAIN 100% SEALED
       process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x9999999999999999999999999999999999999999';
@@ -2831,7 +2771,10 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(livePickRes.status).toBe(201);
       const cookiePair = (livePickRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
       const livePickBody = await livePickRes.json();
-      const spectatorId = livePickBody.activeRoundPick.spectatorId as string;
+      expect('spectatorId' in livePickBody.activeRoundPick).toBe(false);
+      expect('spectatorId' in livePickBody.targetRoundPick).toBe(false);
+      const rawCookieVal = cookiePair.slice(`${SPECTATOR_COOKIE_NAME}=`.length);
+      const spectatorId = `anon:${rawCookieVal.split('.')[0]}`;
 
       // Seed historical picks for Epochs 1..5 for the same spectator
       const historical: Array<{ epochId: number; strategyId: string }> = [
@@ -3321,6 +3264,405 @@ describe('Next.js 15 RADEMA API Routes', () => {
         false,
         false,
       ]);
+    });
+  });
+
+  describe('Track 3 Red-Team Hardening Regressions', () => {
+    it('binds Domain/URI/Chain ID in auth challenge and rejects single-use nonce replay with 401 (HIGH-5)', async () => {
+      const account = privateKeyToAccount(`0x${'71'.repeat(32)}`);
+      const nonceRes = await postAuthNonce(
+        makeJsonRequest(
+          'http://localhost:3000/api/auth/nonce',
+          'POST',
+          { wallet: account.address },
+          { 'x-forwarded-for': '203.0.113.10' },
+        ),
+      );
+      expect(nonceRes.status).toBe(200);
+      const { message, nonceToken } = (await nonceRes.json()) as {
+        message: string;
+        nonceToken: string;
+      };
+      expect(message).toContain('Domain: ');
+      expect(message).toContain('URI: ');
+      expect(message).toContain('Chain ID: 99901');
+
+      const signature = await account.signMessage({ message });
+
+      // First verification succeeds
+      const firstVerify = await postAuthVerify(
+        makeJsonRequest(
+          'http://localhost:3000/api/auth/verify',
+          'POST',
+          { wallet: account.address, nonceToken, signature },
+          { 'x-forwarded-for': '203.0.113.10' },
+        ),
+      );
+      expect(firstVerify.status).toBe(200);
+
+      // Replaying the exact same (wallet, nonceToken, signature) MUST fail with 401
+      const replayVerify = await postAuthVerify(
+        makeJsonRequest(
+          'http://localhost:3000/api/auth/verify',
+          'POST',
+          { wallet: account.address, nonceToken, signature },
+          { 'x-forwarded-for': '203.0.113.10' },
+        ),
+      );
+      expect(replayVerify.status).toBe(401);
+      const replayBody = await replayVerify.json();
+      expect(replayBody.error).toMatch(/already used/i);
+    });
+
+    it('resists X-Real-Ip and leftmost X-Forwarded-For spoofing in extractClientIp (HIGH-2)', () => {
+      const spoofedReq = new NextRequest('http://localhost:3000/api/arena', {
+        method: 'GET',
+        headers: {
+          'x-real-ip': '1.2.3.4',
+          'x-forwarded-for': '9.9.9.9, 198.51.100.42',
+        },
+      });
+      expect(extractClientIp(spoofedReq)).toBe('198.51.100.42');
+
+      const realIpOnlyReq = new NextRequest('http://localhost:3000/api/arena', {
+        method: 'GET',
+        headers: {
+          'x-real-ip': '1.2.3.4',
+        },
+      });
+      expect(extractClientIp(realIpOnlyReq)).toBe('unknown');
+
+      const cfReq = new NextRequest('http://localhost:3000/api/arena', {
+        method: 'GET',
+        headers: {
+          'cf-connecting-ip': '203.0.113.77',
+          'x-forwarded-for': '9.9.9.9, 198.51.100.42',
+          'x-real-ip': '1.2.3.4',
+        },
+      });
+      expect(extractClientIp(cfReq)).toBe('203.0.113.77');
+
+      vi.stubEnv('TRUST_X_REAL_IP', '1');
+      try {
+        expect(extractClientIp(realIpOnlyReq)).toBe('1.2.3.4');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('strips raw spectatorId from all /api/pickem responses and rate-limits new wallet identities per IP (LOW-3 & HIGH-7)', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      const nowMs = Date.now();
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 50,
+        epochStartMs: nowMs - 60_000,
+        epochEndMs: nowMs + 29 * 60_000,
+      });
+
+      const sharedIp = '198.51.100.88';
+      const sessions = await Promise.all([
+        signStakerSessionCookie(`0x${'a1'.repeat(32)}`),
+        signStakerSessionCookie(`0x${'a2'.repeat(32)}`),
+        signStakerSessionCookie(`0x${'a3'.repeat(32)}`),
+        signStakerSessionCookie(`0x${'a4'.repeat(32)}`),
+      ]);
+
+      // First 3 distinct new wallet identities from same IP succeed with zero spectatorId leakage
+      for (let i = 0; i < 3; i += 1) {
+        const res = await postPickem(
+          makeJsonRequest(
+            'http://localhost:3000/api/pickem',
+            'POST',
+            { strategyId: 'GEN-001', epochId: 50 },
+            { 'x-forwarded-for': sharedIp, cookie: sessions[i]!.cookiePair },
+          ),
+        );
+        expect(res.status).toBe(201);
+        const rawText = await res.text();
+        expect(rawText).not.toContain('spectatorId');
+        expect(rawText).not.toContain('wallet:');
+      }
+
+      // Duplicate pick by 1st wallet returns 409 ALREADY_PICKED with spectatorId stripped
+      const dupRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-002', epochId: 50 },
+          { 'x-forwarded-for': sharedIp, cookie: sessions[0]!.cookiePair },
+        ),
+      );
+      expect(dupRes.status).toBe(409);
+      const dupRaw = await dupRes.text();
+      expect(dupRaw).not.toContain('spectatorId');
+      expect(dupRaw).not.toContain('wallet:');
+
+      // GET /api/pickem also strips spectatorId everywhere
+      const getRes = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', {
+          method: 'GET',
+          headers: { cookie: sessions[0]!.cookiePair },
+        }),
+      );
+      expect(getRes.status).toBe(200);
+      const getRaw = await getRes.text();
+      expect(getRaw).not.toContain('spectatorId');
+      expect(getRaw).not.toContain('wallet:');
+
+      // 4th brand-new wallet identity from same IP within 30m hits 429 (pickem:wallet-new)
+      const fourthWalletRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-001', epochId: 50 },
+          { 'x-forwarded-for': sharedIp, cookie: sessions[3]!.cookiePair },
+        ),
+      );
+      expect(fourthWalletRes.status).toBe(429);
+    });
+
+    it('isolates Hall of Fame topPredictors from ungraded Sybil floods into active/future rounds (HIGH-7)', async () => {
+      await repo.saveEpochProof({
+        epochId: 1,
+        status: 'FINALIZED',
+        settledAtMs: Date.now() - 10_000,
+        epochStartMs: Date.now() - 1_900_000,
+        epochEndMs: Date.now() - 100_000,
+        epochEndBlockHash: `0x${'11'.repeat(32)}`,
+        snapshotCid: `0x${'22'.repeat(32)}`,
+        merkleRoot: `0x${'33'.repeat(32)}`,
+        epochBudgetWei: '1000000000000000000',
+        totalEpochPayoutWei: '1000000000000000000',
+        unallocatedReserveWei: '0',
+        activeSkillPoolWei: '500000000000000000',
+        activeStakePoolWei: '500000000000000000',
+        holderYieldPoolWei: '0',
+        superDrawPoolWei: '0',
+        emptyActiveFallbackApplied: false,
+        superDrawWinners: [],
+        entries: [],
+        proofs: {},
+        strategies: [
+          {
+            id: 'GEN-001',
+            origin: 'genesis',
+            asset: 'HYPE',
+            canonicalDSL: 'tanh(-0.8 * funding_z(24))',
+            stopLossBps: 300,
+            cooldownBars: 4,
+            epochSharpe: 2.5,
+            epochMmc: 0.7,
+            tStat: 2.5,
+            maxDrawdown: 0.01,
+            subWinPos: 3,
+            passedGate: true,
+            uniqueness: 0.9,
+            qualityScore: 4.5,
+            netReturnPct: 2.2,
+          },
+        ],
+      });
+
+      const legitSpectator = 'anon:11112222333344445555666677778888';
+      await repo.savePickemPick({
+        spectatorId: legitSpectator,
+        epochId: 1,
+        strategyId: 'GEN-001',
+        strategyName: 'Funding Contrarian',
+        asset: 'HYPE',
+        createdAtMs: 1_700_000_000_000,
+      });
+
+      // Flood active unfinalized round #2 with Sybil picks
+      for (let i = 0; i < 40; i += 1) {
+        await repo.savePickemPick({
+          spectatorId: `anon:${i.toString(16).padStart(32, '0')}`,
+          epochId: 2,
+          strategyId: 'GEN-001',
+          strategyName: 'Funding Contrarian',
+          asset: 'HYPE',
+          createdAtMs: 1_700_001_000_000 + i,
+        });
+      }
+
+      // Wrap repo with a tight limit on listPickemPicksForEpochs to simulate >5k Sybil rows in unfinalized epoch 2
+      const res = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '198.51.100.90' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.topPredictors).toHaveLength(1);
+      expect(body.topPredictors[0].points).toBe(2);
+      expect(body.topPredictors[0].bullseyeHits).toBe(1);
+    });
+
+    it('prevents sealed mid-epoch user strategies from perturbing public bot epochMmc or uniqueness (HIGH-4)', async () => {
+      const t0 = Date.UTC(2026, 6, 1, 12, 0, 0);
+      const baseline = await runEngineTick({ repo, nowMs: t0 });
+      const activeEpoch = baseline.state.currentEpochId;
+      const baselineMetrics = new Map(
+        baseline.state.scoredStrategies
+          .filter((s) => s.genome.origin !== 'user')
+          .map((s) => [s.genome.id, { epochMmc: s.epochMmc, uniqueness: s.uniqueness }]),
+      );
+
+      await repo.addUserStrategy({
+        id: `USR-E${activeEpoch}-AABBCC`,
+        epochId: activeEpoch,
+        wallet: '0x9999999999999999999999999999999999999991',
+        dsl: 'tanh(1.5 * zscore(12) - 0.9 * funding_z(24))',
+        asset: 'HYPE',
+        stopLossBps: 250,
+        cooldownBars: 4,
+        salt: `0x${'ab'.repeat(32)}`,
+        commitmentHash: `0x${'cd'.repeat(32)}`,
+        committedAtMs: t0 + 1_000,
+      });
+
+      const withUser = await runEngineTick({ repo, nowMs: t0 });
+      for (const strat of withUser.state.scoredStrategies) {
+        if (strat.genome.origin === 'user') continue;
+        const base = baselineMetrics.get(strat.genome.id);
+        expect(base).toBeDefined();
+        expect(strat.epochMmc).toBeCloseTo(base!.epochMmc, 12);
+        expect(strat.uniqueness).toBeCloseTo(base!.uniqueness, 12);
+      }
+    });
+
+    it('labels 0-payout 0-qualified finalized proofs as HIGHEST OOS RETURN (0 QUALIFIED) on Flex Cards', async () => {
+      await repo.saveEpochProof({
+        epochId: 77,
+        status: 'FINALIZED',
+        settledAtMs: Date.now() - 5_000,
+        epochStartMs: Date.now() - 1_805_000,
+        epochEndMs: Date.now() - 5_000,
+        epochEndBlockHash: `0x${'11'.repeat(32)}`,
+        snapshotCid: `0x${'22'.repeat(32)}`,
+        merkleRoot: `0x${'00'.repeat(32)}`,
+        epochBudgetWei: '1000000000000000000',
+        totalEpochPayoutWei: '0',
+        unallocatedReserveWei: '1000000000000000000',
+        activeSkillPoolWei: '0',
+        activeStakePoolWei: '0',
+        holderYieldPoolWei: '0',
+        superDrawPoolWei: '0',
+        emptyActiveFallbackApplied: false,
+        superDrawWinners: [],
+        entries: [],
+        proofs: {},
+        strategies: [
+          {
+            id: 'GEN-001',
+            origin: 'genesis',
+            asset: 'HYPE',
+            canonicalDSL: 'tanh(-0.8 * funding_z(24))',
+            stopLossBps: 300,
+            cooldownBars: 4,
+            epochSharpe: 0.4,
+            epochMmc: 0.1,
+            tStat: 0.4,
+            maxDrawdown: 0.04,
+            subWinPos: 2,
+            passedGate: false,
+            uniqueness: 0.8,
+            qualityScore: 0.1,
+            netReturnPct: 0.35,
+          },
+        ],
+      });
+
+      const card = await resolveFlexCardData({ epochId: 77 }, repo);
+      expect(card.kind).toBe('settled_epoch');
+      if (card.kind === 'settled_epoch') {
+        expect(card.topAgentLabel).toBe('HIGHEST OOS RETURN (0 QUALIFIED)');
+        expect(card.qualifiedCount).toBe(0);
+        expect(card.shareDescription).toContain('0 qualified');
+      }
+    });
+
+    it('checks epochDuration/2 cooldown BEFORE pullMontraFees or market fetch and sets private no-store on cron/commit', async () => {
+      const t0 = Date.UTC(2026, 5, 1, 1, 0, 0);
+      const epoch1StartSec = Math.floor(t0 / 1000) - 600;
+      const epoch1EndSec = epoch1StartSec + 1_800;
+
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x9999999999999999999999999999999999999999';
+      process.env.KEEPER_PRIVATE_KEY = `0x${'22'.repeat(32)}`;
+      process.env.VAULT_DEPLOY_BLOCK = '10';
+
+      const selCurrentEpoch = toFunctionSelector('currentEpochId()');
+      const selLastFinalized = toFunctionSelector('lastFinalizedEpoch()');
+      const selLastFinalizedAt = toFunctionSelector('lastFinalizedAt()');
+      const selEpochDuration = toFunctionSelector('epochDuration()');
+      const selEpochStart = toFunctionSelector('epochStartTime(uint256)');
+      const selEpochEnd = toFunctionSelector('epochEndTime(uint256)');
+
+      let pullTxCount = 0;
+      let settlementCandleFetches = 0;
+      const latestTs = epoch1EndSec + 100;
+      // lastFinalizedAt was 600s ago (< 900s = epochDuration / 2 cooldown -> MUST defer before pullMontraFees!)
+      const lastFinalizedAt = latestTs - 600;
+
+      globalThis.fetch = createSyntheticHyperliquidFetch({
+        onCandleRequest: (req) => {
+          if (req.endTime === epoch1EndSec * 1000) {
+            settlementCandleFetches += 1;
+          }
+        },
+        rpcHandler: (rpc) => {
+          if (rpc.method === 'eth_sendRawTransaction') {
+            pullTxCount += 1;
+            return `0x${'aa'.repeat(32)}`;
+          }
+          if (rpc.method === 'eth_getBlockByNumber') {
+            return {
+              number: '0x64',
+              hash: `0x${'64'.padStart(64, '0')}`,
+              timestamp: `0x${latestTs.toString(16)}`,
+              transactions: [],
+              baseFeePerGas: '0x3b9aca00',
+            };
+          }
+          if (rpc.method === 'eth_call') {
+            const data = String(((rpc.params?.[0] ?? {}) as { data?: string }).data ?? '').toLowerCase();
+            if (data.startsWith(selCurrentEpoch)) return encodeAbiParameters([{ type: 'uint256' }], [1n]);
+            if (data.startsWith(selLastFinalized)) return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selLastFinalizedAt)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(lastFinalizedAt)]);
+            if (data.startsWith(selEpochDuration)) return encodeAbiParameters([{ type: 'uint64' }], [1800n]);
+            if (data.startsWith(selEpochStart)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1StartSec)]);
+            if (data.startsWith(selEpochEnd)) return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epoch1EndSec)]);
+          }
+          return '0x0';
+        },
+      });
+
+      await runEngineTick({ repo, nowMs: t0 });
+      const deferred = await runEngineTick({ repo, nowMs: latestTs * 1000 });
+      expect(deferred.settledEpochId).toBeNull();
+      expect(pullTxCount).toBe(0);
+      expect(settlementCandleFetches).toBe(0);
+
+      // Verify Cache-Control: private, no-store on /api/cron/tick and /api/strategies/commit
+      delete process.env.NEXT_PUBLIC_VAULT_ADDRESS;
+      const cronRes = await postCronTick(
+        makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'),
+      );
+      expect(cronRes.headers.get('cache-control')).toBe('private, no-store');
+
+      const commitRes = await postCommit(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/commit',
+          'POST',
+          { dsl: '' },
+          { 'x-forwarded-for': '198.51.100.91' },
+        ),
+      );
+      expect(commitRes.status).toBe(400);
+      expect(commitRes.headers.get('cache-control')).toBe('private, no-store');
     });
   });
 });

@@ -1,12 +1,63 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { getAddress, isAddress, type Address } from 'viem';
+import { getActiveChain } from '@/lib/chains';
 
 export const SESSION_COOKIE_NAME = 'radema_staker_session';
 export const SESSION_TTL_SEC = 6 * 60 * 60; // 6 hours (21600s)
 export const NONCE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 const DEV_FALLBACK_SECRET = 'radema-local-dev-auth-session-secret-v1';
+const MAX_CONSUMED_NONCES = 10_000;
+const consumedNonces = new Map<string, number>();
+
+function resolveAuthOrigin(): { domain: string; uri: string } {
+  const raw = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return { domain: parsed.host, uri: parsed.origin };
+      }
+    } catch {
+      // Fall through to canonical default domain/origin.
+    }
+  }
+  return { domain: 'radema.xyz', uri: 'https://radema.xyz' };
+}
+
+function pruneConsumedNonces(nowMs: number): void {
+  for (const [key, exp] of consumedNonces) {
+    if (exp <= nowMs) {
+      consumedNonces.delete(key);
+    }
+  }
+  while (consumedNonces.size >= MAX_CONSUMED_NONCES) {
+    const oldestKey = consumedNonces.keys().next().value;
+    if (oldestKey === undefined) break;
+    consumedNonces.delete(oldestKey);
+  }
+}
+
+export function consumeAuthNonce(
+  nonce: string,
+  expiresAtMs: number,
+  nowMs = Date.now(),
+): boolean {
+  const existingExp = consumedNonces.get(nonce);
+  if (existingExp !== undefined && existingExp > nowMs) {
+    return false;
+  }
+  if (consumedNonces.size >= MAX_CONSUMED_NONCES) {
+    pruneConsumedNonces(nowMs);
+  }
+  consumedNonces.set(nonce, expiresAtMs);
+  return true;
+}
+
+export function resetConsumedAuthNoncesForTesting(): void {
+  consumedNonces.clear();
+}
 
 function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
@@ -52,11 +103,21 @@ export function buildChallengeMessage(params: {
   wallet: Address;
   nonce: string;
   expiresAtMs: number;
+  domain?: string;
+  uri?: string;
+  chainId?: number;
 }): string {
   const checksumWallet = getAddress(params.wallet);
   const expiresIso = new Date(params.expiresAtMs).toISOString();
+  const origin = resolveAuthOrigin();
+  const domain = params.domain ?? origin.domain;
+  const uri = params.uri ?? origin.uri;
+  const chainId = params.chainId ?? getActiveChain().id;
   return [
     'RADEMA Staker Verification',
+    `Domain: ${domain}`,
+    `URI: ${uri}`,
+    `Chain ID: ${chainId}`,
     `Wallet: ${checksumWallet}`,
     `Nonce: ${params.nonce}`,
     `Expires: ${expiresIso}`,
@@ -99,7 +160,9 @@ export function verifyAuthChallengeToken(
   nonceToken: string,
   wallet: Address,
   nowMs = Date.now(),
-): { ok: true; message: string; wallet: Address } | { ok: false; error: string } {
+):
+  | { ok: true; message: string; wallet: Address; nonce: string; expiresAtMs: number }
+  | { ok: false; error: string } {
   let secret: string;
   try {
     secret = resolveSessionSecret();
@@ -154,7 +217,13 @@ export function verifyAuthChallengeToken(
     expiresAtMs: parsed.exp,
   });
 
-  return { ok: true, message, wallet: normalizedWallet };
+  return {
+    ok: true,
+    message,
+    wallet: normalizedWallet,
+    nonce: parsed.n,
+    expiresAtMs: parsed.exp,
+  };
 }
 
 export function createSessionToken(wallet: Address, nowMs = Date.now()): string {

@@ -47,6 +47,26 @@ const LINE_RULES = [
     regex: /PRIVATE_KEY\s*=\s*['"]?0x[a-fA-F0-9]{64}/,
   },
   {
+    id: "private-key-literal",
+    regex: /['"]?privateKey['"]?\s*[:=]\s*['"]0x[a-fA-F0-9]{64}['"]/,
+  },
+  {
+    id: "auth-session-secret",
+    regex: /(?:^|[\s"'`])AUTH_SESSION_SECRET\s*[:=]\s*['"]?(?!<|\$|change[-_]?me|your[-_]|placeholder|example|test[-_]|dummy|radema-local-dev)[A-Za-z0-9+/=_-]{24,}['"]?/,
+  },
+  {
+    id: "cron-secret",
+    regex: /(?:^|[\s"'`])CRON_SECRET\s*[:=]\s*['"]?(?!<|\$|change[-_]?me|your[-_]|placeholder|example|test[-_]|dummy|super-secret-cron-token)[A-Za-z0-9+/=_-]{24,}['"]?/,
+  },
+  {
+    id: "pem-private-key",
+    regex: /-----BEGIN(?: [A-Z0-9]+)? PRIVATE KEY-----/,
+  },
+  {
+    id: "github-token",
+    regex: /\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
+  },
+  {
     id: "postgres-credentials",
     regex: /postgres(?:ql)?:\/\/(?!user:pass@|USER:PASS@|postgres:postgres@|\.\.\.)[^:\s"'`<>]+:[^@\s"'`<>]+@/,
   },

@@ -14,19 +14,6 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
-function isPrivateOrLocalIp(ip: string): boolean {
-  return (
-    ip === '127.0.0.1' ||
-    ip === '::1' ||
-    ip.startsWith('10.') ||
-    ip.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ||
-    ip.startsWith('fc') ||
-    ip.startsWith('fd') ||
-    ip.startsWith('fe80:')
-  );
-}
-
 export function extractClientIp(request: NextRequest): string {
   if (process.env.VERCEL === '1') {
     const vercelForwarded = request.headers.get('x-vercel-forwarded-for');
@@ -36,8 +23,8 @@ export function extractClientIp(request: NextRequest): string {
     }
   }
 
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
+  const cfConnectingIp = request.headers.get('cf-connecting-ip')?.trim();
+  if (cfConnectingIp) return cfConnectingIp;
 
   const forwarded = request.headers.get('x-forwarded-for');
   if (forwarded) {
@@ -45,15 +32,14 @@ export function extractClientIp(request: NextRequest): string {
       .split(',')
       .map((part) => part.trim())
       .filter((part) => part.length > 0);
-    // Prefer the rightmost non-private proxy hop so spoofed leftmost values cannot bypass limits.
-    for (let i = hops.length - 1; i >= 0; i -= 1) {
-      const hop = hops[i]!;
-      if (!isPrivateOrLocalIp(hop)) {
-        return hop;
-      }
-    }
-    const fallback = hops[hops.length - 1];
-    if (fallback) return fallback;
+    // Trust the rightmost proxy-appended entry so client-prepended values cannot spoof IPs.
+    const rightmost = hops[hops.length - 1];
+    if (rightmost) return rightmost;
+  }
+
+  if (process.env.TRUST_X_REAL_IP === '1') {
+    const realIp = request.headers.get('x-real-ip')?.trim();
+    if (realIp) return realIp;
   }
 
   return 'unknown';

@@ -110,6 +110,7 @@ function computeRollingRounds(simulation: SimulationResult): RollingRoundsDiagno
   const fullChunks = Math.floor(totalLen / EPOCH_BARS);
   const chunkCount = fullChunks > 0 ? Math.min(MAX_ROLLING_ROUNDS, fullChunks) : 1;
   const chunkSize = fullChunks > 0 ? EPOCH_BARS : totalLen;
+  const startOffset = Math.max(0, totalLen - chunkCount * chunkSize);
 
   const rounds: RollingRoundChunk[] = [];
   let positiveRounds = 0;
@@ -117,7 +118,7 @@ function computeRollingRounds(simulation: SimulationResult): RollingRoundsDiagno
   let worstRoundPct = Number.POSITIVE_INFINITY;
 
   for (let c = 0; c < chunkCount; c += 1) {
-    const start = c * chunkSize;
+    const start = startOffset + c * chunkSize;
     const end = Math.min(totalLen, start + chunkSize);
     let eq = 1;
     for (let k = start; k < end; k += 1) {
@@ -158,15 +159,17 @@ function computeRollingRounds(simulation: SimulationResult): RollingRoundsDiagno
 
 function computePearsonCorrelation(a: readonly number[], b: readonly number[]): number {
   const n = Math.min(a.length, b.length);
-  if (n < 4) {
+  if (n < 10) {
     return 0;
   }
+  const offsetA = a.length - n;
+  const offsetB = b.length - n;
 
   let sumA = 0;
   let sumB = 0;
   for (let i = 0; i < n; i += 1) {
-    sumA += sanitizeNumber(a[i]!);
-    sumB += sanitizeNumber(b[i]!);
+    sumA += sanitizeNumber(a[offsetA + i]!);
+    sumB += sanitizeNumber(b[offsetB + i]!);
   }
   const meanA = sumA / n;
   const meanB = sumB / n;
@@ -175,8 +178,8 @@ function computePearsonCorrelation(a: readonly number[], b: readonly number[]): 
   let normSqA = 0;
   let normSqB = 0;
   for (let i = 0; i < n; i += 1) {
-    const da = sanitizeNumber(a[i]!) - meanA;
-    const db = sanitizeNumber(b[i]!) - meanB;
+    const da = sanitizeNumber(a[offsetA + i]!) - meanA;
+    const db = sanitizeNumber(b[offsetB + i]!) - meanB;
     dot += da * db;
     normSqA += da * da;
     normSqB += db * db;
@@ -199,26 +202,27 @@ function computeOriginality(
     (peer) => peer.genome.origin !== 'user' && peer.genome.id !== genome.id,
   );
 
-  let maxAbsCorr = 0;
+  // Penalize positive crowding correlation only (matches metrics.ts uniqueness deduplication).
+  let maxPositiveCorr = 0;
   let mostSimilarId: string | null = null;
   let mostSimilarName: string | null = null;
 
   for (const peer of safePeers) {
-    const absCorr = Math.abs(computePearsonCorrelation(simulation.returns, peer.simulation.returns));
-    if (absCorr > maxAbsCorr) {
-      maxAbsCorr = absCorr;
+    const posCorr = Math.max(0, computePearsonCorrelation(simulation.returns, peer.simulation.returns));
+    if (posCorr > maxPositiveCorr) {
+      maxPositiveCorr = posCorr;
       mostSimilarId = peer.genome.id;
       mostSimilarName = peer.genome.name;
     }
   }
 
-  const originalityPct = sanitizeNumber(clamp((1 - maxAbsCorr) * 100, 0, 100));
+  const originalityPct = sanitizeNumber(clamp((1 - maxPositiveCorr) * 100, 0, 100));
   const crowdingLevel: CrowdingLevel =
-    maxAbsCorr >= 0.8 ? 'CROWDED' : maxAbsCorr >= 0.5 ? 'MODERATE' : 'ORIGINAL';
+    maxPositiveCorr >= 0.8 ? 'CROWDED' : maxPositiveCorr >= 0.5 ? 'MODERATE' : 'ORIGINAL';
 
   return {
     originalityPct,
-    maxAbsCorr: sanitizeNumber(maxAbsCorr),
+    maxAbsCorr: sanitizeNumber(maxPositiveCorr),
     mostSimilarId,
     mostSimilarName,
     crowdingLevel,

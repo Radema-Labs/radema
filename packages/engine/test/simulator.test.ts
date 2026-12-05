@@ -824,7 +824,7 @@ describe('evaluateStrategy: stop-loss & cooldown state machine', () => {
     expect(res.stopLossTriggers).toBe(0);
   });
 
-  it('outputs lastSignal === 0 when strategy hits stop-loss on the final bar with cooldownBars >= 1', () => {
+  it('outputs lastSignal === 0 when strategy hits stop-loss on the final bar (including cooldownBars === 0)', () => {
     const evalBars = 4;
     const evalStartMs = BASE_EVAL_START_MS;
     // Price flat through k=0..2, then crashes -5% on final bar k=3 -> triggers 300 bps stop-loss
@@ -848,7 +848,7 @@ describe('evaluateStrategy: stop-loss & cooldown state machine', () => {
     expect(withCooldown.stopLossTriggers).toBe(1);
     expect(withCooldown.lastSignal).toBe(0);
 
-    // With cooldownBars === 0, no cooldown remains so lastSignal evaluates the AST (+1)
+    // With cooldownBars === 0, stop-loss still forces at least 1 flat exit bar so lastSignal === 0
     const zeroCooldown = evaluateStrategy({
       ast: parseRademaDSL('1').ast,
       asset: 'HYPE',
@@ -858,7 +858,115 @@ describe('evaluateStrategy: stop-loss & cooldown state machine', () => {
       evalBars,
     });
     expect(zeroCooldown.stopLossTriggers).toBe(1);
-    expect(zeroCooldown.lastSignal).toBe(1);
+    expect(zeroCooldown.lastSignal).toBe(0);
+  });
+
+  it('H1: charges hourly funding strictly on held prevPos (entry at HH:00 pays 0, stop-loss exit at HH:00 still pays held prevPos)', () => {
+    const evalBars = 70; // k=0 is 12:00, k=60 is 13:00 exact hour boundary
+    const evalStartMs = BASE_EVAL_START_MS;
+
+    // Case A: Strategy stays flat (0) until k=59 close, then enters +1 at k=60 (13:00 hour boundary).
+    // At k=59 (idx = WARMUP_BARS + 59), price rises so ret(2) > 0 ONLY starting at k=59 close -> k=60 pos = +1, prevPos = 0.
+    const entryCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const c = i >= WARMUP_BARS + 59 ? 101 : 100;
+      return { o: c, h: c, l: c, c, v: 100 };
+    });
+    const rawFunding: FundingPoint[] = [
+      { time: evalStartMs + HOUR_MS + 15, fundingRate: 0.002 }, // 13:00 (k=60)
+    ];
+    const entryBundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      HYPE: { rawCandles: entryCandles, rawFunding },
+    });
+
+    const entryRes = evaluateStrategy({
+      ast: parseRademaDSL('sign(ret(2))').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: entryBundle,
+      evalBars,
+    });
+    expect(entryRes.positions[59]).toBe(0);
+    expect(entryRes.positions[60]).toBe(1);
+    // Entered AT 13:00 (prevPos = 0 -> pos = 1): price flat on k=60, only entry fee charged, ZERO funding!
+    expect(entryRes.returns[60]).toBeCloseTo(-TURNOVER_COST, 12);
+    expect(entryRes.fundingPnlPct).toBeCloseTo(0, 12);
+
+    // Case B: Strategy holds +1 into k=59, crashes -5% on k=59 triggering stop-loss, so k=60 flattens to pos=0.
+    // Because prevPos = 1 was held into the 13:00 snapshot, k=60 MUST pay both exit friction AND 1 * fundingRate!
+    const exitCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const c = i >= WARMUP_BARS + 59 ? 95 : 100;
+      return { o: c, h: c, l: c, c, v: 100 };
+    });
+    const exitBundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      HYPE: { rawCandles: exitCandles, rawFunding },
+    });
+    const exitRes = evaluateStrategy({
+      ast: parseRademaDSL('1').ast,
+      asset: 'HYPE',
+      stopLossBps: 300,
+      cooldownBars: 2,
+      bundle: exitBundle,
+      evalBars,
+    });
+    expect(exitRes.stopLossTriggers).toBe(1);
+    expect(exitRes.positions[59]).toBe(1);
+    expect(exitRes.positions[60]).toBe(0);
+    // k=60: price flat (95 -> 95), exit turnover = 1 (-TURNOVER_COST), funding on held prevPos = 1 (-0.002)
+    expect(exitRes.returns[60]).toBeCloseTo(-TURNOVER_COST - 0.002, 12);
+    expect(exitRes.fundingPnlPct).toBeLessThan(0);
+    expect(exitRes.grossReturnPct - exitRes.feeDragPct + exitRes.fundingPnlPct).toBeCloseTo(
+      exitRes.netReturnPct,
+      9,
+    );
+  });
+
+  it('H2: flattens positions[k + 1] === 0 with exit turnover and flat prevPos for ntz even when cooldownBars === 0', () => {
+    const evalBars = 8;
+    const evalStartMs = BASE_EVAL_START_MS;
+    // Flat through k=0, crashes -5% at k=1 (triggers 300 bps SL), flat thereafter
+    const rawCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const c = i >= WARMUP_BARS + 1 ? 95 : 100;
+      return { o: c, h: c, l: c, c, v: 100 };
+    });
+    const bundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      HYPE: { rawCandles, rawFunding: [] },
+    });
+
+    // Constant +1 strategy with cooldownBars === 0 must still flatten on k=2 and re-enter on k=3
+    const res = evaluateStrategy({
+      ast: parseRademaDSL('1').ast,
+      asset: 'HYPE',
+      stopLossBps: 300,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+    });
+    expect(res.stopLossTriggers).toBe(1);
+    expect(res.positions[0]).toBe(1);
+    expect(res.positions[1]).toBe(1);
+    expect(res.positions[2]).toBe(0);
+    expect(res.positions[3]).toBe(1);
+    expect(res.returns[2]).toBeCloseTo(-TURNOVER_COST, 12);
+    expect(res.returns[3]).toBeCloseTo(-TURNOVER_COST, 12);
+    expect(res.totalTurnover).toBeCloseTo(3, 12);
+
+    // Verify flat prevPos = 0 is passed into ntz on k=3 after cooldownBars === 0 stop-loss exit at k=2:
+    // k=0: ret(2)=0 > -0.01 -> target=0.8 -> enters 0.8; k=1: -5% crash triggers SL; k=2: forced flat (prevPos=0);
+    // k=3: ret(2) at bar k=2 is log(95/100) < -0.01 -> target=0.2; since |0.2 - 0| < 0.3, ntz holds 0!
+    const ntzSlRes = evaluateStrategy({
+      ast: parseRademaDSL('ntz(if_gt(ret(2), -0.01, 0.8, 0.2), 0.3)').ast,
+      asset: 'HYPE',
+      stopLossBps: 300,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+    });
+    expect(ntzSlRes.stopLossTriggers).toBe(1);
+    expect(ntzSlRes.positions[0]).toBeCloseTo(0.8, 12);
+    expect(ntzSlRes.positions[1]).toBeCloseTo(0.8, 12);
+    expect(ntzSlRes.positions[2]).toBe(0);
+    expect(ntzSlRes.positions[3]).toBe(0);
   });
 });
 
