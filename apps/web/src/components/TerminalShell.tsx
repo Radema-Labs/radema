@@ -5,14 +5,17 @@ import { useQuery } from '@tanstack/react-query';
 import { useAccount, useSignMessage } from 'wagmi';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
-import type { AssetSymbol } from '@radema/engine';
-import type {
-  ArenaApiResponse,
-  ArenaRosterTab,
-  CloneTemplate,
-  TerminalTab,
-  VaultApiResponse,
+import { GENESIS_GENOMES, type AssetSymbol } from '@radema/engine';
+import {
+  REDACTED_USER_DSL,
+  type ArenaApiResponse,
+  type ArenaRosterTab,
+  type CloneTemplate,
+  type TerminalDeepLink,
+  type TerminalTab,
+  type VaultApiResponse,
 } from '@/lib/api-types';
+import type { EpochProofSnapshot } from '@/lib/repo/types';
 import { useHyperCoreStream } from '@/lib/hooks/useHyperCoreStream';
 import { useLiveArenaMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { VIEW_VARIANTS } from '@/lib/motion';
@@ -47,6 +50,7 @@ export interface TerminalSlotContext {
 
 export interface TerminalShellProps {
   initialTab?: TerminalTab;
+  initialDeepLink?: TerminalDeepLink;
   renderForgeView?: (ctx: TerminalSlotContext) => ReactNode;
   renderVaultView?: (ctx: TerminalSlotContext) => ReactNode;
   renderProofsView?: (ctx: TerminalSlotContext) => ReactNode;
@@ -73,11 +77,20 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function TerminalShell({
   initialTab = 'arena',
+  initialDeepLink,
   renderForgeView,
   renderVaultView,
   renderProofsView,
 }: TerminalShellProps) {
-  const [activeTab, setActiveTab] = useState<TerminalTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<TerminalTab>(() => {
+    if (initialDeepLink?.epochId && !initialDeepLink.cloneAgentId && !initialDeepLink.agentId) {
+      return 'proofs';
+    }
+    if (initialDeepLink?.tab && !initialDeepLink.cloneAgentId && !initialDeepLink.agentId) {
+      return initialDeepLink.tab;
+    }
+    return initialTab;
+  });
   const [activeAsset, setActiveAsset] = useState<AssetSymbol>('HYPE');
   const [selectedGenomeId, setSelectedGenomeId] = useState<string | null>(null);
   const [arenaRosterTab, setArenaRosterTab] = useState<ArenaRosterTab>('cards');
@@ -91,6 +104,7 @@ export function TerminalShell({
   const [mounted, setMounted] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const loggingOutRef = useRef<boolean>(false);
+  const deepLinkAppliedRef = useRef<boolean>(false);
 
   const { address } = useAccount();
   const { signMessageAsync } = useSignMessage();
@@ -210,10 +224,143 @@ export function TerminalShell({
   }, []);
 
   const handleCloneAgent = useCallback((template: CloneTemplate) => {
-    setCloneTemplate(template);
+    setCloneTemplate({ ...template, autoPreview: true });
     setActiveAsset(template.asset);
     setActiveTab('forge');
   }, []);
+
+  // One-shot deep-link hydration (?clone=, ?agent=, ?epoch=, ?tab=).
+  // Strictly enforces privacy: never clones or focuses unsettled mid-epoch origin === 'user' agents.
+  useEffect(() => {
+    if (!initialDeepLink || deepLinkAppliedRef.current) return;
+
+    const { cloneAgentId, agentId, epochId, tab } = initialDeepLink;
+
+    if (cloneAgentId) {
+      if (!epochId && !arenaQuery.data && !arenaQuery.isError) return;
+      deepLinkAppliedRef.current = true;
+      let cancelled = false;
+      let completed = false;
+      const controller = new AbortController();
+
+      const applyClone = async () => {
+        if (epochId) {
+          try {
+            const res = await fetch(`/api/epochs/${epochId}/proof`, {
+              cache: 'no-store',
+              signal: controller.signal,
+            });
+            if (res.ok) {
+              const proof = (await res.json()) as EpochProofSnapshot;
+              if (!cancelled && proof.status !== 'PENDING') {
+                const settled = proof.strategies.find(
+                  (s) => s.id === cloneAgentId && s.canonicalDSL.trim().length > 0,
+                );
+                if (settled) {
+                  completed = true;
+                  setCloneTemplate({
+                    sourceName: settled.id,
+                    asset: settled.asset,
+                    dsl: settled.canonicalDSL,
+                    stopLossBps: settled.stopLossBps,
+                    cooldownBars: settled.cooldownBars,
+                    autoPreview: true,
+                  });
+                  setActiveAsset(settled.asset);
+                  setActiveTab('forge');
+                  return;
+                }
+              }
+            }
+          } catch {
+            if (cancelled) return;
+            // Fall through to public live arena & Genesis lookup
+          }
+        }
+
+        if (cancelled) return;
+        const liveMatch = (arenaQuery.data?.scoredStrategies ?? []).find(
+          (s) =>
+            s.genome.id === cloneAgentId &&
+            s.genome.origin !== 'user' &&
+            s.genome.dsl.trim().length > 0 &&
+            s.genome.dsl !== REDACTED_USER_DSL,
+        );
+        if (liveMatch) {
+          completed = true;
+          setCloneTemplate({
+            sourceName: liveMatch.genome.name,
+            asset: liveMatch.genome.asset,
+            dsl: liveMatch.genome.dsl,
+            stopLossBps: liveMatch.genome.stopLossBps,
+            cooldownBars: liveMatch.genome.cooldownBars,
+            autoPreview: true,
+          });
+          setActiveAsset(liveMatch.genome.asset);
+          setActiveTab('forge');
+          return;
+        }
+
+        const genesisMatch = GENESIS_GENOMES.find((g) => g.id === cloneAgentId);
+        if (genesisMatch) {
+          completed = true;
+          setCloneTemplate({
+            sourceName: genesisMatch.name,
+            asset: genesisMatch.asset,
+            dsl: genesisMatch.dsl,
+            stopLossBps: genesisMatch.stopLossBps,
+            cooldownBars: genesisMatch.cooldownBars,
+            autoPreview: true,
+          });
+          setActiveAsset(genesisMatch.asset);
+          setActiveTab('forge');
+          return;
+        }
+
+        completed = true;
+      };
+
+      void applyClone();
+      return () => {
+        cancelled = true;
+        controller.abort();
+        // Allow re-run if an unrelated arenaQuery update or StrictMode remount interrupted the proof fetch.
+        if (!completed) {
+          deepLinkAppliedRef.current = false;
+        }
+      };
+    }
+
+    if (agentId) {
+      if (epochId) {
+        deepLinkAppliedRef.current = true;
+        setActiveTab('proofs');
+        return;
+      }
+      if (!arenaQuery.data) return;
+      deepLinkAppliedRef.current = true;
+      const liveMatch = arenaQuery.data.scoredStrategies.find(
+        (s) =>
+          s.genome.id === agentId &&
+          s.genome.origin !== 'user' &&
+          s.genome.dsl.trim().length > 0 &&
+          s.genome.dsl !== REDACTED_USER_DSL,
+      );
+      if (liveMatch) {
+        setActiveAsset(liveMatch.genome.asset);
+        setSelectedGenomeId(liveMatch.genome.id);
+        setActiveTab('arena');
+      }
+      return;
+    }
+
+    deepLinkAppliedRef.current = true;
+    if (epochId) {
+      setActiveTab('proofs');
+    } else if (tab) {
+      setActiveTab(tab);
+    }
+  }, [arenaQuery.data, arenaQuery.isError, initialDeepLink]);
 
   const handleClearCloneTemplate = useCallback(() => {
     setCloneTemplate(null);
@@ -562,7 +709,10 @@ export function TerminalShell({
               {renderProofsView ? (
                 renderProofsView(slotContext)
               ) : (
-                <VerificationProofsView ctx={slotContext} />
+                <VerificationProofsView
+                  ctx={slotContext}
+                  initialEpochId={initialDeepLink?.epochId}
+                />
               )}
             </motion.div>
           )}

@@ -811,22 +811,6 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   }, [dsl]);
 
   const appliedCloneRef = useRef<typeof cloneTemplate>(cloneTemplate);
-  useEffect(() => {
-    if (!cloneTemplate || appliedCloneRef.current === cloneTemplate) return;
-    appliedCloneRef.current = cloneTemplate;
-    setDsl(cloneTemplate.dsl);
-    setAsset(cloneTemplate.asset);
-    onSelectAsset(cloneTemplate.asset);
-    setStopLossBps(cloneTemplate.stopLossBps);
-    setStopLossPctInput(formatPctInputFromBps(cloneTemplate.stopLossBps));
-    setCooldownBars(cloneTemplate.cooldownBars);
-    setCooldownMinInput(String(cloneTemplate.cooldownBars));
-    setStrategyName(`${cloneTemplate.sourceName} v2`);
-    setActivePresetId(null);
-    setMutationResult(null);
-    setPreviewError(null);
-  }, [cloneTemplate, onSelectAsset]);
-
   const previewReqIdRef = useRef(0);
   const compileReqIdRef = useRef(0);
 
@@ -1071,9 +1055,40 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   useEffect(() => {
     if (!initializedRef.current) {
       initializedRef.current = true;
-      void handleRunPreview();
+      if (cloneTemplate) {
+        void handleRunPreview({
+          dsl: cloneTemplate.dsl,
+          asset: cloneTemplate.asset,
+          stopLossBps: cloneTemplate.stopLossBps,
+          cooldownBars: cloneTemplate.cooldownBars,
+        });
+      } else {
+        void handleRunPreview();
+      }
     }
-  }, [handleRunPreview]);
+  }, [cloneTemplate, handleRunPreview]);
+
+  useEffect(() => {
+    if (!cloneTemplate || appliedCloneRef.current === cloneTemplate) return;
+    appliedCloneRef.current = cloneTemplate;
+    setDsl(cloneTemplate.dsl);
+    setAsset(cloneTemplate.asset);
+    onSelectAsset(cloneTemplate.asset);
+    setStopLossBps(cloneTemplate.stopLossBps);
+    setStopLossPctInput(formatPctInputFromBps(cloneTemplate.stopLossBps));
+    setCooldownBars(cloneTemplate.cooldownBars);
+    setCooldownMinInput(String(cloneTemplate.cooldownBars));
+    setStrategyName(`${cloneTemplate.sourceName} v2`);
+    setActivePresetId(null);
+    setMutationResult(null);
+    setPreviewError(null);
+    void handleRunPreview({
+      dsl: cloneTemplate.dsl,
+      asset: cloneTemplate.asset,
+      stopLossBps: cloneTemplate.stopLossBps,
+      cooldownBars: cloneTemplate.cooldownBars,
+    });
+  }, [cloneTemplate, handleRunPreview, onSelectAsset]);
 
   const handleMutate = async () => {
     setIsMutating(true);

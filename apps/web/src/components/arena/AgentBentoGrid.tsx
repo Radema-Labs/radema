@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Cpu, Eye, Lock, Sparkles, User } from 'lucide-react';
+import { ArrowRight, Cpu, Eye, Lock, Share2, Sparkles, User } from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
 import { REDACTED_USER_DSL, type ArenaUnitMode, type CloneTemplate } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
@@ -21,6 +21,7 @@ export interface AgentBentoGridProps {
   onHighlightGenome: (genomeId: string | null) => void;
   onInspectStrategy: (strategyId: string) => void;
   onCloneAgent: (template: CloneTemplate) => void;
+  onShareAgent?: (strategy: PublicScoredStrategy) => void;
   isLoading: boolean;
 }
 
@@ -96,6 +97,7 @@ export function AgentBentoGrid({
   onHighlightGenome,
   onInspectStrategy,
   onCloneAgent,
+  onShareAgent,
   isLoading,
 }: AgentBentoGridProps) {
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
@@ -356,22 +358,36 @@ export function AgentBentoGrid({
                       Sealed
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCloneAgent({
-                          sourceName: strategy.genome.name,
-                          asset: strategy.genome.asset,
-                          dsl: strategy.genome.dsl,
-                          stopLossBps: strategy.genome.stopLossBps,
-                          cooldownBars: strategy.genome.cooldownBars,
-                        })
-                      }
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/12 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/70 hover:bg-[#F5A623]/22"
-                    >
-                      Clone &amp; Beat
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCloneAgent({
+                            sourceName: strategy.genome.name,
+                            asset: strategy.genome.asset,
+                            dsl: strategy.genome.dsl,
+                            stopLossBps: strategy.genome.stopLossBps,
+                            cooldownBars: strategy.genome.cooldownBars,
+                          })
+                        }
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/12 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/70 hover:bg-[#F5A623]/22"
+                      >
+                        Clone &amp; Beat
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+
+                      {onShareAgent && (
+                        <button
+                          type="button"
+                          onClick={() => onShareAgent(strategy)}
+                          aria-label={`Share ${strategy.genome.name} flex card`}
+                          title="Share verified flex card"
+                          className="inline-flex shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-white/[0.03] p-1.5 text-[#9FA8BE] transition-colors hover:border-[#F5A623]/45 hover:bg-[#F5A623]/12 hover:text-[#FFD166]"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </motion.article>

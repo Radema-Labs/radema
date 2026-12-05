@@ -11,13 +11,15 @@ import {
   User,
 } from 'lucide-react';
 import type { AssetSymbol } from '@radema/engine';
-import type {
-  ArenaApiResponse,
-  ArenaRosterTab,
-  ArenaStageMode,
-  ArenaUnitMode,
-  CloneTemplate,
+import {
+  REDACTED_USER_DSL,
+  type ArenaApiResponse,
+  type ArenaRosterTab,
+  type ArenaStageMode,
+  type ArenaUnitMode,
+  type CloneTemplate,
 } from '@/lib/api-types';
+import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { AssetMidState, OrderbookMicrostructure } from '@/lib/hooks/useHyperCoreStream';
 import type { LiveArenaMetricsResult } from '@/lib/hooks/useLiveArenaMetrics';
 import { NAV_PILL_SPRING, PANEL_CONTAINER_VARIANTS } from '@/lib/motion';
@@ -28,6 +30,8 @@ import {
   truncateAddress,
   truncateHash,
 } from '@/lib/format';
+import { buildFlexShareUrl, buildOgCardImagePath } from '@/lib/og/share-urls';
+import { ShareFlexModal } from '@/components/ShareFlexModal';
 import { TopPodium } from './TopPodium';
 import { BroadcastTicker } from './BroadcastTicker';
 import { EquityCurveChart } from './EquityCurveChart';
@@ -89,6 +93,12 @@ export function ArenaView({
   const [pinnedOverlayBotId, setPinnedOverlayBotId] = useState<string | null>(null);
   const [highlightedGenomeId, setHighlightedGenomeId] = useState<string | null>(null);
   const [focusAsset, setFocusAsset] = useState<AssetSymbol | null>(null);
+  const [shareAgent, setShareAgent] = useState<{
+    id: string;
+    name: string;
+    asset: AssetSymbol;
+    returnPct: number;
+  } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
 
@@ -165,6 +175,27 @@ export function ArenaView({
     const lower = address.toLowerCase();
     return queuedStrategies.find((q) => q.wallet.toLowerCase() === lower) ?? null;
   }, [address, mounted, queuedStrategies]);
+
+  const handleShareAgent = useCallback(
+    (strategy: PublicScoredStrategy) => {
+      if (
+        strategy.genome.origin === 'user' ||
+        strategy.genome.dsl.trim().length === 0 ||
+        strategy.genome.dsl === REDACTED_USER_DSL
+      ) {
+        return;
+      }
+      const live = metricsById[strategy.genome.id];
+      const returnPct = live ? live.liveReturnPct : strategy.simulation.netReturnPct;
+      setShareAgent({
+        id: strategy.genome.id,
+        name: strategy.genome.name,
+        asset: strategy.genome.asset,
+        returnPct,
+      });
+    },
+    [metricsById],
+  );
 
   const handleToggleFocusAsset = (asset: AssetSymbol) => {
     onSelectAsset(asset);
@@ -247,6 +278,7 @@ export function ArenaView({
               onHighlightGenome={handleHighlightGenome}
               onSelectAsset={onSelectAsset}
               onInspectStrategy={(id) => onSelectGenome(id)}
+              onShareAgent={handleShareAgent}
               orderbook={orderbook}
               liveMid={mids[activeAsset]}
               mids={mids}
@@ -437,6 +469,7 @@ export function ArenaView({
                 onHighlightGenome={handleHighlightGenome}
                 onInspectStrategy={(id) => onSelectGenome(id)}
                 onCloneAgent={onCloneAgent}
+                onShareAgent={handleShareAgent}
                 isLoading={isLoading}
               />
             )}
@@ -627,6 +660,31 @@ export function ArenaView({
           onSelectGenome(null);
           onCloneAgent(template);
         }}
+      />
+
+      {/* Verified Obsidian Flex Card Modal (Public Protocol Agents Only) */}
+      <ShareFlexModal
+        open={shareAgent !== null}
+        onClose={() => setShareAgent(null)}
+        title={shareAgent ? `Share ${shareAgent.name}` : 'Share Agent Flex Card'}
+        subtitle={
+          shareAgent
+            ? `${shareAgent.id} · ${shareAgent.asset}-PERP · ${formatSignedPct(shareAgent.returnPct, 2)} live`
+            : undefined
+        }
+        cardImageUrl={buildOgCardImagePath({ agentId: shareAgent?.id })}
+        sharePath={buildFlexShareUrl('', { cloneAgentId: shareAgent?.id })}
+        shareText={
+          shareAgent
+            ? `${shareAgent.name} (${shareAgent.asset}-PERP) is ${formatSignedPct(shareAgent.returnPct, 2)} live on RADEMA. Think you can beat this autonomous agent?`
+            : 'Beat the live autonomous agents on RADEMA.'
+        }
+        downloadFilename={
+          shareAgent
+            ? `radema-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
+            : 'radema-agent-card.png'
+        }
+        copyLinkLabel="Copy Beat-Me Link"
       />
     </>
   );

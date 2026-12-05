@@ -25,6 +25,14 @@ export interface CloneTemplate {
   dsl: string;
   stopLossBps: number;
   cooldownBars: number;
+  autoPreview?: boolean;
+}
+
+export interface TerminalDeepLink {
+  tab?: TerminalTab;
+  agentId?: string;
+  cloneAgentId?: string;
+  epochId?: number;
 }
 
 export interface ArenaApiResponse extends PublicArenaState {

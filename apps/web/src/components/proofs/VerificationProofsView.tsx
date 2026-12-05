@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
@@ -23,6 +23,7 @@ import {
   Fingerprint,
   Loader2,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Trophy,
   Zap,
@@ -40,6 +41,8 @@ import {
   truncateHash,
 } from '@/lib/format';
 import { PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS } from '@/lib/motion';
+import { buildFlexShareUrl, buildOgCardImagePath } from '@/lib/og/share-urls';
+import { ShareFlexModal } from '@/components/ShareFlexModal';
 import { useTxToast } from '@/components/TxToastProvider';
 
 const REDACTED_USER_DSL = '[COMMITTED — REVEALED POST-EPOCH]';
@@ -117,7 +120,13 @@ function CopyButton({ value, label }: { value: string; label?: string }) {
   );
 }
 
-export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
+export function VerificationProofsView({
+  ctx,
+  initialEpochId,
+}: {
+  ctx: TerminalSlotContext;
+  initialEpochId?: number;
+}) {
   const { arena, vault, refreshAll } = ctx;
 
   const finalizedEpochIds = useMemo(() => {
@@ -129,12 +138,17 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
     for (let id = lastFin; id >= Math.max(1, lastFin - 24); id -= 1) {
       idSet.add(id);
     }
+    if (initialEpochId && initialEpochId > 0) {
+      idSet.add(initialEpochId);
+    }
     return [...idSet].sort((a, b) => b - a);
-  }, [arena?.recentEpochIds, vault?.lastFinalizedEpoch]);
+  }, [arena?.recentEpochIds, initialEpochId, vault?.lastFinalizedEpoch]);
 
   const [selectedEpochId, setSelectedEpochId] = useState<number | null>(
-    () => finalizedEpochIds[0] ?? null,
+    () => (initialEpochId && initialEpochId > 0 ? initialEpochId : finalizedEpochIds[0] ?? null),
   );
+  const initialEpochAppliedRef = useRef<boolean>(false);
+  const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
   const [isPullingFees, setIsPullingFees] = useState<boolean>(false);
   const [livePendingFees, setLivePendingFees] = useState<{ wei: string; expiresAtMs: number } | null>(null);
   const [localRootCheck, setLocalRootCheck] = useState<LocalRootCheckResult | null>(null);
@@ -152,12 +166,22 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
   }, [selectedEpochId]);
 
   useEffect(() => {
+    if (
+      initialEpochId &&
+      initialEpochId > 0 &&
+      !initialEpochAppliedRef.current &&
+      finalizedEpochIds.includes(initialEpochId)
+    ) {
+      initialEpochAppliedRef.current = true;
+      setSelectedEpochId(initialEpochId);
+      return;
+    }
     if (finalizedEpochIds.length === 0) {
       setSelectedEpochId(null);
     } else if (selectedEpochId === null || !finalizedEpochIds.includes(selectedEpochId)) {
       setSelectedEpochId(finalizedEpochIds[0] ?? null);
     }
-  }, [finalizedEpochIds, selectedEpochId]);
+  }, [finalizedEpochIds, initialEpochId, selectedEpochId]);
 
   const activeChain = useMemo(() => getActiveChain(), []);
   const explorerBase = useMemo(
@@ -549,6 +573,14 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
               >
                 <Cpu className="h-3 w-3 text-[#F5A623]" />
                 Recompute Root Locally
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsShareOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-display text-[11px] font-semibold text-[#F5F2EB] transition-colors hover:border-[#F5A623]/55 hover:bg-[#F5A623]/15 hover:text-[#FFD166]"
+              >
+                <Share2 className="h-3 w-3 text-[#F5A623]" />
+                Share Proof Card
               </button>
             </div>
           )}
@@ -989,6 +1021,20 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
           </div>
         )}
       </motion.section>
+
+      {proof && (
+        <ShareFlexModal
+          open={isShareOpen}
+          onClose={() => setIsShareOpen(false)}
+          title={`Round #${proof.epochId} Settlement Proof`}
+          subtitle={`${formatHypeWei(proof.totalEpochPayoutWei, 4)} HYPE paid · Merkle root ${truncateHash(proof.merkleRoot, 10, 8)}`}
+          cardImageUrl={buildOgCardImagePath({ epochId: proof.epochId })}
+          sharePath={buildFlexShareUrl('', { epochId: proof.epochId })}
+          shareText={`RADEMA Round #${proof.epochId} settled on-chain: ${formatHypeWei(proof.totalEpochPayoutWei, 2)} HYPE distributed with verified Merkle proof (${truncateHash(proof.merkleRoot, 8, 6)}).`}
+          downloadFilename={`radema-round-${proof.epochId}-proof.png`}
+          copyLinkLabel="Copy Proof Link"
+        />
+      )}
     </motion.div>
   );
 }

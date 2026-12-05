@@ -42,6 +42,16 @@ import { POST as postCommit } from '@/app/api/strategies/commit/route';
 import { POST as postMutate } from '@/app/api/strategies/mutate/route';
 import { GET as getCronTick, POST as postCronTick } from '@/app/api/cron/tick/route';
 import { GET as getEpochProof } from '@/app/api/epochs/[id]/proof/route';
+import { GET as getOgCard } from '@/app/api/og/card/route';
+import { generateMetadata as generateHomeMetadata } from '@/app/page';
+import {
+  buildFlexShareUrl,
+  buildSparklineGeometry,
+  buildXIntentUrl,
+  resolveFlexCardData,
+  sanitizeAgentId,
+  sanitizeEpochId,
+} from '@/lib/og/card-data';
 
 const BASE_PRICE: Record<string, number> = {
   HYPE: 25,
@@ -2233,6 +2243,246 @@ describe('Next.js 15 RADEMA API Routes', () => {
         runEngineTick({ repo, nowMs: epoch1EndSec * 1000 + 60_000 }),
       ).rejects.toThrow(/VAULT_DEPLOY_BLOCK is required/);
       expect(await repo.getEpochProof(1)).toBeNull();
+    });
+  });
+
+  describe('GET /api/og/card & Obsidian Flex Card Resolver', () => {
+    async function expectValidPngResponse(res: Response): Promise<Uint8Array> {
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('image/png');
+      expect(res.headers.get('cache-control')).toContain('max-age=30');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect(bytes.length).toBeGreaterThan(200);
+      expect(Array.from(bytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      return bytes;
+    }
+
+    it('renders valid PNG on cold start and after a live arena tick', async () => {
+      const coldRes = await getOgCard(
+        new NextRequest('http://localhost:3000/api/og/card', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.9.0.1' },
+        }),
+      );
+      await expectValidPngResponse(coldRes);
+
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+
+      const liveCard = await resolveFlexCardData({}, repo);
+      expect(liveCard.kind).toBe('live_agent');
+      if (liveCard.kind === 'live_agent') {
+        expect(liveCard.isFallbackBenchmark).toBe(false);
+        expect(liveCard.rank).toBe(1);
+        expect(liveCard.origin).not.toBe('user');
+        expect(liveCard.sparkline.linePath.startsWith('M')).toBe(true);
+      }
+
+      const liveRes = await getOgCard(
+        new NextRequest('http://localhost:3000/api/og/card', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.9.0.2' },
+        }),
+      );
+      await expectValidPngResponse(liveRes);
+    });
+
+    it('never exposes active origin=user strategies and strictly falls back to #1 public leader', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+
+      const templateScored = state!.scoredStrategies[0]!;
+      const privateUserStrategy = {
+        ...templateScored,
+        qualityScore: 999_999,
+        epochSharpe: 88.8,
+        simulation: {
+          ...templateScored.simulation,
+          netReturnPct: 420.5,
+        },
+        genome: {
+          ...templateScored.genome,
+          id: 'USR-SECRET-ALPHA',
+          name: 'Hidden Private Whale',
+          asset: 'HYPE' as const,
+          dsl: 'tanh(-1.2 * funding_z(24))',
+          origin: 'user' as const,
+        },
+      };
+
+      await repo.saveArenaState({
+        ...state!,
+        scoredStrategies: [privateUserStrategy, ...state!.scoredStrategies],
+      });
+
+      const resolved = await resolveFlexCardData({ agentId: 'USR-SECRET-ALPHA' }, repo);
+      expect(resolved.kind).toBe('live_agent');
+      if (resolved.kind === 'live_agent') {
+        expect(resolved.agentId).not.toBe('USR-SECRET-ALPHA');
+        expect(resolved.agentName).not.toBe('Hidden Private Whale');
+        expect(resolved.origin).not.toBe('user');
+        expect(resolved.netReturnPct).not.toBe(420.5);
+        expect(resolved.rank).toBe(1);
+      }
+
+      const res = await getOgCard(
+        new NextRequest(
+          'http://localhost:3000/api/og/card?agent=USR-SECRET-ALPHA&pnl=99999&sharpe=999',
+          {
+            method: 'GET',
+            headers: { 'x-forwarded-for': '10.9.0.3' },
+          },
+        ),
+      );
+      await expectValidPngResponse(res);
+    });
+
+    it('renders finalized epoch proof cards and strictly ignores PENDING proofs', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+
+      const pendingProof: EpochProofSnapshot = {
+        epochId: 99,
+        status: 'PENDING',
+        settledAtMs: Date.now(),
+        epochStartMs: Date.now() - 1_800_000,
+        epochEndMs: Date.now(),
+        epochEndBlockHash: `0x${'11'.repeat(32)}`,
+        snapshotCid: `0x${'22'.repeat(32)}`,
+        merkleRoot: `0x${'aa'.repeat(32)}`,
+        epochBudgetWei: '10000000000000000000',
+        totalEpochPayoutWei: '8000000000000000000',
+        unallocatedReserveWei: '2000000000000000000',
+        activeSkillPoolWei: '2500000000000000000',
+        activeStakePoolWei: '2500000000000000000',
+        holderYieldPoolWei: '0',
+        superDrawPoolWei: '3000000000000000000',
+        emptyActiveFallbackApplied: false,
+        superDrawWinners: [],
+        entries: [],
+        proofs: {},
+        strategies: [],
+      };
+      await repo.saveEpochProof(pendingProof);
+
+      // PENDING proof must NOT be served — falls back cleanly to live public #1
+      const pendingResolved = await resolveFlexCardData({ epochId: 99 }, repo);
+      expect(pendingResolved.kind).toBe('live_agent');
+
+      const finalizedProof: EpochProofSnapshot = {
+        ...pendingProof,
+        epochId: 7,
+        status: 'FINALIZED',
+        merkleRoot: `0x${'cd'.repeat(32)}`,
+        totalEpochPayoutWei: '12500000000000000000',
+        superDrawWinners: [
+          {
+            account: '0x1111111111111111111111111111111111111111',
+            amountWei: '1500000000000000000',
+            rank: 1,
+          },
+        ],
+        strategies: [
+          {
+            id: 'USR-E7-1111111111111111111111111111111111111111',
+            wallet: '0x1111111111111111111111111111111111111111',
+            origin: 'user',
+            asset: 'HYPE',
+            canonicalDSL: 'tanh(-0.8 * funding_z(24))',
+            stopLossBps: 300,
+            cooldownBars: 4,
+            epochSharpe: 3.12,
+            epochMmc: 0.44,
+            tStat: 2.9,
+            maxDrawdown: 0.012,
+            subWinPos: 3,
+            passedGate: true,
+            uniqueness: 0.85,
+            qualityScore: 4.55,
+            netReturnPct: 2.75,
+          },
+        ],
+      };
+      await repo.saveEpochProof(finalizedProof);
+
+      const realSettledId = 'USR-E7-1111111111111111111111111111111111111111';
+      const epochCard = await resolveFlexCardData({ epochId: 7 }, repo);
+      expect(epochCard.kind).toBe('settled_epoch');
+      if (epochCard.kind === 'settled_epoch') {
+        expect(epochCard.epochId).toBe(7);
+        expect(epochCard.jackpotWinnersCount).toBe(1);
+        expect(epochCard.topAgentId).toBe(realSettledId);
+      }
+
+      const settledAgentCard = await resolveFlexCardData(
+        { epochId: 7, agentId: realSettledId },
+        repo,
+      );
+      expect(settledAgentCard.kind).toBe('settled_agent');
+      if (settledAgentCard.kind === 'settled_agent') {
+        expect(settledAgentCard.agentId).toBe(realSettledId);
+        expect(settledAgentCard.netReturnPct).toBe(2.75);
+        expect(settledAgentCard.pnl10kUsd).toBeCloseTo(275, 6);
+      }
+
+      const epochPngRes = await getOgCard(
+        new NextRequest('http://localhost:3000/api/og/card?epoch=7', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.9.0.4' },
+        }),
+      );
+      await expectValidPngResponse(epochPngRes);
+
+      const settledAgentPngRes = await getOgCard(
+        new NextRequest(`http://localhost:3000/api/og/card?epoch=7&agent=${realSettledId}`, {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.9.0.5' },
+        }),
+      );
+      await expectValidPngResponse(settledAgentPngRes);
+    });
+
+    it('sanitizes malformed query params cleanly and generates safe metadata and URLs', async () => {
+      expect(sanitizeAgentId('../../etc/passwd')).toBeNull();
+      expect(sanitizeAgentId('A'.repeat(65))).toBeNull();
+      expect(sanitizeAgentId('USR-E7-1111111111111111111111111111111111111111')).toBe(
+        'USR-E7-1111111111111111111111111111111111111111',
+      );
+      expect(sanitizeAgentId('GEN-001')).toBe('GEN-001');
+      expect(sanitizeEpochId('-5')).toBeNull();
+      expect(sanitizeEpochId('0')).toBeNull();
+      expect(sanitizeEpochId('1000001')).toBeNull();
+      expect(sanitizeEpochId('42')).toBe(42);
+
+      const flatSpark = buildSparklineGeometry([1, 1, 1, 1]);
+      expect(flatSpark.linePath).not.toContain('NaN');
+      expect(flatSpark.areaPath).not.toContain('NaN');
+
+      expect(buildFlexShareUrl('https://radema.xyz/', { cloneAgentId: 'GEN-001' })).toBe(
+        'https://radema.xyz/?clone=GEN-001',
+      );
+      expect(buildXIntentUrl('Beat #1!', 'https://radema.xyz/?clone=GEN-001')).toContain(
+        'https://twitter.com/intent/tweet?text=Beat%20%231!&url=https%3A%2F%2Fradema.xyz%2F%3Fclone%3DGEN-001',
+      );
+
+      const malformedRes = await getOgCard(
+        new NextRequest('http://localhost:3000/api/og/card?agent=../../etc&epoch=-5', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '10.9.0.6' },
+        }),
+      );
+      await expectValidPngResponse(malformedRes);
+
+      const metadata = await generateHomeMetadata({
+        searchParams: Promise.resolve({ agent: 'USR-UNKNOWN', clone: 'GEN-001' }),
+      });
+      expect(String(metadata.title)).toContain('Beat ');
+      expect(metadata.twitter && 'card' in metadata.twitter ? metadata.twitter.card : null).toBe(
+        'summary_large_image',
+      );
+      const twitterImages =
+        metadata.twitter && 'images' in metadata.twitter ? metadata.twitter.images : null;
+      const firstImage = Array.isArray(twitterImages) ? String(twitterImages[0]) : String(twitterImages);
+      expect(firstImage).not.toContain('USR-UNKNOWN');
     });
   });
 });

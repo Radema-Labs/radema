@@ -2,9 +2,9 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Activity, CandlestickChart, ChevronDown, ChevronUp, Layers, LineChart, X } from 'lucide-react';
+import { Activity, CandlestickChart, ChevronDown, ChevronUp, Layers, LineChart, Share2, X } from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
-import type { ArenaStageMode, ArenaUnitMode } from '@/lib/api-types';
+import { REDACTED_USER_DSL, type ArenaStageMode, type ArenaUnitMode } from '@/lib/api-types';
 import type {
   AgentBrainSnapshot,
   LiveAnchor,
@@ -53,6 +53,7 @@ export interface EquityCurveChartProps {
   onHighlightGenome?: (genomeId: string | null) => void;
   onSelectAsset: (asset: AssetSymbol) => void;
   onInspectStrategy: (strategyId: string) => void;
+  onShareAgent?: (strategy: PublicScoredStrategy) => void;
   orderbook: OrderbookMicrostructure | null;
   liveMid: AssetMidState | undefined;
   mids?: Record<AssetSymbol, AssetMidState>;
@@ -233,6 +234,7 @@ export function EquityCurveChart({
   onHighlightGenome,
   onSelectAsset,
   onInspectStrategy,
+  onShareAgent,
   orderbook,
   liveMid,
   mids,
@@ -472,30 +474,45 @@ export function EquityCurveChart({
         {!isLoading && duelContenders && (
           <div className="mb-4 flex flex-col gap-2 rounded-xl border border-white/[0.08] bg-[#050608]/80 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             {/* #1 Contender */}
-            <button
-              type="button"
-              onMouseEnter={() => onHighlightGenome?.(duelContenders.first.genome.id)}
-              onMouseLeave={() => onHighlightGenome?.(null)}
-              onClick={() => onInspectStrategy(duelContenders.first.genome.id)}
-              className="flex min-w-0 items-center gap-2 text-left transition-opacity hover:opacity-90"
-            >
-              <span className="shrink-0 rounded bg-[#F5A623]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD166]">
-                #1
-              </span>
-              <AgentSigil strategyId={duelContenders.first.genome.id} index={0} size={22} />
-              <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
-                {getAgentShortName(duelContenders.first.genome.name, 14)}
-              </span>
-              <span
-                className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
-                  duelContenders.ret1 >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
-                }`}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                onMouseEnter={() => onHighlightGenome?.(duelContenders.first.genome.id)}
+                onMouseLeave={() => onHighlightGenome?.(null)}
+                onClick={() => onInspectStrategy(duelContenders.first.genome.id)}
+                className="flex min-w-0 items-center gap-2 text-left transition-opacity hover:opacity-90"
               >
-                {unitMode === 'usd'
-                  ? formatSignedUsd(duelContenders.usd1, Math.abs(duelContenders.usd1) >= 100 ? 0 : 2)
-                  : formatSignedPct(duelContenders.ret1, 2)}
-              </span>
-            </button>
+                <span className="shrink-0 rounded bg-[#F5A623]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD166]">
+                  #1
+                </span>
+                <AgentSigil strategyId={duelContenders.first.genome.id} index={0} size={22} />
+                <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
+                  {getAgentShortName(duelContenders.first.genome.name, 14)}
+                </span>
+                <span
+                  className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                    duelContenders.ret1 >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                  }`}
+                >
+                  {unitMode === 'usd'
+                    ? formatSignedUsd(duelContenders.usd1, Math.abs(duelContenders.usd1) >= 100 ? 0 : 2)
+                    : formatSignedPct(duelContenders.ret1, 2)}
+                </span>
+              </button>
+              {onShareAgent &&
+                duelContenders.first.genome.origin !== 'user' &&
+                duelContenders.first.genome.dsl !== REDACTED_USER_DSL && (
+                  <button
+                    type="button"
+                    onClick={() => onShareAgent(duelContenders.first)}
+                    aria-label={`Share #1 leader ${duelContenders.first.genome.name}`}
+                    title="Share #1 leader flex card"
+                    className="inline-flex shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] p-1 text-[#8F98AD] transition-colors hover:border-[#F5A623]/45 hover:bg-[#F5A623]/12 hover:text-[#FFD166]"
+                  >
+                    <Share2 className="h-3 w-3" />
+                  </button>
+                )}
+            </div>
 
             {/* Center Tug-of-War Bar + Spread Pill */}
             <div className="flex flex-1 flex-col items-center gap-1 sm:max-w-[240px]">

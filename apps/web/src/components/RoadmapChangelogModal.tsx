@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.3.0',
+    tag: 'FLEX CARDS & DEEP LINKS',
+    title: 'Verified Obsidian Flex Cards & 1-Click Beat-This-Agent Links',
+    highlights: [
+      'Launched unspoofable server-rendered 1200x630 Obsidian Flex Cards (GET /api/og/card) backed strictly by persisted arena and finalized Merkle proof records with zero client-supplied metrics.',
+      'Added dynamic OpenGraph and Twitter large-card unfurling plus 1-click deep links (/?clone=, /?agent=, /?epoch=, /?tab=) that hydrate directly into a Live #1 Ghost Race in Strategy Forge.',
+      'Shipped ShareFlexModal across Arena Bento Cards, the #1 Duel Strip, and Verify Payouts with 1-click Post on X, Copy Beat-Me / Proof Link, and PNG download while keeping unsettled user strategies sealed.',
+    ],
+  },
+  {
     version: 'v1.2.0',
     tag: 'STRATEGY FORGE V2',
     title: 'Plain-English Thesis Compiler, Live #1 Ghost Race & DSL v2',
