@@ -761,7 +761,9 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
       });
       return;
     }
+    const wasWrongChain = wrongChain;
     if (!(await ensureCorrectChain())) return;
+    if (wasWrongChain && liveEarnedPassiveWei <= 0n) return;
     if (liveEarnedPassiveWei <= 0n) {
       pushToast({
         status: 'error',

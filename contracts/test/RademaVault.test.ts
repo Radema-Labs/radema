@@ -1849,7 +1849,7 @@ describe("RademaVault Security & Invariant Suite", function () {
 
     await owner.sendTransaction({ to: vault.address, value: parseEther("100") });
 
-    // Zero-address checks
+    // Zero-address, self-vault, and unauthorized-operator checks
     await rdma.write.mint([alice.account.address, parseEther("1000")]);
     await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
     await expectRevertWithError(
@@ -1857,11 +1857,27 @@ describe("RademaVault Security & Invariant Suite", function () {
       "InvalidRecipient"
     );
     await expectRevertWithError(
+      vault.write.stakeFor([vault.address, parseEther("100")], { account: alice.account }),
+      "InvalidRecipient"
+    );
+    await expectRevertWithError(
+      vault.write.stakeFor([bob.account.address, parseEther("100")], { account: alice.account }),
+      "UnauthorizedStakeOperator"
+    );
+    await expectRevertWithError(
+      vault.write.setStakeOperator([zeroAddress, true], { account: bob.account }),
+      "InvalidRecipient"
+    );
+    await expectRevertWithError(
       vault.write.claimPassiveYieldTo([zeroAddress], { account: alice.account }),
       "InvalidRecipient"
     );
 
-    // Alice calls stakeFor(bob, 1000 RDMA): tokens pulled from Alice, stake + passive yield credited to Bob!
+    // Bob opts in Alice as stakeOperator, then Alice calls stakeFor(bob, 1000 RDMA)
+    await vault.write.setStakeOperator([alice.account.address, true], { account: bob.account });
+    expect(await vault.read.stakeOperators([bob.account.address, alice.account.address])).to.equal(
+      true
+    );
     await setNextTimestamp(genesisTime);
     await vault.write.stakeFor([bob.account.address, parseEther("1000")], {
       account: alice.account,
@@ -1903,7 +1919,8 @@ describe("RademaVault Security & Invariant Suite", function () {
       account: keeper.account,
     });
 
-    // Also stake for attacker via stakeFor so attacker accrues passive yield for reentrancy test
+    // Also stake for attacker via authorized stakeFor so attacker accrues passive yield for reentrancy test
+    await attacker.write.approveOperator([vault.address, alice.account.address, true]);
     await rdma.write.mint([alice.account.address, parseEther("1000")]);
     await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
     await vault.write.stakeFor([attacker.address, parseEther("1000")], { account: alice.account });
@@ -2030,6 +2047,8 @@ describe("RademaVault Security & Invariant Suite", function () {
       "claimPassiveYield",
       "claimPassiveYieldTo",
       "vetoUnclaimedEpoch",
+      "setStakeOperator",
+      "stakeOperators",
       "stakeFor",
       "claimEpochRewardTo",
       "claimEpochRewardsTo",
@@ -2037,5 +2056,68 @@ describe("RademaVault Security & Invariant Suite", function () {
     for (const fn of requiredV2) {
       expect(functionNames, `Missing required v2 function: ${fn}`).to.include(fn);
     }
+  });
+
+  it("28. blocks 1-wei stakeFor dwell-maturity griefing and prevents dust drips from stretching streamPeriodFinish", async function () {
+    const { vault, rdma, owner, alice, bob, stranger, genesisTime, publicClient } =
+      await deployConfiguredFixture();
+
+    await rdma.write.mint([alice.account.address, parseEther("1000")]);
+    await rdma.write.approve([vault.address, parseEther("1000")], { account: alice.account });
+    await rdma.write.mint([stranger.account.address, parseEther("10")]);
+    await rdma.write.approve([vault.address, parseEther("10")], { account: stranger.account });
+
+    // Alice stakes and reaches 100% 4-hour dwell maturity
+    await setNextTimestamp(genesisTime);
+    await vault.write.stake([parseEther("1000")], { account: alice.account });
+    const tMature = genesisTime + DWELL_MATURITY;
+    await mineAtTimestamp(tMature);
+    const [, entryBefore, matBefore] = await vault.read.currentDwellProgress([
+      alice.account.address,
+    ]);
+    expect(matBefore).to.equal(10_000n);
+
+    // Unauthorized attacker tries 1-wei stakeFor griefing -> blocked!
+    await expectRevertWithError(
+      vault.write.stakeFor([alice.account.address, 1n], { account: stranger.account }),
+      "UnauthorizedStakeOperator"
+    );
+
+    // Operator revocation also immediately blocks further stakeFor calls
+    await vault.write.setStakeOperator([bob.account.address, true], { account: alice.account });
+    await vault.write.setStakeOperator([bob.account.address, false], { account: alice.account });
+    await rdma.write.mint([bob.account.address, 10n]);
+    await rdma.write.approve([vault.address, 10n], { account: bob.account });
+    await expectRevertWithError(
+      vault.write.stakeFor([alice.account.address, 1n], { account: bob.account }),
+      "UnauthorizedStakeOperator"
+    );
+
+    // Alice's weightedEntryTime and 100% maturity remain untouched
+    const [, entryAfter, matAfter] = await vault.read.currentDwellProgress([alice.account.address]);
+    expect(entryAfter).to.equal(entryBefore);
+    expect(matAfter).to.equal(10_000n);
+
+    // Real fee pull starts 6-hour passive stream
+    await owner.sendTransaction({ to: vault.address, value: parseEther("10") });
+    await setNextTimestamp(tMature + 10n);
+    await vault.write.pullMontraFees({ account: stranger.account });
+    const initialFinish = await vault.read.streamPeriodFinish();
+    expect(initialFinish).to.equal(tMature + 10n + STREAM_DURATION);
+
+    // 1 hour later, attacker sends 100 wei dust + calls pullMontraFees -> streamPeriodFinish MUST NOT stretch!
+    await owner.sendTransaction({ to: vault.address, value: 100n });
+    await setNextTimestamp(tMature + 3_610n);
+    await vault.write.pullMontraFees({ account: stranger.account });
+    expect(await vault.read.streamPeriodFinish()).to.equal(initialFinish);
+
+    // Exact 3-bucket solvency holds
+    const [arena, passive, unclaimed, bal] = await Promise.all([
+      vault.read.accountedArenaReserve(),
+      vault.read.passivePoolReserved(),
+      vault.read.totalUnclaimedAllocated(),
+      publicClient.getBalance({ address: vault.address }),
+    ]);
+    expect(arena + passive + unclaimed).to.equal(bal);
   });
 });

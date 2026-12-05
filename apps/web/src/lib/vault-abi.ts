@@ -42,6 +42,26 @@ export const RADEMA_VAULT_ABI = [
   },
   {
     type: 'function',
+    name: 'setStakeOperator',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'operator', type: 'address' },
+      { name: 'approved', type: 'bool' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'stakeOperators',
+    stateMutability: 'view',
+    inputs: [
+      { name: '', type: 'address' },
+      { name: '', type: 'address' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+  {
+    type: 'function',
     name: 'stakeFor',
     stateMutability: 'nonpayable',
     inputs: [
@@ -450,6 +470,15 @@ export const RADEMA_VAULT_ABI = [
       { name: 'account', type: 'address', indexed: true },
       { name: 'recipient', type: 'address', indexed: true },
       { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'StakeOperatorUpdated',
+    inputs: [
+      { name: 'account', type: 'address', indexed: true },
+      { name: 'operator', type: 'address', indexed: true },
+      { name: 'approved', type: 'bool', indexed: false },
     ],
   },
   {

@@ -215,10 +215,12 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
   });
 
   const onChainEpoch = onChainEpochQuery.data ?? null;
-  const onChainRoot = onChainEpoch?.merkleRoot ?? null;
-  const onChainVetoed = Boolean(onChainEpoch?.vetoed);
+  const onChainFinalized = Boolean(onChainEpoch && onChainEpoch.finalizedAtSec > 0);
+  const onChainRoot = onChainFinalized ? onChainEpoch!.merkleRoot : null;
+  const onChainVetoed = Boolean(onChainFinalized && onChainEpoch?.vetoed);
   const onChainInChallengeWindow = Boolean(
     mounted &&
+      onChainFinalized &&
       onChainEpoch &&
       !onChainEpoch.vetoed &&
       onChainEpoch.claimableAtSec > nowSec,
@@ -666,7 +668,9 @@ export function VerificationProofsView({ ctx }: { ctx: TerminalSlotContext }) {
                     return localMatchesApi ? (
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/40 bg-[#2EE59D]/12 px-3 py-1 font-mono text-[10px] font-semibold text-[#2EE59D]">
                         <ShieldCheck className="h-3 w-3" />
-                        2-WAY LOCAL/API MATCH (PRE-VAULT)
+                        {vaultConfigured
+                          ? '2-WAY LOCAL/API MATCH (PENDING ON-CHAIN)'
+                          : '2-WAY LOCAL/API MATCH (PRE-VAULT)'}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF4D6D]/45 bg-[#FF4D6D]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#FF4D6D]">

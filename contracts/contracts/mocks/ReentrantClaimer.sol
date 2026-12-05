@@ -15,6 +15,7 @@ interface IRademaVaultClaim {
     ) external;
     function claimPassiveYield() external returns (uint256);
     function stake(uint256 amount) external;
+    function setStakeOperator(address operator, bool approved) external;
 }
 
 /// @title ReentrantClaimer
@@ -68,6 +69,10 @@ contract ReentrantClaimer {
         _mode = 3;
         _armed = true;
         _vault.claimPassiveYield();
+    }
+
+    function approveOperator(address vault, address operator, bool approved) external {
+        IRademaVaultClaim(vault).setStakeOperator(operator, approved);
     }
 
     receive() external payable {

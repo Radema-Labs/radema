@@ -47,7 +47,7 @@ export function formatHypeWei(weiStr: string | null | undefined, maxDecimals = 3
     }
     return val.toLocaleString('en-US', {
       minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
+      maximumFractionDigits: Math.max(4, maxDecimals),
     });
   } catch {
     return '0.00';

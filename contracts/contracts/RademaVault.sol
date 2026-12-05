@@ -39,6 +39,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     uint256 public constant PASSIVE_FEE_BPS = 3_000;
     uint256 public constant STREAM_DURATION = 6 hours;
     uint256 private constant STREAM_PRECISION = 1e18;
+    uint256 private constant MIN_STREAM_EXTEND_WEI = 1e14;
     uint64 public constant OPTIMISTIC_CLAIM_DELAY = 1 hours;
     uint64 public constant KEEPER_TIMELOCK = 24 hours;
     uint64 public constant DWELL_MATURITY = 4 hours;
@@ -97,6 +98,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
 
     mapping(address => uint256) public userRewardPerTokenPaid;
     mapping(address => uint256) public passiveRewards;
+    mapping(address => mapping(address => bool)) public stakeOperators;
 
     mapping(address => Checkpoint[]) private _checkpoints;
     mapping(uint256 => mapping(address => bytes32)) public commitments;
@@ -111,6 +113,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     event MontraFeesPulled(address indexed caller, uint256 amount);
     event PassiveStreamNotified(uint256 amount, uint256 rewardRateScaled, uint64 periodFinish);
     event PassiveYieldClaimed(address indexed account, address indexed recipient, uint256 amount);
+    event StakeOperatorUpdated(address indexed account, address indexed operator, bool approved);
     event Staked(
         address indexed user,
         uint256 amount,
@@ -156,6 +159,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
 
     error InvalidKeeper();
     error InvalidRecipient();
+    error UnauthorizedStakeOperator();
     error InvalidGenesisTime();
     error InvalidEpochDuration();
     error ConfigAlreadyLocked();
@@ -285,16 +289,29 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
     // Zero-Lockup Staking & TWAB Checkpointing
     // -------------------------------------------------------------------------
 
+    /// @notice Grants or revokes permission for an external operator (e.g. auto-compound periphery) to call `stakeFor` on caller's behalf.
+    /// @param operator External contract or wallet allowed to stake on caller's behalf.
+    /// @param approved True to authorize, false to revoke.
+    function setStakeOperator(address operator, bool approved) external {
+        if (operator == address(0)) revert InvalidRecipient();
+        stakeOperators[msg.sender][operator] = approved;
+        emit StakeOperatorUpdated(msg.sender, operator, approved);
+    }
+
     /// @notice Stakes $RDMA tokens for caller and records a TWAB + anti-dwell-laundering checkpoint.
     /// @param amount Quantity of $RDMA tokens to stake.
     function stake(uint256 amount) external nonReentrant {
         _stakeInternal(msg.sender, msg.sender, amount);
     }
 
-    /// @notice Stakes $RDMA tokens pulled from caller on behalf of `beneficiary` (auto-compound periphery hook).
+    /// @notice Stakes $RDMA tokens pulled from caller on behalf of `beneficiary` (requires opt-in operator approval unless caller == beneficiary).
     /// @param beneficiary Account receiving the staked balance, dwell checkpoints, and passive stream share.
     /// @param amount Quantity of $RDMA tokens to stake.
     function stakeFor(address beneficiary, uint256 amount) external nonReentrant {
+        if (beneficiary == address(0) || beneficiary == address(this)) revert InvalidRecipient();
+        if (beneficiary != msg.sender && !stakeOperators[beneficiary][msg.sender]) {
+            revert UnauthorizedStakeOperator();
+        }
         _stakeInternal(msg.sender, beneficiary, amount);
     }
 
@@ -754,7 +771,7 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
 
     function _stakeInternal(address payer, address beneficiary, uint256 amount) private {
         if (!configLocked) revert NotConfigured();
-        if (beneficiary == address(0)) revert InvalidRecipient();
+        if (beneficiary == address(0) || beneficiary == address(this)) revert InvalidRecipient();
         if (amount == 0) revert ZeroAmount();
 
         {
@@ -848,7 +865,15 @@ contract RademaVault is Ownable2Step, ReentrancyGuard {
 
         uint256 leftoverScaled;
         if (nowTs < streamPeriodFinish) {
-            leftoverScaled = uint256(streamPeriodFinish - nowTs) * rewardRateScaled;
+            uint256 remaining = uint256(streamPeriodFinish - nowTs);
+            leftoverScaled = remaining * rewardRateScaled;
+            // Prevent dust transfers from endlessly stretching an active stream's finish timestamp.
+            if (totalToStream < MIN_STREAM_EXTEND_WEI) {
+                rewardRateScaled = (totalToStream * STREAM_PRECISION + leftoverScaled) / remaining;
+                lastStreamUpdateTime = nowTs;
+                emit PassiveStreamNotified(totalToStream, rewardRateScaled, streamPeriodFinish);
+                return;
+            }
         }
 
         rewardRateScaled = (totalToStream * STREAM_PRECISION + leftoverScaled) / STREAM_DURATION;
