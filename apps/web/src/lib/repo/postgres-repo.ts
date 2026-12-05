@@ -1,8 +1,10 @@
 import { Pool, type PoolConfig } from 'pg';
+import type { AssetSymbol } from '@radema/engine';
 import {
   DuplicateStrategyError,
   type ArenaState,
   type EpochProofSnapshot,
+  type PickemRecord,
   type StateRepository,
   type UserStrategyEntry,
   type WalletClaimRecord,
@@ -43,7 +45,39 @@ CREATE TABLE IF NOT EXISTS radema_epoch_proofs (
 
 ALTER TABLE radema_epoch_proofs
   ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'FINALIZED';
+
+CREATE TABLE IF NOT EXISTS radema_pickem_picks (
+  spectator_id TEXT NOT NULL,
+  epoch_id INTEGER NOT NULL,
+  strategy_id TEXT NOT NULL,
+  strategy_name TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (spectator_id, epoch_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_radema_pickem_epoch ON radema_pickem_picks (epoch_id);
 `;
+
+interface PickemRow {
+  spectator_id: string;
+  epoch_id: number | string;
+  strategy_id: string;
+  strategy_name: string;
+  asset: string;
+  created_at_ms: number | string;
+}
+
+function rowToPickemRecord(row: PickemRow): PickemRecord {
+  return {
+    spectatorId: row.spectator_id,
+    epochId: Number(row.epoch_id),
+    strategyId: row.strategy_id,
+    strategyName: row.strategy_name,
+    asset: row.asset as AssetSymbol,
+    createdAtMs: Number(row.created_at_ms),
+  };
+}
 
 function resolveSslConfig(connectionString: string): PoolConfig['ssl'] {
   try {
@@ -304,6 +338,82 @@ export class PostgresRepository implements StateRepository {
       if (claim) claims.push(claim);
     }
     return claims;
+  }
+
+  async savePickemPick(
+    record: PickemRecord,
+  ): Promise<{ created: boolean; record: PickemRecord }> {
+    await this.ensureSchema();
+    const spectatorId = record.spectatorId.trim().toLowerCase();
+
+    const inserted = await this.pool.query<PickemRow>(
+      `INSERT INTO radema_pickem_picks (
+         spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
+       )
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (spectator_id, epoch_id) DO NOTHING
+       RETURNING spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms`,
+      [
+        spectatorId,
+        record.epochId,
+        record.strategyId,
+        record.strategyName,
+        record.asset,
+        record.createdAtMs,
+      ],
+    );
+
+    if (inserted.rows[0]) {
+      return { created: true, record: rowToPickemRecord(inserted.rows[0]) };
+    }
+
+    const existing = await this.pool.query<PickemRow>(
+      `SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
+       FROM radema_pickem_picks
+       WHERE spectator_id = $1 AND epoch_id = $2`,
+      [spectatorId, record.epochId],
+    );
+
+    return {
+      created: false,
+      record: existing.rows[0]
+        ? rowToPickemRecord(existing.rows[0])
+        : { ...record, spectatorId },
+    };
+  }
+
+  async listPickemPicksBySpectator(
+    spectatorId: string,
+    limit = 50,
+  ): Promise<PickemRecord[]> {
+    await this.ensureSchema();
+    const normalizedSpectator = spectatorId.trim().toLowerCase();
+    const safeLimit = Math.max(1, Math.min(2_000, Math.floor(limit)));
+    const res = await this.pool.query<PickemRow>(
+      `SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
+       FROM radema_pickem_picks
+       WHERE spectator_id = $1
+       ORDER BY epoch_id DESC, created_at_ms DESC
+       LIMIT $2`,
+      [normalizedSpectator, safeLimit],
+    );
+    return res.rows.map(rowToPickemRecord);
+  }
+
+  async getPickemEpochCounts(epochId: number): Promise<Record<string, number>> {
+    await this.ensureSchema();
+    const res = await this.pool.query<{ strategy_id: string; pick_count: number | string }>(
+      `SELECT strategy_id, COUNT(*)::int AS pick_count
+       FROM radema_pickem_picks
+       WHERE epoch_id = $1
+       GROUP BY strategy_id`,
+      [epochId],
+    );
+    const counts: Record<string, number> = {};
+    for (const row of res.rows) {
+      counts[row.strategy_id] = Number(row.pick_count);
+    }
+    return counts;
   }
 
   async close(): Promise<void> {

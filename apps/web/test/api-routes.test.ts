@@ -43,6 +43,8 @@ import { POST as postMutate } from '@/app/api/strategies/mutate/route';
 import { GET as getCronTick, POST as postCronTick } from '@/app/api/cron/tick/route';
 import { GET as getEpochProof } from '@/app/api/epochs/[id]/proof/route';
 import { GET as getOgCard } from '@/app/api/og/card/route';
+import { GET as getPickem, POST as postPickem } from '@/app/api/pickem/route';
+import { PICKEM_OPEN_WINDOW_MS, SPECTATOR_COOKIE_NAME } from '@/lib/runtime/pickem';
 import { generateMetadata as generateHomeMetadata } from '@/app/page';
 import {
   buildFlexShareUrl,
@@ -2483,6 +2485,458 @@ describe('Next.js 15 RADEMA API Routes', () => {
         metadata.twitter && 'images' in metadata.twitter ? metadata.twitter.images : null;
       const firstImage = Array.isArray(twitterImages) ? String(twitterImages[0]) : String(twitterImages);
       expect(firstImage).not.toContain('USR-UNKNOWN');
+    });
+  });
+
+  describe("GET & POST /api/pickem (Zero-Gas Arena Pick'em & Streak)", () => {
+    it('mints signed HttpOnly radema_spectator cookie on first pick, tracks real crowd counts, and rejects duplicates with 409', async () => {
+      // Cold-start GET returns ready: false without minting any cookie
+      const coldRes = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', { method: 'GET' }),
+      );
+      expect(coldRes.status).toBe(200);
+      expect(coldRes.headers.get('set-cookie')).toBeNull();
+      const coldBody = await coldRes.json();
+      expect(coldBody.ready).toBe(false);
+      expect(coldBody.activeCrowd.totalPicks).toBe(0);
+
+      // Boot arena state and anchor epochStartMs to 1 minute ago (inside 5-minute open window)
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+      const nowMs = Date.now();
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 12,
+        epochStartMs: nowMs - 60_000,
+        epochEndMs: nowMs + 29 * 60_000,
+      });
+
+      // Public bot pick succeeds with 201 and issues signed HttpOnly cookie
+      const pickRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-001', epochId: 12 },
+          { 'x-forwarded-for': '10.10.0.1' },
+        ),
+      );
+      expect(pickRes.status).toBe(201);
+      const setCookie = pickRes.headers.get('set-cookie') ?? '';
+      expect(setCookie).toContain(`${SPECTATOR_COOKIE_NAME}=`);
+      expect(setCookie).toContain('HttpOnly');
+      expect(setCookie).toContain('SameSite=Lax');
+      const cookiePair = setCookie.split(';')[0] ?? '';
+      const cookieValue = cookiePair.slice(`${SPECTATOR_COOKIE_NAME}=`.length);
+      expect(cookieValue).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{64}$/);
+
+      const pickBody = await pickRes.json();
+      expect(pickBody.ready).toBe(true);
+      expect(pickBody.identityKind).toBe('anon');
+      expect(pickBody.window.targetEpochId).toBe(12);
+      expect(pickBody.window.isNextRound).toBe(false);
+      expect(pickBody.activeRoundPick.strategyId).toBe('GEN-001');
+      expect(pickBody.targetRoundPick.strategyId).toBe('GEN-001');
+      expect(pickBody.targetCrowd.totalPicks).toBe(1);
+      expect(pickBody.targetCrowd.byStrategyId['GEN-001']).toEqual({ count: 1, pct: 100 });
+
+      // Second spectator picks GEN-002 to verify real crowd distribution (50% / 50%)
+      const secondSpectatorRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-002', epochId: 12 },
+          { 'x-forwarded-for': '10.10.0.2' },
+        ),
+      );
+      expect(secondSpectatorRes.status).toBe(201);
+      const secondBody = await secondSpectatorRes.json();
+      expect(secondBody.targetCrowd.totalPicks).toBe(2);
+      expect(secondBody.targetCrowd.byStrategyId['GEN-001']).toEqual({ count: 1, pct: 50 });
+      expect(secondBody.targetCrowd.byStrategyId['GEN-002']).toEqual({ count: 1, pct: 50 });
+
+      // Duplicate pick by first spectator for same epoch rejects with 409 ALREADY_PICKED
+      const dupRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-002', epochId: 12 },
+          { 'x-forwarded-for': '10.10.0.1', cookie: cookiePair },
+        ),
+      );
+      expect(dupRes.status).toBe(409);
+      const dupBody = await dupRes.json();
+      expect(dupBody.code).toBe('ALREADY_PICKED');
+      expect(dupBody.existingPick.strategyId).toBe('GEN-001');
+
+      // Tampered cookie is safely ignored by GET /api/pickem
+      const tamperedRes = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', {
+          method: 'GET',
+          headers: { cookie: `${SPECTATOR_COOKIE_NAME}=${'a'.repeat(32)}.${'b'.repeat(64)}` },
+        }),
+      );
+      expect(tamperedRes.status).toBe(200);
+      const tamperedBody = await tamperedRes.json();
+      expect(tamperedBody.identityKind).toBe('none');
+      expect(tamperedBody.targetRoundPick).toBeNull();
+    });
+
+    it('enforces the 5-minute anti-sniping lock window and rolls target round to currentEpochId + 1 after minute 5', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+
+      // Case A: +2m elapsed (open for current round #20)
+      const nowOpen = Date.now();
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 20,
+        epochStartMs: nowOpen - 2 * 60_000,
+        epochEndMs: nowOpen + 28 * 60_000,
+      });
+
+      const openGet = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', { method: 'GET' }),
+      );
+      const openData = await openGet.json();
+      expect(openData.window.currentEpochId).toBe(20);
+      expect(openData.window.targetEpochId).toBe(20);
+      expect(openData.window.isNextRound).toBe(false);
+      expect(openData.window.locksAtMs).toBe(nowOpen - 2 * 60_000 + PICKEM_OPEN_WINDOW_MS);
+
+      const openPost = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-001', epochId: 20 },
+          { 'x-forwarded-for': '10.10.1.1' },
+        ),
+      );
+      expect(openPost.status).toBe(201);
+      const cookiePair = (openPost.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+
+      // Case B: +6m elapsed (current round #20 is locked; window rolls to #21)
+      const nowLocked = Date.now();
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 20,
+        epochStartMs: nowLocked - 6 * 60_000,
+        epochEndMs: nowLocked + 24 * 60_000,
+      });
+
+      const lockedGet = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', {
+          method: 'GET',
+          headers: { cookie: cookiePair },
+        }),
+      );
+      const lockedData = await lockedGet.json();
+      expect(lockedData.window.currentEpochId).toBe(20);
+      expect(lockedData.window.targetEpochId).toBe(21);
+      expect(lockedData.window.isNextRound).toBe(true);
+      expect(lockedData.activeRoundPick.epochId).toBe(20);
+      expect(lockedData.activeRoundPick.strategyId).toBe('GEN-001');
+      expect(lockedData.targetRoundPick).toBeNull();
+
+      // Explicit POST targeting locked round #20 MUST return 409 PICKEM_LOCKED
+      const snipeAttempt = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-002', epochId: 20 },
+          { 'x-forwarded-for': '10.10.1.2' },
+        ),
+      );
+      expect(snipeAttempt.status).toBe(409);
+      const snipeBody = await snipeAttempt.json();
+      expect(snipeBody.code).toBe('PICKEM_LOCKED');
+      expect(snipeBody.targetEpochId).toBe(21);
+
+      // POST targeting rolled next round #21 succeeds with 201
+      const nextRoundPost = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-003', epochId: 21 },
+          { 'x-forwarded-for': '10.10.1.1', cookie: cookiePair },
+        ),
+      );
+      expect(nextRoundPost.status).toBe(201);
+      const nextRoundBody = await nextRoundPost.json();
+      expect(nextRoundBody.activeRoundPick.epochId).toBe(20);
+      expect(nextRoundBody.targetRoundPick.epochId).toBe(21);
+      expect(nextRoundBody.targetRoundPick.strategyId).toBe('GEN-003');
+    });
+
+    it('rejects any origin === user strategy target with 400 to prevent mid-epoch leakage', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+      const nowMs = Date.now();
+      const templateScored = state!.scoredStrategies[0]!;
+      const privateUserStrategy = {
+        ...templateScored,
+        qualityScore: 999,
+        genome: {
+          ...templateScored.genome,
+          id: 'USR-E30-PRIVATE-001',
+          name: 'Private User Alpha',
+          origin: 'user' as const,
+          dsl: 'tanh(-0.9 * funding_z(24))',
+        },
+      };
+
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 30,
+        epochStartMs: nowMs - 60_000,
+        epochEndMs: nowMs + 29 * 60_000,
+        scoredStrategies: [privateUserStrategy, ...state!.scoredStrategies],
+      });
+
+      const userPickRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'USR-E30-PRIVATE-001', epochId: 30 },
+          { 'x-forwarded-for': '10.10.2.1' },
+        ),
+      );
+      expect(userPickRes.status).toBe(400);
+      const userPickBody = await userPickRes.json();
+      expect(userPickBody.error).toContain('public protocol agents');
+    });
+
+    it('deterministically grades Top-3 and #1 Bullseye streaks against FINALIZED proofs while ignoring PENDING proofs and user strategies', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+      const nowMs = Date.now();
+
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 6,
+        epochStartMs: nowMs - 60_000,
+        epochEndMs: nowMs + 29 * 60_000,
+      });
+
+      const makeProof = (
+        epochId: number,
+        status: 'FINALIZED' | 'PENDING',
+        rankingOrder: Array<{ id: string; origin: 'genesis' | 'user'; qualityScore: number; netReturnPct: number }>,
+      ): EpochProofSnapshot => ({
+        epochId,
+        status,
+        settledAtMs: nowMs - 10_000,
+        epochStartMs: nowMs - 1_900_000,
+        epochEndMs: nowMs - 100_000,
+        epochEndBlockHash: `0x${'11'.repeat(32)}`,
+        snapshotCid: `0x${'22'.repeat(32)}`,
+        merkleRoot: `0x${'33'.repeat(32)}`,
+        epochBudgetWei: '1000000000000000000',
+        totalEpochPayoutWei: '1000000000000000000',
+        unallocatedReserveWei: '0',
+        activeSkillPoolWei: '500000000000000000',
+        activeStakePoolWei: '500000000000000000',
+        holderYieldPoolWei: '0',
+        superDrawPoolWei: '0',
+        emptyActiveFallbackApplied: false,
+        superDrawWinners: [],
+        entries: [],
+        proofs: {},
+        strategies: rankingOrder.map((item) => ({
+          id: item.id,
+          origin: item.origin,
+          asset: 'HYPE',
+          canonicalDSL: 'tanh(-0.8 * funding_z(24))',
+          stopLossBps: 300,
+          cooldownBars: 4,
+          epochSharpe: 2.0,
+          epochMmc: 0.5,
+          tStat: 2.0,
+          maxDrawdown: 0.01,
+          subWinPos: 3,
+          passedGate: true,
+          uniqueness: 0.9,
+          qualityScore: item.qualityScore,
+          netReturnPct: item.netReturnPct,
+        })),
+      });
+
+      // Epoch 1 FINALIZED: user bot has highest score, but public bots rank GEN-001 (#1), GEN-002 (#2), GEN-003 (#3), GEN-004 (#4)
+      await repo.saveEpochProof(
+        makeProof(1, 'FINALIZED', [
+          { id: 'USR-E1-WHALE', origin: 'user', qualityScore: 99, netReturnPct: 12 },
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 4.0, netReturnPct: 2.1 },
+          { id: 'GEN-002', origin: 'genesis', qualityScore: 3.5, netReturnPct: 1.8 },
+          { id: 'GEN-003', origin: 'genesis', qualityScore: 2.5, netReturnPct: 1.1 },
+          { id: 'GEN-004', origin: 'genesis', qualityScore: 1.0, netReturnPct: 0.2 },
+        ]),
+      );
+      // Epoch 2 FINALIZED: GEN-004 is #4 (MISS)
+      await repo.saveEpochProof(
+        makeProof(2, 'FINALIZED', [
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 4.0, netReturnPct: 2.0 },
+          { id: 'GEN-002', origin: 'genesis', qualityScore: 3.0, netReturnPct: 1.5 },
+          { id: 'GEN-003', origin: 'genesis', qualityScore: 2.0, netReturnPct: 1.0 },
+          { id: 'GEN-004', origin: 'genesis', qualityScore: 1.0, netReturnPct: 0.1 },
+        ]),
+      );
+      // Epoch 3 FINALIZED: GEN-002 is #1 (BULLSEYE, +2 pts)
+      await repo.saveEpochProof(
+        makeProof(3, 'FINALIZED', [
+          { id: 'USR-E3-WHALE', origin: 'user', qualityScore: 50, netReturnPct: 8.0 },
+          { id: 'GEN-002', origin: 'genesis', qualityScore: 5.0, netReturnPct: 3.1 },
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 3.0, netReturnPct: 1.2 },
+          { id: 'GEN-003', origin: 'genesis', qualityScore: 2.0, netReturnPct: 0.8 },
+        ]),
+      );
+      // Epoch 4 FINALIZED: GEN-003 is #3 (TOP3, +1 pt)
+      await repo.saveEpochProof(
+        makeProof(4, 'FINALIZED', [
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 5.0, netReturnPct: 3.0 },
+          { id: 'GEN-002', origin: 'genesis', qualityScore: 4.0, netReturnPct: 2.0 },
+          { id: 'GEN-003', origin: 'genesis', qualityScore: 3.0, netReturnPct: 1.0 },
+          { id: 'GEN-004', origin: 'genesis', qualityScore: 1.0, netReturnPct: -0.5 },
+        ]),
+      );
+      // Epoch 5 PENDING: must be graded as SETTLING and excluded from stats!
+      await repo.saveEpochProof(
+        makeProof(5, 'PENDING', [
+          { id: 'GEN-001', origin: 'genesis', qualityScore: 9.0, netReturnPct: 5.0 },
+        ]),
+      );
+
+      // First make a live pick for Epoch 6 to get a verified spectator cookie
+      const livePickRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-001', epochId: 6 },
+          { 'x-forwarded-for': '10.10.3.1' },
+        ),
+      );
+      expect(livePickRes.status).toBe(201);
+      const cookiePair = (livePickRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const livePickBody = await livePickRes.json();
+      const spectatorId = livePickBody.activeRoundPick.spectatorId as string;
+
+      // Seed historical picks for Epochs 1..5 for the same spectator
+      const historical: Array<{ epochId: number; strategyId: string }> = [
+        { epochId: 1, strategyId: 'GEN-002' }, // TOP3 (#2) -> streak 1, +1 pt
+        { epochId: 2, strategyId: 'GEN-004' }, // MISS (#4) -> streak 0, +0 pt
+        { epochId: 3, strategyId: 'GEN-002' }, // BULLSEYE (#1 public) -> streak 1, +2 pts
+        { epochId: 4, strategyId: 'GEN-003' }, // TOP3 (#3) -> streak 2, +1 pt
+        { epochId: 5, strategyId: 'GEN-001' }, // SETTLING (PENDING proof ignored)
+      ];
+      for (const item of historical) {
+        await repo.savePickemPick({
+          spectatorId,
+          epochId: item.epochId,
+          strategyId: item.strategyId,
+          strategyName: item.strategyId,
+          asset: 'HYPE',
+          createdAtMs: nowMs - (6 - item.epochId) * 1_800_000,
+        });
+      }
+
+      const gradedRes = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', {
+          method: 'GET',
+          headers: { cookie: cookiePair },
+        }),
+      );
+      expect(gradedRes.status).toBe(200);
+      const graded = await gradedRes.json();
+
+      expect(graded.stats).toEqual({
+        currentStreak: 2,
+        bestStreak: 2,
+        totalGraded: 4,
+        top3Hits: 3,
+        bullseyeHits: 1,
+        points: 4,
+        accuracyPct: 75,
+      });
+
+      const byEpoch = new Map<number, { status: string; finalRank: number | null; points: number }>(
+        graded.history.map((h: { epochId: number; status: string; finalRank: number | null; points: number }) => [
+          h.epochId,
+          h,
+        ]),
+      );
+      expect(byEpoch.get(1)).toMatchObject({ status: 'TOP3', finalRank: 2, points: 1 });
+      expect(byEpoch.get(2)).toMatchObject({ status: 'MISS', finalRank: 4, points: 0 });
+      expect(byEpoch.get(3)).toMatchObject({ status: 'BULLSEYE', finalRank: 1, points: 2 });
+      expect(byEpoch.get(4)).toMatchObject({ status: 'TOP3', finalRank: 3, points: 1 });
+      expect(byEpoch.get(5)).toMatchObject({ status: 'SETTLING', finalRank: null, points: 0 });
+      expect(byEpoch.get(6)).toMatchObject({ status: 'LIVE', finalRank: null, points: 0 });
+      expect(graded.lastGraded.epochId).toBe(4);
+      expect(graded.lastGraded.status).toBe('TOP3');
+      expect(graded.activeRoundPick.liveRank).toBeGreaterThanOrEqual(1);
+    });
+
+    it('blocks sniping when cron rollover is delayed (nowMs >= locksAtMs) and rate-limits anonymous cookie-drop stuffing', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+
+      // 1) Delayed rollover: current epoch ended 10 minutes ago (past nextLocksAtMs = epochEndMs + 5m)
+      const nowMs = Date.now();
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 12,
+        epochStartMs: nowMs - 40 * 60_000,
+        epochEndMs: nowMs - 10 * 60_000,
+      });
+
+      const delayedGet = await getPickem(
+        new NextRequest('http://localhost:3000/api/pickem', { method: 'GET' }),
+      );
+      expect(delayedGet.status).toBe(200);
+      const delayedBody = await delayedGet.json();
+      expect(delayedBody.window.isOpen).toBe(false);
+
+      const delayedPost = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-001' },
+          { 'x-forwarded-for': '10.10.4.1' },
+        ),
+      );
+      expect(delayedPost.status).toBe(409);
+      const delayedPostBody = await delayedPost.json();
+      expect(delayedPostBody.code).toBe('PICKEM_LOCKED');
+
+      // 2) Open window: 4th cookieless anonymous mint from same IP within 30m hits 429
+      await repo.saveArenaState({
+        ...state!,
+        currentEpochId: 13,
+        epochStartMs: nowMs - 60_000,
+        epochEndMs: nowMs + 29 * 60_000,
+      });
+      for (let i = 0; i < 3; i += 1) {
+        const res = await postPickem(
+          makeJsonRequest(
+            'http://localhost:3000/api/pickem',
+            'POST',
+            { strategyId: 'GEN-001', epochId: 13 },
+            { 'x-forwarded-for': '10.10.4.2' },
+          ),
+        );
+        expect(res.status).toBe(201);
+      }
+      const fourthRes = await postPickem(
+        makeJsonRequest(
+          'http://localhost:3000/api/pickem',
+          'POST',
+          { strategyId: 'GEN-002', epochId: 13 },
+          { 'x-forwarded-for': '10.10.4.2' },
+        ),
+      );
+      expect(fourthRes.status).toBe(429);
     });
   });
 });

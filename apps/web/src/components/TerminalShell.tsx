@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useSignMessage } from 'wagmi';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
@@ -11,6 +11,7 @@ import {
   type ArenaApiResponse,
   type ArenaRosterTab,
   type CloneTemplate,
+  type PickemApiResponse,
   type TerminalDeepLink,
   type TerminalTab,
   type VaultApiResponse,
@@ -101,11 +102,13 @@ export function TerminalShell({
     tab: RoadmapModalTab;
   }>({ open: false, tab: 'roadmap' });
   const [isVerifyingStaker, setIsVerifyingStaker] = useState<boolean>(false);
+  const [pickingStrategyId, setPickingStrategyId] = useState<string | null>(null);
   const [mounted, setMounted] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const loggingOutRef = useRef<boolean>(false);
   const deepLinkAppliedRef = useRef<boolean>(false);
 
+  const queryClient = useQueryClient();
   const { address } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const { pushToast } = useTxToast();
@@ -139,10 +142,26 @@ export function TerminalShell({
     refetchInterval: 15_000,
   });
 
+  const pickemQueryKey = useMemo(
+    () => [
+      'radema-pickem',
+      address ?? 'public',
+      arenaQuery.data?.sessionWallet ?? 'anon',
+    ],
+    [address, arenaQuery.data?.sessionWallet],
+  );
+
+  const pickemQuery = useQuery<PickemApiResponse>({
+    queryKey: pickemQueryKey,
+    queryFn: () => fetchJson<PickemApiResponse>('/api/pickem'),
+    refetchInterval: 30_000,
+  });
+
   const refreshAll = useCallback(() => {
     void arenaQuery.refetch();
     void vaultQuery.refetch();
-  }, [arenaQuery, vaultQuery]);
+    void pickemQuery.refetch();
+  }, [arenaQuery, pickemQuery, vaultQuery]);
 
   // Clear verified staker session cookie cleanly when wallet disconnects or switches address.
   useEffect(() => {
@@ -157,8 +176,9 @@ export function TerminalShell({
       .finally(() => {
         loggingOutRef.current = false;
         void arenaQuery.refetch();
+        void pickemQuery.refetch();
       });
-  }, [address, arenaQuery]);
+  }, [address, arenaQuery, pickemQuery]);
 
   const handleVerifyStaker = useCallback(async () => {
     if (!address || isVerifyingStaker) return;
@@ -199,6 +219,7 @@ export function TerminalShell({
       }
 
       await arenaQuery.refetch();
+      void pickemQuery.refetch();
       pushToast({
         status: 'confirmed',
         title: verifyData.unlocked ? 'Staker Signals Unlocked' : 'Wallet Verified',
@@ -216,7 +237,67 @@ export function TerminalShell({
     } finally {
       setIsVerifyingStaker(false);
     }
-  }, [address, arenaQuery, isVerifyingStaker, pushToast, signMessageAsync]);
+  }, [address, arenaQuery, isVerifyingStaker, pickemQuery, pushToast, signMessageAsync]);
+
+  const pickingRef = useRef<boolean>(false);
+  const pickemBoundaryRefetchRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const win = pickemQuery.data?.window;
+    if (!pickemQuery.data?.ready || !win || !win.isOpen) return;
+    if (nowMs < win.locksAtMs) return;
+    const key = `${win.targetEpochId}:${win.locksAtMs}`;
+    if (pickemBoundaryRefetchRef.current === key) return;
+    pickemBoundaryRefetchRef.current = key;
+    void pickemQuery.refetch();
+  }, [nowMs, pickemQuery]);
+
+  const handlePickAgent = useCallback(
+    async (strategyId: string) => {
+      if (pickingRef.current) return;
+      pickingRef.current = true;
+      setPickingStrategyId(strategyId);
+      try {
+        const targetEpochId = pickemQuery.data?.window?.targetEpochId;
+        const res = await fetch('/api/pickem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            strategyId,
+            ...(targetEpochId ? { epochId: targetEpochId } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as Partial<PickemApiResponse> & {
+          error?: string;
+        };
+        if (!res.ok) {
+          void queryClient.invalidateQueries({ queryKey: ['radema-pickem'] });
+          throw new Error(data.error ?? `Unable to lock pick (HTTP ${res.status})`);
+        }
+        queryClient.setQueryData<PickemApiResponse>(pickemQueryKey, data as PickemApiResponse);
+        void queryClient.invalidateQueries({ queryKey: ['radema-pickem'] });
+        const picked = data.targetRoundPick ?? data.activeRoundPick;
+        pushToast({
+          status: 'confirmed',
+          title: 'Pick Locked · Zero Gas',
+          description: picked
+            ? `Locked ${picked.strategyName} for Round #${picked.epochId}. Top-3 builds streak, #1 scores Bullseye.`
+            : 'Your zero-gas round pick is locked.',
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.slice(0, 140) : 'Pick submission failed';
+        pushToast({
+          status: 'error',
+          title: 'Pick Not Locked',
+          description: msg,
+        });
+      } finally {
+        pickingRef.current = false;
+        setPickingStrategyId(null);
+      }
+    },
+    [pickemQuery.data?.window?.targetEpochId, pickemQueryKey, pushToast, queryClient],
+  );
 
   const handleOpenNextRound = useCallback(() => {
     setArenaRosterTab('queue');
@@ -665,6 +746,10 @@ export function TerminalShell({
                 isVerifyingStaker={isVerifyingStaker}
                 onVerifyStaker={() => void handleVerifyStaker()}
                 onCloneAgent={handleCloneAgent}
+                pickem={pickemQuery.data}
+                isPickemLoading={pickemQuery.isLoading}
+                pickingStrategyId={pickingStrategyId}
+                onPickAgent={(strategyId) => void handlePickAgent(strategyId)}
                 mids={stream.mids}
                 orderbook={stream.orderbook}
                 liveMetrics={liveMetrics}

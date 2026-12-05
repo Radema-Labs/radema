@@ -2,9 +2,25 @@
 
 import { useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Cpu, Eye, Lock, Share2, Sparkles, User } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Cpu,
+  Eye,
+  Loader2,
+  Lock,
+  Share2,
+  Sparkles,
+  Target,
+  User,
+} from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
-import { REDACTED_USER_DSL, type ArenaUnitMode, type CloneTemplate } from '@/lib/api-types';
+import {
+  REDACTED_USER_DSL,
+  type ArenaUnitMode,
+  type CloneTemplate,
+  type PickemApiResponse,
+} from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { RADEMA_EASE } from '@/lib/motion';
@@ -22,6 +38,9 @@ export interface AgentBentoGridProps {
   onInspectStrategy: (strategyId: string) => void;
   onCloneAgent: (template: CloneTemplate) => void;
   onShareAgent?: (strategy: PublicScoredStrategy) => void;
+  pickem?: PickemApiResponse | undefined;
+  pickingStrategyId?: string | null;
+  onPickAgent?: (strategyId: string) => void;
   isLoading: boolean;
 }
 
@@ -98,6 +117,9 @@ export function AgentBentoGrid({
   onInspectStrategy,
   onCloneAgent,
   onShareAgent,
+  pickem,
+  pickingStrategyId = null,
+  onPickAgent,
   isLoading,
 }: AgentBentoGridProps) {
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
@@ -215,6 +237,20 @@ export function AgentBentoGrid({
             const bio = getAgentPlainBio(strategy);
             const safeGradientId = `bento-spark-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
+            const targetEpochId = pickem?.ready ? (pickem.window?.targetEpochId ?? null) : null;
+            const targetPick = pickem?.targetRoundPick ?? null;
+            const activePick = pickem?.activeRoundPick ?? null;
+            const isPickedForTarget = !isSealed && targetPick?.strategyId === id;
+            const isPickedForActive = !isSealed && activePick?.strategyId === id;
+            const hasTargetPick = targetPick !== null;
+            const crowdShare = !isSealed ? pickem?.targetCrowd.byStrategyId[id] : undefined;
+            const showCrowdPct =
+              !isSealed &&
+              (pickem?.targetCrowd.totalPicks ?? 0) > 0 &&
+              crowdShare !== undefined &&
+              crowdShare.count > 0;
+            const isSubmittingThis = pickingStrategyId === id;
+
             return (
               <motion.article
                 key={id}
@@ -223,9 +259,11 @@ export function AgentBentoGrid({
                 onMouseEnter={() => onHighlightGenome(id)}
                 onMouseLeave={() => onHighlightGenome(null)}
                 className={`radema-card flex flex-col justify-between gap-4 rounded-2xl p-5 transition-all ${
-                  isSelected || isHighlighted
-                    ? 'border-[#F5A623]/50 shadow-[inset_0_1px_0_rgba(255,209,102,0.22),0_18px_40px_-24px_rgba(245,166,35,0.28)]'
-                    : ''
+                  isPickedForTarget || isPickedForActive
+                    ? 'border-[#F5A623]/60 shadow-[inset_0_1px_0_rgba(255,209,102,0.28),0_18px_40px_-24px_rgba(245,166,35,0.34)]'
+                    : isSelected || isHighlighted
+                      ? 'border-[#F5A623]/50 shadow-[inset_0_1px_0_rgba(255,209,102,0.22),0_18px_40px_-24px_rgba(245,166,35,0.28)]'
+                      : ''
                 }`}
               >
                 {/* Element 1: Header (Sigil + Name + Origin Badge + Live Status Pill) */}
@@ -236,18 +274,25 @@ export function AgentBentoGrid({
                       <h3 className="truncate font-display text-sm font-semibold tracking-tight text-[#F5F2EB]">
                         {strategy.genome.name}
                       </h3>
-                      <span
-                        className={`mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] ${
-                          isUser ? 'text-[#FFD166]' : 'text-[#8F98AD]'
-                        }`}
-                      >
-                        {isUser ? (
-                          <User className="h-2.5 w-2.5 text-[#F5A623]" />
-                        ) : (
-                          <Sparkles className="h-2.5 w-2.5 text-[#8F98AD]" />
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono text-[10px] ${
+                            isUser ? 'text-[#FFD166]' : 'text-[#8F98AD]'
+                          }`}
+                        >
+                          {isUser ? (
+                            <User className="h-2.5 w-2.5 text-[#F5A623]" />
+                          ) : (
+                            <Sparkles className="h-2.5 w-2.5 text-[#8F98AD]" />
+                          )}
+                          {isUser ? 'User Agent' : 'Protocol AI'}
+                        </span>
+                        {showCrowdPct && crowdShare && (
+                          <span className="rounded bg-[#F5A623]/12 px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums text-[#FFD166]">
+                            {crowdShare.pct}% crowd
+                          </span>
                         )}
-                        {isUser ? 'User Agent' : 'Protocol AI'}
-                      </span>
+                      </div>
                     </div>
                   </div>
 
@@ -326,6 +371,57 @@ export function AgentBentoGrid({
                 <p className="truncate text-xs text-[#9FA8BE]" title={bio}>
                   {bio}
                 </p>
+
+                {/* Element 4.5: Zero-Gas Pick'em Selector (Public Protocol Bots Only) */}
+                {!isSealed && targetEpochId !== null && onPickAgent && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#050608]/65 px-2.5 py-1.5">
+                    <span className="truncate font-mono text-[10px] text-[#8F98AD]">
+                      {isPickedForActive && activePick && !isPickedForTarget
+                        ? `Active R#${activePick.epochId} pick`
+                        : showCrowdPct && crowdShare
+                          ? `${crowdShare.pct}% crowd · ${crowdShare.count} ${crowdShare.count === 1 ? 'pick' : 'picks'}`
+                          : `Zero-gas R#${targetEpochId} pick`}
+                    </span>
+
+                    {isPickedForTarget ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#F5A623]/50 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#FFD166]">
+                        <Check className="h-3 w-3 text-[#F5A623]" />
+                        PICKED · R#{targetEpochId}
+                      </span>
+                    ) : hasTargetPick ? (
+                      <span
+                        title={
+                          targetPick
+                            ? `You already locked ${targetPick.strategyName} for Round #${targetEpochId}`
+                            : 'Pick already locked for this round'
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#7D869B]"
+                      >
+                        <Lock className="h-2.5 w-2.5" />
+                        Locked
+                      </span>
+                    ) : !pickem?.window?.isOpen ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#7D869B]">
+                        <Lock className="h-2.5 w-2.5" />
+                        Rollover
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={Boolean(pickingStrategyId)}
+                        onClick={() => onPickAgent(id)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#F5A623]/40 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/75 hover:bg-[#F5A623]/22 disabled:opacity-50"
+                      >
+                        {isSubmittingThis ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Target className="h-3 w-3" />
+                        )}
+                        Pick R#{targetEpochId}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Element 5: Action Row (X-Ray Brain + Clone & Beat) */}
                 <div className="flex items-center gap-2 border-t border-white/[0.06] pt-3">

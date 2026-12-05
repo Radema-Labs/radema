@@ -5,15 +5,19 @@ import {
   DuplicateStrategyError,
   type ArenaState,
   type EpochProofSnapshot,
+  type PickemRecord,
   type StateRepository,
   type UserStrategyEntry,
   type WalletClaimRecord,
 } from './types';
 
+const MAX_JSON_PICKEM_RECORDS = 5_000;
+
 interface JsonStoreDocument {
   arenaState: ArenaState | null;
   strategies: Record<string, UserStrategyEntry[]>;
   epochProofs: Record<string, EpochProofSnapshot>;
+  pickemPicks?: PickemRecord[];
 }
 
 function createEmptyDocument(): JsonStoreDocument {
@@ -21,6 +25,7 @@ function createEmptyDocument(): JsonStoreDocument {
     arenaState: null,
     strategies: {},
     epochProofs: {},
+    pickemPicks: [],
   };
 }
 
@@ -75,6 +80,7 @@ export class JsonFileRepository implements StateRepository {
         arenaState: parsed.arenaState ?? null,
         strategies: parsed.strategies ?? {},
         epochProofs: parsed.epochProofs ?? {},
+        pickemPicks: Array.isArray(parsed.pickemPicks) ? parsed.pickemPicks : [],
       };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -220,5 +226,61 @@ export class JsonFileRepository implements StateRepository {
     }
 
     return claims.sort((a, b) => b.epochId - a.epochId);
+  }
+
+  async savePickemPick(
+    record: PickemRecord,
+  ): Promise<{ created: boolean; record: PickemRecord }> {
+    return this.enqueueWrite(async () => {
+      const doc = await this.readDocument();
+      const picks = Array.isArray(doc.pickemPicks) ? [...doc.pickemPicks] : [];
+      const normalizedSpectator = record.spectatorId.trim().toLowerCase();
+
+      const existing = picks.find(
+        (item) =>
+          item.spectatorId.toLowerCase() === normalizedSpectator &&
+          item.epochId === record.epochId,
+      );
+      if (existing) {
+        return { created: false, record: existing };
+      }
+
+      const normalizedRecord: PickemRecord = {
+        ...record,
+        spectatorId: normalizedSpectator,
+      };
+      picks.push(normalizedRecord);
+
+      if (picks.length > MAX_JSON_PICKEM_RECORDS) {
+        picks.splice(0, picks.length - MAX_JSON_PICKEM_RECORDS);
+      }
+
+      doc.pickemPicks = picks;
+      await this.writeDocumentAtomic(doc);
+      return { created: true, record: normalizedRecord };
+    });
+  }
+
+  async listPickemPicksBySpectator(
+    spectatorId: string,
+    limit = 50,
+  ): Promise<PickemRecord[]> {
+    const doc = await this.readDocument();
+    const normalizedSpectator = spectatorId.trim().toLowerCase();
+    const safeLimit = Math.max(1, Math.min(2_000, Math.floor(limit)));
+    return (doc.pickemPicks ?? [])
+      .filter((item) => item.spectatorId.toLowerCase() === normalizedSpectator)
+      .sort((a, b) => b.epochId - a.epochId || b.createdAtMs - a.createdAtMs)
+      .slice(0, safeLimit);
+  }
+
+  async getPickemEpochCounts(epochId: number): Promise<Record<string, number>> {
+    const doc = await this.readDocument();
+    const counts: Record<string, number> = {};
+    for (const item of doc.pickemPicks ?? []) {
+      if (item.epochId !== epochId) continue;
+      counts[item.strategyId] = (counts[item.strategyId] ?? 0) + 1;
+    }
+    return counts;
   }
 }

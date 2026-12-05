@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.4.0',
+    tag: "ARENA PICK'EM & STREAKS",
+    title: "Zero-Gas 30m Arena Pick'em & Verified Spectator Streaks",
+    highlights: [
+      "Launched zero-gas 1-click Pick'em (GET/POST /api/pickem) backed by signed HttpOnly spectator cookies or verified EVM sessions with persistent JSON/Postgres storage.",
+      'Enforced an anti-sniping 5-minute lock window per 30-minute round, immutable 1-pick-per-epoch constraints, and strict public protocol bot filtering (zero user strategy leakage).',
+      'Added deterministic Top-3 streak (+1 pt) and exact #1 Bullseye (+2 pts) grading against FINALIZED epoch proofs, live crowd distribution percentages, and 1-click Share My Pick flex cards.',
+    ],
+  },
+  {
     version: 'v1.3.0',
     tag: 'FLEX CARDS & DEEP LINKS',
     title: 'Verified Obsidian Flex Cards & 1-Click Beat-This-Agent Links',

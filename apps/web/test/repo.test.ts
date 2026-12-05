@@ -274,4 +274,86 @@ describe('StateRepository (JsonFileRepository & factory)', () => {
     await repo.saveEpochProof({ ...proof, status: 'FINALIZED', merkleRoot: `0x${'cc'.repeat(32)}` });
     expect((await repo.getEpochProof(5))?.merkleRoot).toBe(`0x${'bb'.repeat(32)}`);
   });
+
+  it('persists PickemRecord with atomic (spectatorId, epochId) uniqueness, spectator listing, and epoch counts', async () => {
+    const repo = new JsonFileRepository(path.join(tempDir, 'pickem-state.json'));
+
+    expect(await repo.listPickemPicksBySpectator('anon:aaaa')).toEqual([]);
+    expect(await repo.getPickemEpochCounts(10)).toEqual({});
+
+    const first = await repo.savePickemPick({
+      spectatorId: 'Anon:0123456789ABCDEF0123456789ABCDEF',
+      epochId: 10,
+      strategyId: 'GEN-001',
+      strategyName: 'Funding Contrarian',
+      asset: 'HYPE',
+      createdAtMs: 1_767_225_610_000,
+    });
+    expect(first.created).toBe(true);
+    expect(first.record.spectatorId).toBe('anon:0123456789abcdef0123456789abcdef');
+
+    // Duplicate for same spectator + epoch must fail atomically and preserve original pick
+    const duplicate = await repo.savePickemPick({
+      spectatorId: 'anon:0123456789abcdef0123456789abcdef',
+      epochId: 10,
+      strategyId: 'GEN-002',
+      strategyName: 'Momentum Surge',
+      asset: 'BTC',
+      createdAtMs: 1_767_225_620_000,
+    });
+    expect(duplicate.created).toBe(false);
+    expect(duplicate.record.strategyId).toBe('GEN-001');
+
+    // Different epoch for same spectator succeeds
+    const nextRound = await repo.savePickemPick({
+      spectatorId: 'anon:0123456789abcdef0123456789abcdef',
+      epochId: 11,
+      strategyId: 'GEN-002',
+      strategyName: 'Momentum Surge',
+      asset: 'BTC',
+      createdAtMs: 1_767_227_410_000,
+    });
+    expect(nextRound.created).toBe(true);
+
+    // Another spectator in epoch 10 succeeds and updates counts
+    const otherSpectator = await repo.savePickemPick({
+      spectatorId: 'wallet:0x1111111111111111111111111111111111111111',
+      epochId: 10,
+      strategyId: 'GEN-001',
+      strategyName: 'Funding Contrarian',
+      asset: 'HYPE',
+      createdAtMs: 1_767_225_630_000,
+    });
+    expect(otherSpectator.created).toBe(true);
+
+    const thirdSpectator = await repo.savePickemPick({
+      spectatorId: 'wallet:0x2222222222222222222222222222222222222222',
+      epochId: 10,
+      strategyId: 'GEN-003',
+      strategyName: 'ETH Mean Reverter',
+      asset: 'ETH',
+      createdAtMs: 1_767_225_640_000,
+    });
+    expect(thirdSpectator.created).toBe(true);
+
+    const history = await repo.listPickemPicksBySpectator(
+      'anon:0123456789abcdef0123456789abcdef',
+    );
+    expect(history.map((p) => p.epochId)).toEqual([11, 10]);
+
+    const limited = await repo.listPickemPicksBySpectator(
+      'anon:0123456789abcdef0123456789abcdef',
+      1,
+    );
+    expect(limited).toHaveLength(1);
+    expect(limited[0]?.epochId).toBe(11);
+
+    expect(await repo.getPickemEpochCounts(10)).toEqual({
+      'GEN-001': 2,
+      'GEN-003': 1,
+    });
+    expect(await repo.getPickemEpochCounts(11)).toEqual({
+      'GEN-002': 1,
+    });
+  });
 });

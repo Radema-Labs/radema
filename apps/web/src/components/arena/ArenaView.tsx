@@ -18,7 +18,9 @@ import {
   type ArenaStageMode,
   type ArenaUnitMode,
   type CloneTemplate,
+  type PickemApiResponse,
 } from '@/lib/api-types';
+import type { PickemRecord } from '@/lib/repo/types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { AssetMidState, OrderbookMicrostructure } from '@/lib/hooks/useHyperCoreStream';
 import type { LiveArenaMetricsResult } from '@/lib/hooks/useLiveArenaMetrics';
@@ -34,6 +36,7 @@ import { buildFlexShareUrl, buildOgCardImagePath } from '@/lib/og/share-urls';
 import { ShareFlexModal } from '@/components/ShareFlexModal';
 import { TopPodium } from './TopPodium';
 import { BroadcastTicker } from './BroadcastTicker';
+import { PickemStrip } from './PickemStrip';
 import { EquityCurveChart } from './EquityCurveChart';
 import { LiveBattleRail } from './LiveBattleRail';
 import { AgentBentoGrid } from './AgentBentoGrid';
@@ -58,6 +61,10 @@ export interface ArenaViewProps {
   isVerifyingStaker?: boolean;
   onVerifyStaker?: () => void;
   onCloneAgent: (template: CloneTemplate) => void;
+  pickem?: PickemApiResponse | undefined;
+  isPickemLoading?: boolean;
+  pickingStrategyId?: string | null;
+  onPickAgent?: (strategyId: string) => void;
   mids: Record<AssetSymbol, AssetMidState>;
   orderbook: OrderbookMicrostructure | null;
   liveMetrics: LiveArenaMetricsResult;
@@ -82,6 +89,10 @@ export function ArenaView({
   isVerifyingStaker = false,
   onVerifyStaker,
   onCloneAgent,
+  pickem,
+  isPickemLoading = false,
+  pickingStrategyId = null,
+  onPickAgent,
   mids,
   orderbook,
   liveMetrics,
@@ -98,6 +109,7 @@ export function ArenaView({
     name: string;
     asset: AssetSymbol;
     returnPct: number;
+    pickEpochId?: number;
   } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
@@ -195,6 +207,24 @@ export function ArenaView({
       });
     },
     [metricsById],
+  );
+
+  const handleSharePick = useCallback(
+    (pick: PickemRecord) => {
+      const live = metricsById[pick.strategyId];
+      const strat = scoredStrategies.find((s) => s.genome.id === pick.strategyId);
+      const returnPct = live
+        ? live.liveReturnPct
+        : (strat?.simulation.netReturnPct ?? 0);
+      setShareAgent({
+        id: pick.strategyId,
+        name: pick.strategyName,
+        asset: pick.asset,
+        returnPct,
+        pickEpochId: pick.epochId,
+      });
+    },
+    [metricsById, scoredStrategies],
   );
 
   const handleToggleFocusAsset = (asset: AssetSymbol) => {
@@ -318,6 +348,19 @@ export function ArenaView({
             />
           </div>
         </div>
+
+        {/* Section 2.5: Zero-Gas 30m Arena Pick'em & Live Spectator Streak */}
+        <PickemStrip
+          pickem={pickem}
+          strategies={scoredStrategies}
+          liveRankedIds={liveRankedIds}
+          nowMs={nowMs}
+          mounted={mounted}
+          isLoading={isPickemLoading}
+          onInspectStrategy={(id) => onSelectGenome(id)}
+          onSharePick={handleSharePick}
+          onOpenForge={onOpenForge}
+        />
 
         {/* Section 3: Unified Tabbed Arena Roster (Default: CreatorBid-Style Agent Cards) */}
         <section className="radema-card rounded-2xl p-5 sm:p-6">
@@ -470,6 +513,9 @@ export function ArenaView({
                 onInspectStrategy={(id) => onSelectGenome(id)}
                 onCloneAgent={onCloneAgent}
                 onShareAgent={handleShareAgent}
+                pickem={pickem}
+                pickingStrategyId={pickingStrategyId}
+                onPickAgent={onPickAgent}
                 isLoading={isLoading}
               />
             )}
@@ -666,25 +712,41 @@ export function ArenaView({
       <ShareFlexModal
         open={shareAgent !== null}
         onClose={() => setShareAgent(null)}
-        title={shareAgent ? `Share ${shareAgent.name}` : 'Share Agent Flex Card'}
+        title={
+          shareAgent
+            ? shareAgent.pickEpochId
+              ? `Share Round #${shareAgent.pickEpochId} Pick`
+              : `Share ${shareAgent.name}`
+            : 'Share Agent Flex Card'
+        }
         subtitle={
           shareAgent
-            ? `${shareAgent.id} · ${shareAgent.asset}-PERP · ${formatSignedPct(shareAgent.returnPct, 2)} live`
+            ? shareAgent.pickEpochId
+              ? `${shareAgent.name} · ${shareAgent.asset}-PERP · Round #${shareAgent.pickEpochId} Pick'em`
+              : `${shareAgent.id} · ${shareAgent.asset}-PERP · ${formatSignedPct(shareAgent.returnPct, 2)} live`
             : undefined
         }
         cardImageUrl={buildOgCardImagePath({ agentId: shareAgent?.id })}
-        sharePath={buildFlexShareUrl('', { cloneAgentId: shareAgent?.id })}
+        sharePath={
+          shareAgent?.pickEpochId
+            ? buildFlexShareUrl('', { agentId: shareAgent.id })
+            : buildFlexShareUrl('', { cloneAgentId: shareAgent?.id })
+        }
         shareText={
           shareAgent
-            ? `${shareAgent.name} (${shareAgent.asset}-PERP) is ${formatSignedPct(shareAgent.returnPct, 2)} live on RADEMA. Think you can beat this autonomous agent?`
+            ? shareAgent.pickEpochId
+              ? `I called ${shareAgent.name} (${shareAgent.asset}-PERP) for Round #${shareAgent.pickEpochId} on RADEMA — live out-of-sample on HyperCore 1m. Beat my pick:`
+              : `${shareAgent.name} (${shareAgent.asset}-PERP) is ${formatSignedPct(shareAgent.returnPct, 2)} live on RADEMA. Think you can beat this autonomous agent?`
             : 'Beat the live autonomous agents on RADEMA.'
         }
         downloadFilename={
           shareAgent
-            ? `radema-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
+            ? shareAgent.pickEpochId
+              ? `radema-pick-r${shareAgent.pickEpochId}-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
+              : `radema-${shareAgent.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.png`
             : 'radema-agent-card.png'
         }
-        copyLinkLabel="Copy Beat-Me Link"
+        copyLinkLabel={shareAgent?.pickEpochId ? 'Copy Pick Link' : 'Copy Beat-Me Link'}
       />
     </>
   );

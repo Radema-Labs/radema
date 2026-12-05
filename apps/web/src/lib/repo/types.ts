@@ -248,6 +248,15 @@ export interface EpochProofSnapshot {
   finalizedTxHash?: `0x${string}`;
 }
 
+export interface PickemRecord {
+  spectatorId: string;
+  epochId: number;
+  strategyId: string;
+  strategyName: string;
+  asset: AssetSymbol;
+  createdAtMs: number;
+}
+
 export class DuplicateStrategyError extends Error {
   readonly epochId: number;
   readonly wallet: string;
@@ -269,6 +278,9 @@ export interface StateRepository {
   getEpochProof(epochId: number): Promise<EpochProofSnapshot | null>;
   listEpochIds(): Promise<number[]>;
   listEpochProofsForWallet(wallet: `0x${string}`): Promise<WalletClaimRecord[]>;
+  savePickemPick(record: PickemRecord): Promise<{ created: boolean; record: PickemRecord }>;
+  listPickemPicksBySpectator(spectatorId: string, limit?: number): Promise<PickemRecord[]>;
+  getPickemEpochCounts(epochId: number): Promise<Record<string, number>>;
   withTickLock?<T>(fn: () => Promise<T>): Promise<T | null>;
   isEphemeral(): boolean;
 }

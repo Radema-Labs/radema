@@ -12,6 +12,18 @@ import type {
 import type { PublicArenaState } from '@/lib/runtime/tick-service';
 import type { MONTRA_ADDRESSES } from '@/lib/chains';
 
+export type {
+  ActiveRoundPickSummary,
+  GradedPickemRecord,
+  GradedPickStatus,
+  PickemApiResponse,
+  PickemCrowdDistribution,
+  PickemCrowdShare,
+  PickemStats,
+  PickemWindow,
+  SpectatorIdentityKind,
+} from '@/lib/runtime/pickem';
+
 export const REDACTED_USER_DSL = '[COMMITTED — REVEALED POST-EPOCH]' as const;
 
 export type TerminalTab = 'arena' | 'forge' | 'vault' | 'proofs';
