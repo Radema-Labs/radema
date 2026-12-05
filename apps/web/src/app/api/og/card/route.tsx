@@ -440,10 +440,18 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                   flexDirection: 'row',
                   gap: 14,
                   marginTop: 18,
+                  width: '100%',
                 }}
               >
                 {card.kind === 'settled_epoch' ? (
-                  <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      gap: 14,
+                      width: '100%',
+                    }}
+                  >
                     <MetricPill
                       label="Jackpot Winners"
                       value={String(card.jackpotWinnersCount)}
@@ -463,9 +471,16 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                       }
                       accentColor={returnColor}
                     />
-                  </>
+                  </div>
                 ) : (
-                  <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      gap: 14,
+                      width: '100%',
+                    }}
+                  >
                     <MetricPill
                       label="Quality Score"
                       value={card.qualityScore.toFixed(2)}
@@ -481,7 +496,7 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                       value={card.passedGate ? 'QUALIFIED' : 'TRACKING'}
                       accentColor={card.passedGate ? '#2EE59D' : '#9FA8BE'}
                     />
-                  </>
+                  </div>
                 )}
               </div>
             </div>
@@ -502,13 +517,22 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
               }}
             >
               {isLiveAgent ? (
-                <>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    width: '100%',
+                    height: '100%',
+                  }}
+                >
                   <div
                     style={{
                       display: 'flex',
                       flexDirection: 'row',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      width: '100%',
                     }}
                   >
                     <div
@@ -621,15 +645,24 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                       </svg>
                     </div>
                   </div>
-                </>
+                </div>
               ) : (
-                <>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    width: '100%',
+                    height: '100%',
+                  }}
+                >
                   <div
                     style={{
                       display: 'flex',
                       flexDirection: 'row',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      width: '100%',
                     }}
                   >
                     <div
@@ -731,7 +764,7 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                       </div>
                     </div>
                   </div>
-                </>
+                </div>
               )}
             </div>
           </div>
