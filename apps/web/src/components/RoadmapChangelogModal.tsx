@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.2.0',
+    tag: 'STRATEGY FORGE V2',
+    title: 'Plain-English Thesis Compiler, Live #1 Ghost Race & DSL v2',
+    highlights: [
+      'Added 7 perp-native RademaDSL v2 primitives: basis(), basis_z(n), efficiency(n), vwap_z(n), wick_skew(n), lead_ret(ASSET, n), and ntz(expr, delta) fee-shield hysteresis.',
+      'Launched Plain-English Thesis → Agent compilation (POST /api/strategies/compile) with 4 curated presets and instant clause breakdown.',
+      'Upgraded 6h preview into a Live #1 Public Leader Ghost Race dual-curve chart plus a 2×2 Pre-Commit Quant Diagnostics Lab (3-way PnL attribution with 1-click Fee Shield, 12×30m rolling rounds, public-pool MMC originality radar, and 4-perturbation overfit stress check).',
+    ],
+  },
+  {
     version: 'v1.1.0',
     tag: 'WALK-AWAY VAULT',
     title: 'RademaVault v2: Autonomous Passive HYPE Stream & 1h Optimistic Guard',

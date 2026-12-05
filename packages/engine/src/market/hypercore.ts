@@ -187,6 +187,7 @@ export function alignCandlesAndFunding(
   }
 
   const fundingRates = new Float64Array(fundingLen);
+  const fundingPremiums = new Float64Array(fundingLen);
   const hourlyFunding: FundingPoint[] = [];
 
   for (let h = 0; h < fundingLen; h += 1) {
@@ -194,6 +195,8 @@ export function alignCandlesAndFunding(
     const point = fundingByBucket.get(hourTs);
     if (point !== undefined) {
       fundingRates[h] = point.fundingRate;
+      fundingPremiums[h] =
+        point.premium !== undefined && Number.isFinite(point.premium) ? point.premium : 0;
       hourlyFunding.push(point);
     }
   }
@@ -212,6 +215,7 @@ export function alignCandlesAndFunding(
     fundingByBar,
     hourlyFunding,
     fundingRates,
+    fundingPremiums,
     fundingGridStartMs,
     evalStartIndex: WARMUP_BARS,
     evalBars,

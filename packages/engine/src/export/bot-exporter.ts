@@ -7,10 +7,15 @@ function collectReferencedAssets(node: AstNode, target: AssetSymbol, out: Set<As
   switch (node.kind) {
     case 'num':
     case 'funding':
+    case 'basis':
     case 'feat1n':
       return;
     case 'beta_spread':
+    case 'lead_ret':
       out.add(node.refAsset);
+      return;
+    case 'ntz':
+      collectReferencedAssets(node.x, target, out);
       return;
     case 'neg':
     case 'fn1':
@@ -111,8 +116,11 @@ type AstNode =
   | { kind: 'clip'; x: AstNode; lo: AstNode; hi: AstNode }
   | { kind: 'if_gt'; a: AstNode; b: AstNode; thenBranch: AstNode; elseBranch: AstNode }
   | { kind: 'funding' }
+  | { kind: 'basis' }
   | { kind: 'feat1n'; fn: string; n: number }
-  | { kind: 'beta_spread'; refAsset: string; n: number };
+  | { kind: 'beta_spread'; refAsset: string; n: number }
+  | { kind: 'lead_ret'; refAsset: string; n: number }
+  | { kind: 'ntz'; x: AstNode; delta: number };
 
 const STRATEGY_AST: AstNode = ${astJson};
 
@@ -129,6 +137,7 @@ interface Candle1m {
 interface AssetSeries {
   candles: Candle1m[];
   fundingByHour: Map<number, number>;
+  premiumByHour: Map<number, number>;
 }
 
 function sanitize(value: number): number {
@@ -162,7 +171,7 @@ async function fetchClosedSeries(coin: string, cutoffMs: number): Promise<AssetS
       type: 'candleSnapshot',
       req: { coin, interval: '1m', startTime, endTime: cutoffMs },
     }),
-    postHyperliquid<Array<{ time: number; fundingRate: string }>>({
+    postHyperliquid<Array<{ time: number; fundingRate: string; premium?: string }>>({
       type: 'fundingHistory',
       coin,
       startTime: fundingStart,
@@ -194,7 +203,7 @@ async function fetchClosedSeries(coin: string, cutoffMs: number): Promise<AssetS
   }
 
   if (closedCandles.length === 0) {
-    return { candles: [], fundingByHour: new Map() };
+    return { candles: [], fundingByHour: new Map(), premiumByHour: new Map() };
   }
 
   // Match engine hypercore.ts alignment: resolve initialClose so every asset emits an identical grid.
@@ -239,14 +248,20 @@ async function fetchClosedSeries(coin: string, cutoffMs: number): Promise<AssetS
   }
 
   const fundingByHour = new Map<number, number>();
+  const premiumByHour = new Map<number, number>();
   for (const pt of rawFunding) {
     const bucket = Math.floor(pt.time / HOUR_MS) * HOUR_MS;
     if (bucket <= lastClosedOpen) {
-      fundingByHour.set(bucket, Number(pt.fundingRate));
+      const rate = Number(pt.fundingRate);
+      if (Number.isFinite(rate)) {
+        fundingByHour.set(bucket, rate);
+      }
+      const prem = pt.premium !== undefined ? Number(pt.premium) : 0;
+      premiumByHour.set(bucket, Number.isFinite(prem) ? prem : 0);
     }
   }
 
-  return { candles, fundingByHour };
+  return { candles, fundingByHour, premiumByHour };
 }
 
 function meanAndStd(values: readonly number[]): { mean: number; std: number } {
@@ -265,7 +280,7 @@ function meanAndStd(values: readonly number[]): { mean: number; std: number } {
 }
 
 function evalFeature1N(series: AssetSeries, fn: string, n: number, idx: number): number {
-  const { candles, fundingByHour } = series;
+  const { candles, fundingByHour, premiumByHour } = series;
   if (idx < 0 || idx >= candles.length) return 0;
 
   if (fn === 'ret') {
@@ -335,6 +350,56 @@ function evalFeature1N(series: AssetSeries, fn: string, n: number, idx: number):
     const prev = fundingByHour.get(latestHour - n * HOUR_MS) ?? 0;
     return sanitize((curr - prev) * 1e4);
   }
+  if (fn === 'basis_z') {
+    const latestHour = Math.floor(candles[idx]!.t / HOUR_MS) * HOUR_MS;
+    const window: number[] = [];
+    for (let h = n - 1; h >= 0; h -= 1) {
+      window.push(premiumByHour.get(latestHour - h * HOUR_MS) ?? 0);
+    }
+    const { mean, std } = meanAndStd(window);
+    const curr = window[window.length - 1] ?? 0;
+    return std < EPS ? 0 : sanitize((curr - mean) / std);
+  }
+  if (fn === 'efficiency') {
+    if (idx < n) return 0;
+    let pathLen = 0;
+    for (let i = idx - n + 1; i <= idx; i += 1) {
+      pathLen += Math.abs(candles[i]!.c - candles[i - 1]!.c);
+    }
+    if (pathLen <= EPS) return 0;
+    return clamp(sanitize(Math.abs(candles[idx]!.c - candles[idx - n]!.c) / pathLen), 0, 1);
+  }
+  if (fn === 'vwap_z') {
+    if (idx + 1 < n) return 0;
+    const closes: number[] = [];
+    let sumPV = 0;
+    let sumV = 0;
+    for (let i = idx - n + 1; i <= idx; i += 1) {
+      const b = candles[i]!;
+      closes.push(b.c);
+      const tp = (b.h + b.l + b.c) / 3;
+      sumPV += tp * b.v;
+      sumV += b.v;
+    }
+    const { mean, std } = meanAndStd(closes);
+    if (std <= EPS) return 0;
+    const vwap = sumV > EPS ? sumPV / sumV : mean;
+    return clamp(sanitize((candles[idx]!.c - vwap) / std), -6, 6);
+  }
+  if (fn === 'wick_skew') {
+    if (idx + 1 < n) return 0;
+    let sum = 0;
+    for (let i = idx - n + 1; i <= idx; i += 1) {
+      const b = candles[i]!;
+      const range = b.h - b.l;
+      if (range > EPS) {
+        const lowerWick = Math.min(b.o, b.c) - b.l;
+        const upperWick = b.h - Math.max(b.o, b.c);
+        sum += clamp(sanitize((lowerWick - upperWick) / range), -1, 1);
+      }
+    }
+    return sanitize(sum / n);
+  }
   return 0;
 }
 
@@ -375,45 +440,55 @@ function evalAst(
   node: AstNode,
   seriesMap: Record<string, AssetSeries>,
   idx: number,
+  prevPos = 0,
 ): number {
   const target = seriesMap[ASSET]!;
   switch (node.kind) {
     case 'num':
       return sanitize(node.value);
     case 'neg':
-      return sanitize(-evalAst(node.arg, seriesMap, idx));
+      return sanitize(-evalAst(node.arg, seriesMap, idx, prevPos));
     case 'bin': {
-      const l = evalAst(node.left, seriesMap, idx);
-      const r = evalAst(node.right, seriesMap, idx);
+      const l = evalAst(node.left, seriesMap, idx, prevPos);
+      const r = evalAst(node.right, seriesMap, idx, prevPos);
       if (node.op === '+') return sanitize(l + r);
       if (node.op === '-') return sanitize(l - r);
       if (node.op === '*') return sanitize(l * r);
       return Math.abs(r) < EPS ? 0 : sanitize(l / r);
     }
     case 'fn1': {
-      const v = evalAst(node.arg, seriesMap, idx);
+      const v = evalAst(node.arg, seriesMap, idx, prevPos);
       if (node.fn === 'tanh') return sanitize(Math.tanh(v));
       if (node.fn === 'abs') return sanitize(Math.abs(v));
       return v > 1e-12 ? 1 : v < -1e-12 ? -1 : 0;
     }
     case 'fn2': {
-      const a = evalAst(node.a, seriesMap, idx);
-      const b = evalAst(node.b, seriesMap, idx);
+      const a = evalAst(node.a, seriesMap, idx, prevPos);
+      const b = evalAst(node.b, seriesMap, idx, prevPos);
       return node.fn === 'min' ? Math.min(a, b) : Math.max(a, b);
     }
     case 'clip': {
-      const x = evalAst(node.x, seriesMap, idx);
-      const a = evalAst(node.lo, seriesMap, idx);
-      const b = evalAst(node.hi, seriesMap, idx);
+      const x = evalAst(node.x, seriesMap, idx, prevPos);
+      const a = evalAst(node.lo, seriesMap, idx, prevPos);
+      const b = evalAst(node.hi, seriesMap, idx, prevPos);
       return clamp(x, Math.min(a, b), Math.max(a, b));
     }
     case 'if_gt':
-      return evalAst(node.a, seriesMap, idx) > evalAst(node.b, seriesMap, idx)
-        ? evalAst(node.thenBranch, seriesMap, idx)
-        : evalAst(node.elseBranch, seriesMap, idx);
+      return evalAst(node.a, seriesMap, idx, prevPos) > evalAst(node.b, seriesMap, idx, prevPos)
+        ? evalAst(node.thenBranch, seriesMap, idx, prevPos)
+        : evalAst(node.elseBranch, seriesMap, idx, prevPos);
+    case 'ntz': {
+      const targetPos = clamp(sanitize(evalAst(node.x, seriesMap, idx, prevPos)), -1, 1);
+      const held = clamp(sanitize(prevPos), -1, 1);
+      return Math.abs(targetPos - held) < node.delta ? held : targetPos;
+    }
     case 'funding': {
       const latestHour = Math.floor(target.candles[idx]!.t / HOUR_MS) * HOUR_MS;
       return sanitize((target.fundingByHour.get(latestHour) ?? 0) * 1e4);
+    }
+    case 'basis': {
+      const latestHour = Math.floor(target.candles[idx]!.t / HOUR_MS) * HOUR_MS;
+      return sanitize((target.premiumByHour.get(latestHour) ?? 0) * 1e4);
     }
     case 'feat1n':
       return evalFeature1N(target, node.fn, node.n, idx);
@@ -422,10 +497,17 @@ function evalAst(
       if (!ref || node.refAsset === ASSET) return 0;
       return evalBetaSpread(target, ref, node.n, idx);
     }
+    case 'lead_ret': {
+      const ref = seriesMap[node.refAsset];
+      if (!ref || idx < node.n || idx >= ref.candles.length) return 0;
+      const prevC = ref.candles[idx - node.n]!.c;
+      const currC = ref.candles[idx]!.c;
+      return currC > 0 && prevC > EPS ? sanitize((currC - prevC) / prevC) : 0;
+    }
   }
 }
 
-export async function runOnce(): Promise<{
+export async function runOnce(prevPos = 0): Promise<{
   asset: string;
   targetPosition: number;
   targetNotionalUsd: number;
@@ -442,7 +524,7 @@ export async function runOnce(): Promise<{
   }
 
   const lastIdx = targetSeries.candles.length - 1;
-  const rawSignal = evalAst(STRATEGY_AST, seriesMap, lastIdx);
+  const rawSignal = evalAst(STRATEGY_AST, seriesMap, lastIdx, prevPos);
   const targetPosition = clamp(sanitize(rawSignal), -1, 1);
   const targetNotionalUsd = Number((targetPosition * MAX_NOTIONAL_USD).toFixed(2));
 

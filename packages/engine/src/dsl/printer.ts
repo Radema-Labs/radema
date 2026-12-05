@@ -77,10 +77,16 @@ export function canonicalPrint(ast: AstNode): string {
       return `if_gt(${canonicalPrint(ast.a)}, ${canonicalPrint(ast.b)}, ${canonicalPrint(ast.thenBranch)}, ${canonicalPrint(ast.elseBranch)})`;
     case 'funding':
       return 'funding()';
+    case 'basis':
+      return 'basis()';
     case 'feat1n':
       return `${ast.fn}(${ast.n})`;
     case 'beta_spread':
       return `beta_spread(${ast.refAsset}, ${ast.n})`;
+    case 'lead_ret':
+      return `lead_ret(${ast.refAsset}, ${ast.n})`;
+    case 'ntz':
+      return `ntz(${canonicalPrint(ast.x)}, ${formatNumber(ast.delta)})`;
   }
 }
 

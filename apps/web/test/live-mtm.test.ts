@@ -376,11 +376,14 @@ function buildSyntheticBundle(): AlignedMarketBundle {
     const fundingGridStartMs = Math.floor(firstBarMs / HOUR_MS) * HOUR_MS - 30 * HOUR_MS;
     const fundingCount = 48;
     const fundingRates = new Float64Array(fundingCount);
+    const fundingPremiums = new Float64Array(fundingCount);
     const hourlyFunding = [];
     for (let h = 0; h < fundingCount; h += 1) {
       const rate = 0.00015 * Math.cos(h * 0.3 + asset.charCodeAt(0));
+      const premium = rate * 0.8;
       fundingRates[h] = rate;
-      hourlyFunding.push({ time: fundingGridStartMs + h * HOUR_MS, fundingRate: rate });
+      fundingPremiums[h] = premium;
+      hourlyFunding.push({ time: fundingGridStartMs + h * HOUR_MS, fundingRate: rate, premium });
     }
 
     series[asset as AssetSymbol] = {
@@ -389,6 +392,7 @@ function buildSyntheticBundle(): AlignedMarketBundle {
       fundingByBar: candles.map(() => 0.0001),
       hourlyFunding,
       fundingRates,
+      fundingPremiums,
       fundingGridStartMs,
       evalStartIndex: warmup,
       evalBars: EPOCH_BARS,
@@ -475,12 +479,19 @@ describe('buildLiveFormingCandle (Live 31st Candle Wick Tracking)', () => {
 });
 
 describe('extractAgentBrain (Real AST Feature Extraction & X-Ray Telemetry)', () => {
-  it('deduplicates repeated AST feature leaves across complex expressions', () => {
+  it('deduplicates repeated AST feature leaves across complex expressions including DSL v2 nodes', () => {
     const dsl =
-      'clip(if_gt(abs(funding_delta(3)), 0.15, -1.2 * sign(funding_delta(3)) * abs(zscore(18)), 10 * ema(18) + beta_spread(BTC, 24) + funding()), -1, 1)';
+      'ntz(if_gt(efficiency(18), 0.35, (-0.8 * basis_z(24) - 0.5 * vwap_z(24)) + (wick_skew(12) + lead_ret(BTC, 5)), (basis() + basis_z(24)) + (ema(18) + beta_spread(BTC, 24) + funding())), 0.12)';
     const { ast } = parseRademaDSL(dsl);
     const leaves = extractAstFeatureLeaves(ast);
-    expect(leaves).toHaveLength(5);
+    expect(leaves).toHaveLength(9);
+
+    const basisReading = formatFeatureReading({ kind: 'basis' }, 4.25);
+    expect(basisReading.displayValue).toBe('+4.25 bps');
+    const effReading = formatFeatureReading({ kind: 'feat1n', fn: 'efficiency', n: 18 }, 0.62);
+    expect(effReading.displayValue).toBe('62%');
+    const leadReading = formatFeatureReading({ kind: 'lead_ret', refAsset: 'BTC', n: 5 }, 0.012);
+    expect(leadReading.displayValue).toBe('+1.20%');
   });
 
   it('normalizes feature readings to [-1, 1] and synthesizes deterministic plainThought', () => {

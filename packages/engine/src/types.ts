@@ -11,6 +11,10 @@ export const FEATURE_1N_NAMES = [
   'pressure',
   'funding_z',
   'funding_delta',
+  'basis_z',
+  'efficiency',
+  'vwap_z',
+  'wick_skew',
 ] as const;
 export type Feature1N = (typeof FEATURE_1N_NAMES)[number];
 
@@ -27,8 +31,11 @@ export type AstNode =
   | { kind: 'clip'; x: AstNode; lo: AstNode; hi: AstNode }
   | { kind: 'if_gt'; a: AstNode; b: AstNode; thenBranch: AstNode; elseBranch: AstNode }
   | { kind: 'funding' }
+  | { kind: 'basis' }
   | { kind: 'feat1n'; fn: Feature1N; n: number }
-  | { kind: 'beta_spread'; refAsset: AssetSymbol; n: number };
+  | { kind: 'beta_spread'; refAsset: AssetSymbol; n: number }
+  | { kind: 'lead_ret'; refAsset: AssetSymbol; n: number }
+  | { kind: 'ntz'; x: AstNode; delta: number };
 
 export interface Candle5m {
   t: number;
@@ -52,6 +59,7 @@ export interface AlignedAssetSeries {
   fundingByBar: number[];
   hourlyFunding: FundingPoint[];
   fundingRates: Float64Array;
+  fundingPremiums: Float64Array;
   fundingGridStartMs: number;
   evalStartIndex: number;
   evalBars: number;
@@ -92,6 +100,9 @@ export interface SimulationResult {
   activeBars: number;
   totalTurnover: number;
   netReturnPct: number;
+  grossReturnPct: number;
+  feeDragPct: number;
+  fundingPnlPct: number;
   maxDrawdown: number;
   realizedVol: number;
   stopLossTriggers: number;

@@ -17,6 +17,8 @@ import {
   DSL_MAX_LOOKBACK,
   DSL_MAX_NODES,
   DSL_MIN_LOOKBACK,
+  DSL_NTZ_MAX_DELTA,
+  DSL_NTZ_MIN_DELTA,
   parseRademaDSL,
 } from '../dsl/parser.js';
 import { canonicalPrint } from '../dsl/printer.js';
@@ -34,10 +36,10 @@ const UNARY_FNS: readonly UnaryFn[] = ['tanh', 'abs', 'sign'];
 const BINARY_FNS: readonly BinaryFn[] = ['min', 'max'];
 
 const FEATURE_FAMILIES: readonly (readonly Feature1N[])[] = [
-  ['ret', 'ema', 'zscore'],
-  ['vol', 'hl_range'],
-  ['funding_z', 'funding_delta'],
-  ['pressure', 'volume_z'],
+  ['ret', 'ema', 'zscore', 'vwap_z'],
+  ['vol', 'hl_range', 'efficiency'],
+  ['funding_z', 'funding_delta', 'basis_z'],
+  ['pressure', 'volume_z', 'wick_skew'],
 ];
 
 const OP_LABELS: Record<SymbolicMutationOp, string> = {
@@ -158,10 +160,16 @@ function cloneAst(node: AstNode): AstNode {
       return { kind: 'num', value: node.value };
     case 'funding':
       return { kind: 'funding' };
+    case 'basis':
+      return { kind: 'basis' };
     case 'feat1n':
       return { kind: 'feat1n', fn: node.fn, n: node.n };
     case 'beta_spread':
       return { kind: 'beta_spread', refAsset: node.refAsset, n: node.n };
+    case 'lead_ret':
+      return { kind: 'lead_ret', refAsset: node.refAsset, n: node.n };
+    case 'ntz':
+      return { kind: 'ntz', x: cloneAst(node.x), delta: node.delta };
     case 'neg':
       return { kind: 'neg', arg: cloneAst(node.arg) };
     case 'fn1':
@@ -213,9 +221,19 @@ function collectNodeSlots(root: AstNode): {
     switch (node.kind) {
       case 'num':
       case 'funding':
+      case 'basis':
       case 'feat1n':
       case 'beta_spread':
+      case 'lead_ret':
         break;
+      case 'ntz': {
+        const c = visit(node.x, depthFromRoot + 1, (n) => {
+          node.x = n;
+        });
+        subDepth = 1 + c.depth;
+        subNodes = 1 + c.nodes;
+        break;
+      }
       case 'neg':
       case 'fn1': {
         const c = visit(node.arg, depthFromRoot + 1, (n) => {
@@ -356,14 +374,14 @@ function applyMutationOp(
 
     case 'lookback_perturb': {
       const lookbackSlots = slotsA.filter(
-        (s) => s.node.kind === 'feat1n' || s.node.kind === 'beta_spread',
+        (s) => s.node.kind === 'feat1n' || s.node.kind === 'beta_spread' || s.node.kind === 'lead_ret',
       );
       if (lookbackSlots.length === 0) {
         return null;
       }
       const slot = pickRandom(lookbackSlots, rng);
       const node = slot.node;
-      if (node.kind !== 'feat1n' && node.kind !== 'beta_spread') {
+      if (node.kind !== 'feat1n' && node.kind !== 'beta_spread' && node.kind !== 'lead_ret') {
         return null;
       }
       const oldN = node.n;
@@ -377,7 +395,10 @@ function applyMutationOp(
         }
       }
       node.n = newN;
-      const fnLabel = node.kind === 'feat1n' ? node.fn : `beta_spread(${node.refAsset})`;
+      const fnLabel =
+        node.kind === 'feat1n'
+          ? node.fn
+          : `${node.kind}(${node.refAsset})`;
       return {
         ast: getRoot(),
         detail: `perturbed ${fnLabel} lookback ${oldN} -> ${newN}`,
@@ -385,12 +406,29 @@ function applyMutationOp(
     }
 
     case 'const_jitter': {
-      const numSlots = slotsA.filter((s) => s.node.kind === 'num');
+      const numSlots = slotsA.filter((s) => s.node.kind === 'num' || s.node.kind === 'ntz');
       if (numSlots.length === 0) {
         return null;
       }
       const slot = pickRandom(numSlots, rng);
       const node = slot.node;
+      if (node.kind === 'ntz') {
+        const oldDelta = node.delta;
+        const deltaShift = (rng() * 2 - 1) * 0.08;
+        let nextDelta = clamp(
+          Math.round((oldDelta + deltaShift) * 100) / 100,
+          DSL_NTZ_MIN_DELTA,
+          DSL_NTZ_MAX_DELTA,
+        );
+        if (nextDelta === oldDelta) {
+          nextDelta = oldDelta >= 0.25 ? Math.max(DSL_NTZ_MIN_DELTA, oldDelta - 0.04) : Math.min(DSL_NTZ_MAX_DELTA, oldDelta + 0.04);
+        }
+        node.delta = nextDelta;
+        return {
+          ast: getRoot(),
+          detail: `jittered ntz deadband ${oldDelta} -> ${node.delta}`,
+        };
+      }
       if (node.kind !== 'num') {
         return null;
       }
@@ -420,13 +458,24 @@ function applyMutationOp(
           s.node.kind === 'fn1' ||
           s.node.kind === 'fn2' ||
           s.node.kind === 'feat1n' ||
-          s.node.kind === 'beta_spread',
+          s.node.kind === 'beta_spread' ||
+          s.node.kind === 'lead_ret' ||
+          s.node.kind === 'funding' ||
+          s.node.kind === 'basis',
       );
       if (swappable.length === 0) {
         return null;
       }
       const slot = pickRandom(swappable, rng);
       const node = slot.node;
+      if (node.kind === 'funding') {
+        slot.replace({ kind: 'basis' });
+        return { ast: getRoot(), detail: "swapped feature 'funding' -> 'basis'" };
+      }
+      if (node.kind === 'basis') {
+        slot.replace({ kind: 'funding' });
+        return { ast: getRoot(), detail: "swapped feature 'basis' -> 'funding'" };
+      }
       if (node.kind === 'bin') {
         const oldOp = node.op;
         const alts = BINARY_OPS.filter((o) => o !== oldOp);
@@ -450,14 +499,14 @@ function applyMutationOp(
         node.fn = swapFeature1N(oldFn, rng);
         return { ast: getRoot(), detail: `swapped feature '${oldFn}' -> '${node.fn}'` };
       }
-      if (node.kind === 'beta_spread') {
+      if (node.kind === 'beta_spread' || node.kind === 'lead_ret') {
         const oldRef = node.refAsset;
         const alts = ASSETS.filter((a) => a !== oldRef && a !== asset);
         const pool = alts.length > 0 ? alts : ASSETS.filter((a) => a !== oldRef);
         node.refAsset = pickRandom(pool, rng);
         return {
           ast: getRoot(),
-          detail: `swapped beta_spread reference ${oldRef} -> ${node.refAsset}`,
+          detail: `swapped ${node.kind} reference ${oldRef} -> ${node.refAsset}`,
         };
       }
       return null;

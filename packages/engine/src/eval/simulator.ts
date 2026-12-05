@@ -23,6 +23,8 @@ export interface EvaluateStrategyParams {
   bundle: AlignedMarketBundle;
   evalBars: number;
   featureContext?: FeatureContext;
+  frictionMultiplier?: number;
+  extraDelayBars?: number;
 }
 
 function clamp(value: number, lo: number, hi: number): number {
@@ -30,7 +32,25 @@ function clamp(value: number, lo: number, hi: number): number {
 }
 
 export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResult {
-  const { ast, asset, stopLossBps, cooldownBars, bundle, evalBars, featureContext } = params;
+  const {
+    ast,
+    asset,
+    stopLossBps,
+    cooldownBars,
+    bundle,
+    evalBars,
+    featureContext,
+    frictionMultiplier = 1,
+    extraDelayBars = 0,
+  } = params;
+
+  const effectiveFriction =
+    Number.isFinite(frictionMultiplier) && frictionMultiplier >= 0 ? frictionMultiplier : 1;
+  const delayBars = clamp(
+    Math.trunc(Number.isFinite(extraDelayBars) ? extraDelayBars : 0),
+    0,
+    2,
+  );
 
   const series = bundle.series[asset];
   if (!series) {
@@ -65,24 +85,28 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
   let activeBars = 0;
   let totalTurnover = 0;
   let stopLossTriggers = 0;
+  let grossEquityDelta = 0;
+  let feeEquityDelta = 0;
+  let fundingEquityDelta = 0;
 
   const slThreshold = stopLossBps > 0 ? stopLossBps / 10_000 : 0;
 
   for (let k = 0; k < evalBars; k += 1) {
     const idx = startIdx + k;
 
-    // Step 1 (Zero Lookahead): position for bar idx is decided solely from bar idx - 1.
+    // Step 1 (Zero Lookahead): position for bar idx is decided solely from closed bar idx - 1 - delayBars.
     let pos: number;
     if (cooldownLeft > 0) {
       pos = 0;
       cooldownLeft -= 1;
     } else {
-      pos = clamp(sanitizeNumber(ctx.evalAstAt(ast, asset, idx - 1)), -1, 1);
+      const signalIdx = Math.max(0, idx - 1 - delayBars);
+      pos = clamp(sanitizeNumber(ctx.evalAstAt(ast, asset, signalIdx, prevPos)), -1, 1);
     }
 
-    // Step 2 (Friction): 5 bps taker + 2 bps slippage on turnover.
+    // Step 2 (Friction): 5 bps taker + 2 bps slippage on turnover, scaled by frictionMultiplier.
     const turnover = Math.abs(pos - prevPos);
-    const feeCost = TURNOVER_COST * turnover;
+    const feeCost = TURNOVER_COST * effectiveFriction * turnover;
     totalTurnover += turnover;
 
     // Step 3 (Price Return).
@@ -102,9 +126,16 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
       }
     }
     const fundingCost = pos * fundingRate;
+    const fundingPnl = -fundingCost;
 
-    // Step 5 (Net Return & Equity).
-    const rk = clamp(sanitizeNumber(grossRet - feeCost - fundingCost), MIN_BAR_RET, MAX_BAR_RET);
+    // Step 5 (Net Return & Exact 3-Way Attribution: grossReturnPct - feeDragPct + fundingPnlPct === netReturnPct).
+    const eqBefore = equity;
+    const rawRk = sanitizeNumber(grossRet - feeCost + fundingPnl);
+    const rk = clamp(rawRk, MIN_BAR_RET, MAX_BAR_RET);
+    const effectiveGrossRet = grossRet + (rk - rawRk);
+    grossEquityDelta += eqBefore * effectiveGrossRet;
+    feeEquityDelta += eqBefore * feeCost;
+    fundingEquityDelta += eqBefore * fundingPnl;
     equity *= 1 + rk;
     if (equity > peakEquity) {
       peakEquity = equity;
@@ -158,11 +189,11 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     realizedVol = sanitizeNumber(Math.sqrt(sq / evalBars));
   }
 
-  const lastBarIdx = startIdx + evalBars - 1;
+  const lastBarIdx = Math.max(0, startIdx + evalBars - 1 - delayBars);
   const lastSignal =
     cooldownLeft > 0
       ? 0
-      : clamp(sanitizeNumber(ctx.evalAstAt(ast, asset, lastBarIdx)), -1, 1);
+      : clamp(sanitizeNumber(ctx.evalAstAt(ast, asset, lastBarIdx, prevPos)), -1, 1);
 
   return {
     returns,
@@ -172,6 +203,9 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     activeBars,
     totalTurnover: sanitizeNumber(totalTurnover),
     netReturnPct: sanitizeNumber((equity - 1) * 100),
+    grossReturnPct: sanitizeNumber(grossEquityDelta * 100),
+    feeDragPct: sanitizeNumber(feeEquityDelta * 100),
+    fundingPnlPct: sanitizeNumber(fundingEquityDelta * 100),
     maxDrawdown: sanitizeNumber(maxDrawdown),
     realizedVol,
     stopLossTriggers,

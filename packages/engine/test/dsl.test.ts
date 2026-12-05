@@ -44,11 +44,20 @@ function collectFeatures(node: AstNode, acc: Set<string>): void {
     case 'funding':
       acc.add('funding');
       return;
+    case 'basis':
+      acc.add('basis');
+      return;
     case 'feat1n':
       acc.add(node.fn);
       return;
     case 'beta_spread':
       acc.add('beta_spread');
+      return;
+    case 'lead_ret':
+      acc.add('lead_ret');
+      return;
+    case 'ntz':
+      collectFeatures(node.x, acc);
       return;
   }
 }
@@ -406,5 +415,70 @@ describe('computeCommitmentHash', () => {
         salt: '0xgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg',
       }),
     ).toThrow();
+  });
+});
+
+describe('Perp-Microstructure DSL v2 grammar, canonical round-trip, and validation', () => {
+  it('parses and canonically round-trips all 7 DSL v2 primitives', () => {
+    const expressions = [
+      'basis()',
+      'basis_z(24)',
+      'efficiency(18)',
+      'vwap_z(24)',
+      'wick_skew(6)',
+      'lead_ret(BTC, 5)',
+      'lead_ret(HYPE, 2)',
+      'lead_ret(ETH, 288)',
+      'ntz(tanh(-0.8 * funding_z(24) - 0.3 * basis()), 0.12)',
+      'ntz(tanh(if_gt(efficiency(18), 0.35, 25 * lead_ret(BTC, 6) + 1.2 * wick_skew(6), -0.7 * vwap_z(24))), 0.01)',
+      'ntz(clip(basis_z(12), -1, 1), 0.5)',
+    ];
+
+    for (const src of expressions) {
+      const p1 = parseRademaDSL(src);
+      const s1 = canonicalPrint(p1.ast);
+      const p2 = parseRademaDSL(s1);
+      const s2 = canonicalPrint(p2.ast);
+      expect(p2.ast).toEqual(p1.ast);
+      expect(s2).toBe(s1);
+      expect(s1).toBe(src);
+    }
+
+    // Trailing zero normalization on ntz delta
+    expect(canonicalPrint(parseRademaDSL('ntz(tanh(ret(6)), 0.50)').ast)).toBe(
+      'ntz(tanh(ret(6)), 0.5)',
+    );
+  });
+
+  it('rejects invalid DSL v2 arguments, non-literal/out-of-range ntz delta, and invalid assets', () => {
+    const invalid = [
+      'basis(1)',
+      'basis(6)',
+      'basis_z(1)',
+      'basis_z(289)',
+      'efficiency(1)',
+      'efficiency(289)',
+      'vwap_z(0)',
+      'vwap_z(12.5)',
+      'wick_skew(1)',
+      'wick_skew(300)',
+      'lead_ret(DOGE, 5)',
+      'lead_ret(btc, 5)',
+      'lead_ret(BTC, 1)',
+      'lead_ret(BTC, 289)',
+      'lead_ret(BTC, 5.5)',
+      'ntz(ret(6), 0.009)',
+      'ntz(ret(6), 0.51)',
+      'ntz(ret(6), 0)',
+      'ntz(ret(6), -0.12)',
+      'ntz(ret(6), 0.1 + 0.02)',
+      'ntz(ret(6), vol(12))',
+      'ntz(ret(6))',
+      'ntz(ret(6), 0.12, 1)',
+    ];
+
+    for (const src of invalid) {
+      expect(() => parseRademaDSL(src)).toThrow(DslParseError);
+    }
   });
 });

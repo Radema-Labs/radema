@@ -39,9 +39,18 @@ function formatSignedNumber(value: number, digits: number): string {
 }
 
 export function canonicalFeatureKey(node: FeatureAstNode): string {
-  if (node.kind === 'funding') return 'funding()';
-  if (node.kind === 'feat1n') return `${node.fn}(${node.n})`;
-  return `beta_spread(${node.refAsset}, ${node.n})`;
+  switch (node.kind) {
+    case 'funding':
+      return 'funding()';
+    case 'basis':
+      return 'basis()';
+    case 'feat1n':
+      return `${node.fn}(${node.n})`;
+    case 'beta_spread':
+      return `beta_spread(${node.refAsset}, ${node.n})`;
+    case 'lead_ret':
+      return `lead_ret(${node.refAsset}, ${node.n})`;
+  }
 }
 
 export function extractAstFeatureLeaves(ast: AstNode): FeatureAstNode[] {
@@ -77,9 +86,14 @@ export function extractAstFeatureLeaves(ast: AstNode): FeatureAstNode[] {
         visit(node.thenBranch);
         visit(node.elseBranch);
         return;
+      case 'ntz':
+        visit(node.x);
+        return;
       case 'funding':
+      case 'basis':
       case 'feat1n':
-      case 'beta_spread': {
+      case 'beta_spread':
+      case 'lead_ret': {
         const key = canonicalFeatureKey(node);
         if (!seen.has(key)) {
           seen.add(key);
@@ -117,6 +131,20 @@ export function formatFeatureReading(
     };
   }
 
+  if (node.kind === 'basis') {
+    const normalized = clamp(Math.tanh(safeRaw * 0.2), -1, 1);
+    const polarity: BrainFeatureReading['polarity'] =
+      normalized > 0.08 ? 'bullish' : normalized < -0.08 ? 'bearish' : 'neutral';
+    return {
+      key,
+      label: 'Perp Basis',
+      rawValue: safeRaw,
+      displayValue: `${formatSignedNumber(safeRaw, 2)} bps`,
+      normalized,
+      polarity,
+    };
+  }
+
   if (node.kind === 'beta_spread') {
     const normalized = clamp(Math.tanh(safeRaw * 150), -1, 1);
     const polarity: BrainFeatureReading['polarity'] =
@@ -124,6 +152,20 @@ export function formatFeatureReading(
     return {
       key,
       label: `${node.refAsset} Beta Spread (${node.n}m)`,
+      rawValue: safeRaw,
+      displayValue: `${formatSignedNumber(safeRaw * 100, 2)}%`,
+      normalized,
+      polarity,
+    };
+  }
+
+  if (node.kind === 'lead_ret') {
+    const normalized = clamp(Math.tanh(safeRaw * 150), -1, 1);
+    const polarity: BrainFeatureReading['polarity'] =
+      normalized > 0.08 ? 'bullish' : normalized < -0.08 ? 'bearish' : 'neutral';
+    return {
+      key,
+      label: `${node.refAsset} Lead Return (${node.n}m)`,
       rawValue: safeRaw,
       displayValue: `${formatSignedNumber(safeRaw * 100, 2)}%`,
       normalized,
@@ -231,6 +273,50 @@ export function formatFeatureReading(
         polarity: normalized > 0.08 ? 'bullish' : normalized < -0.08 ? 'bearish' : 'neutral',
       };
     }
+    case 'basis_z': {
+      const normalized = clamp(Math.tanh(safeRaw * 0.5), -1, 1);
+      return {
+        key,
+        label: `Basis Z-Score (${node.n}h)`,
+        rawValue: safeRaw,
+        displayValue: `${formatSignedNumber(safeRaw, 2)}σ`,
+        normalized,
+        polarity: normalized > 0.08 ? 'bullish' : normalized < -0.08 ? 'bearish' : 'neutral',
+      };
+    }
+    case 'efficiency': {
+      const clamped = clamp(safeRaw, 0, 1);
+      return {
+        key,
+        label: `Trend Efficiency (${node.n}m)`,
+        rawValue: safeRaw,
+        displayValue: `${(clamped * 100).toFixed(0)}%`,
+        normalized: clamped,
+        polarity: 'neutral',
+      };
+    }
+    case 'vwap_z': {
+      const normalized = clamp(Math.tanh(safeRaw * 0.5), -1, 1);
+      return {
+        key,
+        label: `VWAP Z-Score (${node.n}m)`,
+        rawValue: safeRaw,
+        displayValue: `${formatSignedNumber(safeRaw, 2)}σ`,
+        normalized,
+        polarity: normalized > 0.08 ? 'bullish' : normalized < -0.08 ? 'bearish' : 'neutral',
+      };
+    }
+    case 'wick_skew': {
+      const normalized = clamp(safeRaw, -1, 1);
+      return {
+        key,
+        label: `Wick Skew (${node.n}m)`,
+        rawValue: safeRaw,
+        displayValue: formatSignedNumber(safeRaw, 2),
+        normalized,
+        polarity: normalized > 0.08 ? 'bullish' : normalized < -0.08 ? 'bearish' : 'neutral',
+      };
+    }
   }
 }
 
@@ -271,6 +357,30 @@ function describeFeaturePhrase(reading: BrainFeatureReading): string {
   }
   if (key.startsWith('vol(')) {
     return `realized volatility (${reading.displayValue})`;
+  }
+  if (key.startsWith('basis_z')) {
+    if (reading.rawValue > 0.75) return `elevated perp basis (${reading.displayValue})`;
+    if (reading.rawValue < -0.75) return `discounted perp basis (${reading.displayValue})`;
+    return `perp basis z-score (${reading.displayValue})`;
+  }
+  if (key === 'basis()') {
+    return `${reading.rawValue >= 0 ? 'positive' : 'negative'} perp basis (${reading.displayValue})`;
+  }
+  if (key.startsWith('efficiency')) {
+    return `${reading.rawValue >= 0.4 ? 'clean directional' : 'choppy'} efficiency (${reading.displayValue})`;
+  }
+  if (key.startsWith('vwap_z')) {
+    if (reading.rawValue > 0.75) return `stretched above VWAP (${reading.displayValue})`;
+    if (reading.rawValue < -0.75) return `stretched below VWAP (${reading.displayValue})`;
+    return `VWAP z-score (${reading.displayValue})`;
+  }
+  if (key.startsWith('wick_skew')) {
+    if (reading.rawValue > 0.15) return `lower-wick rejection (${reading.displayValue})`;
+    if (reading.rawValue < -0.15) return `upper-wick rejection (${reading.displayValue})`;
+    return `balanced wick skew (${reading.displayValue})`;
+  }
+  if (key.startsWith('lead_ret')) {
+    return `${reading.label.toLowerCase()} (${reading.displayValue})`;
   }
   if (key.startsWith('beta_spread')) {
     return `${reading.label.toLowerCase()} (${reading.displayValue})`;

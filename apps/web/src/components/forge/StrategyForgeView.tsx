@@ -26,7 +26,9 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ASSETS,
@@ -38,8 +40,12 @@ import {
   DslParseError,
   GENESIS_GENOMES,
   parseRademaDSL,
+  THESIS_MAX_CHARS,
+  THESIS_STARTER_PRESETS,
   type AssetSymbol,
   type MutationCandidate,
+  type RobustnessCheckId,
+  type ThesisClause,
 } from '@radema/engine';
 import type { TerminalSlotContext } from '@/components/TerminalShell';
 import type { PreviewSimulationResult } from '@/lib/runtime/tick-service';
@@ -60,6 +66,28 @@ interface MutateApiResponse {
   preview: PreviewSimulationResult | null;
   previewError: string | null;
 }
+
+interface CompileApiResponse {
+  canonicalDSL: string;
+  asset: AssetSymbol;
+  stopLossBps: number;
+  cooldownBars: number;
+  name: string;
+  clauses: ThesisClause[];
+  tier: 'deterministic' | 'llm';
+  rationale?: string;
+  astStats: {
+    nodes: number;
+    depth: number;
+  };
+}
+
+const ROBUSTNESS_CHECK_LABELS: Record<RobustnessCheckId, string> = {
+  lookback_down: '-15% Params',
+  lookback_up: '+15% Params',
+  fee_stress_1_5x: '1.5× Fees',
+  delay_plus_1: '+1 Bar Lag',
+};
 
 interface CommitReceiptState {
   epochId: number;
@@ -242,13 +270,20 @@ const REFERENCE_CHIPS: readonly ReferenceChip[] = [
   { label: 'volume_z(n)', snippet: 'volume_z(24)', kind: 'feature', hint: 'Rolling volume z-score over N bars' },
   { label: 'hl_range(n)', snippet: 'hl_range(12)', kind: 'feature', hint: 'High-low price range estimator' },
   { label: 'pressure(n)', snippet: 'pressure(6)', kind: 'feature', hint: 'Candle close-location buying pressure' },
-  { label: 'funding()', snippet: 'funding()', kind: 'feature', hint: 'Current Hyperliquid hourly funding rate' },
+  { label: 'funding()', snippet: 'funding()', kind: 'feature', hint: 'Current Hyperliquid hourly funding rate (bps)' },
   { label: 'funding_z(n)', snippet: 'funding_z(24)', kind: 'feature', hint: 'Rolling hourly funding z-score' },
   { label: 'funding_delta(n)', snippet: 'funding_delta(4)', kind: 'feature', hint: 'Change in funding rate over N hours' },
+  { label: 'basis()', snippet: 'basis()', kind: 'feature', hint: 'Latest settled Hyperliquid perp premium (bps)' },
+  { label: 'basis_z(n)', snippet: 'basis_z(24)', kind: 'feature', hint: 'Rolling N-hour z-score of perp basis' },
+  { label: 'efficiency(n)', snippet: 'efficiency(18)', kind: 'feature', hint: 'Kaufman trend efficiency ratio [0, 1]' },
+  { label: 'vwap_z(n)', snippet: 'vwap_z(24)', kind: 'feature', hint: 'Rolling N-bar VWAP deviation z-score' },
+  { label: 'wick_skew(n)', snippet: 'wick_skew(12)', kind: 'feature', hint: 'Rolling lower vs upper candle wick rejection skew' },
   { label: 'beta_spread(BTC, n)', snippet: 'beta_spread(BTC, 24)', kind: 'feature', hint: 'Price move relative to BTC rolling beta' },
+  { label: 'lead_ret(BTC, n)', snippet: 'lead_ret(BTC, 5)', kind: 'feature', hint: 'Cross-asset N-bar lead return from BTC' },
   { label: 'tanh', snippet: 'tanh()', kind: 'operator', hint: 'Smooth position sizing to (-1, 1)' },
   { label: 'clip', snippet: 'clip(, -1, 1)', kind: 'operator', hint: 'Clamp expression to [lo, hi]' },
   { label: 'if_gt', snippet: 'if_gt(, 0, 1, -1)', kind: 'operator', hint: 'Conditional branch: if_gt(a, b, then, else)' },
+  { label: 'ntz', snippet: 'ntz(, 0.12)', kind: 'operator', hint: 'Fee-shield deadband hysteresis: holds prior position under delta' },
 ];
 
 const CHART_W = 540;
@@ -301,17 +336,26 @@ function DiagnosticEquitySvg({
     if (!preview || preview.equityCurve.length < 2) return null;
     // Normalize strictly against initial equity 1.0 so the curve endpoint matches netReturnPct identically.
     const pctPoints = preview.equityCurve.map((v) => (v - 1) * 100);
+    const ghostCurve = preview.ghostLeader?.equityCurve ?? [];
+    const hasGhost = ghostCurve.length >= 2;
+    const ghostPoints = hasGhost ? ghostCurve.map((v) => (v - 1) * 100) : [];
+
     let minVal = 0;
     let maxVal = 0;
     for (const p of pctPoints) {
       if (p < minVal) minVal = p;
       if (p > maxVal) maxVal = p;
     }
-    const rawSpan = Math.max(0.4, maxVal - minVal);
-    const pad = rawSpan * 0.16;
-    const minY = minVal - pad;
-    const maxY = maxVal + pad;
-    const spanY = Math.max(0.25, maxY - minY);
+    for (const gp of ghostPoints) {
+      if (gp < minVal) minVal = gp;
+      if (gp > maxVal) maxVal = gp;
+    }
+
+    const midY = (minVal + maxVal) / 2;
+    const halfSpan = Math.max(0.2, (maxVal - minVal) / 2) * 1.16;
+    const minY = midY - halfSpan;
+    const maxY = midY + halfSpan;
+    const spanY = maxY - minY;
     const len = pctPoints.length;
     const denomX = Math.max(1, len - 1);
 
@@ -326,10 +370,24 @@ function DiagnosticEquitySvg({
     const bottomY = PAD_T + PLOT_H;
     const areaPath = `${linePath} L${lastX.toFixed(2)},${bottomY.toFixed(2)} L${PAD_L.toFixed(2)},${bottomY.toFixed(2)} Z`;
 
+    let ghostPath: string | null = null;
+    if (hasGhost) {
+      const gDenomX = Math.max(1, ghostPoints.length - 1);
+      const gCoords: string[] = [];
+      for (let i = 0; i < ghostPoints.length; i += 1) {
+        const x = PAD_L + (i / gDenomX) * PLOT_W;
+        const y = PAD_T + ((maxY - (ghostPoints[i] ?? 0)) / spanY) * PLOT_H;
+        gCoords.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`);
+      }
+      ghostPath = gCoords.join(' ');
+    }
+
     const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => maxY - t * (maxY - minY));
 
     return {
       pctPoints,
+      ghostPoints,
+      ghostPath,
       timestamps: preview.timestamps,
       minY,
       maxY,
@@ -339,6 +397,11 @@ function DiagnosticEquitySvg({
       areaPath,
       yTicks,
       finalPct: pctPoints[len - 1] ?? 0,
+      ghostFinalPct: ghostPoints.length > 0 ? (ghostPoints[ghostPoints.length - 1] ?? 0) : null,
+      ghostName: preview.ghostLeader?.name ?? null,
+      ghostAsset: preview.ghostLeader?.asset ?? null,
+      deltaNetReturnPct: preview.ghostLeader?.deltaNetReturnPct ?? null,
+      deltaQualityScore: preview.ghostLeader?.deltaQualityScore ?? null,
     };
   }, [preview]);
 
@@ -355,15 +418,15 @@ function DiagnosticEquitySvg({
   );
 
   if (isRunning) {
-    return <div className="radema-shimmer h-[216px] w-full rounded-xl border border-white/[0.06]" />;
+    return <div className="radema-shimmer h-[228px] w-full rounded-xl border border-white/[0.06]" />;
   }
 
   if (!model) {
     return (
-      <div className="flex h-[216px] flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/70 px-4 text-center">
+      <div className="flex h-[228px] flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/70 px-4 text-center">
         <Activity className="h-5 w-5 text-[#F5A623]/75" />
         <p className="mt-2 font-display text-sm font-medium text-[#F5F2EB]">
-          Ready to Test on Past 6h
+          Ready to Race Arena #1 on Past 6h
         </p>
         <p className="mt-1 max-w-xs text-xs text-[#8F98AD]">
           Simulates live Hyperliquid 1-minute prices including trading fees, slippage, and hourly funding.
@@ -375,27 +438,74 @@ function DiagnosticEquitySvg({
   const getY = (val: number) => PAD_T + ((model.maxY - val) / model.spanY) * PLOT_H;
   const getX = (idx: number) => PAD_L + (idx / Math.max(1, model.len - 1)) * PLOT_W;
 
-  const isPositive = model.finalPct >= 0;
-  const strokeColor = isPositive ? '#F5A623' : '#FF4D6D';
   const activeIdx = hoverIdx !== null ? Math.min(model.len - 1, Math.max(0, hoverIdx)) : null;
   const activeVal = activeIdx !== null ? (model.pctPoints[activeIdx] ?? 0) : null;
+  const activeGhostIdx =
+    activeIdx !== null && model.ghostPoints.length > 0
+      ? Math.min(
+          model.ghostPoints.length - 1,
+          Math.round((activeIdx / Math.max(1, model.len - 1)) * (model.ghostPoints.length - 1)),
+        )
+      : null;
+  const activeGhostVal =
+    activeGhostIdx !== null ? (model.ghostPoints[activeGhostIdx] ?? null) : null;
   const activeTs = activeIdx !== null ? model.timestamps[activeIdx] : undefined;
+
+  const displayUserPct = activeVal ?? model.finalPct;
+  const displayGhostPct = activeGhostVal ?? model.ghostFinalPct;
+  const displayDelta =
+    displayGhostPct !== null
+      ? displayUserPct - displayGhostPct
+      : model.deltaNetReturnPct;
 
   return (
     <div className="relative select-none rounded-xl border border-white/[0.06] bg-[#050608]/65 p-3">
-      <div className="mb-1.5 flex items-center justify-between px-1 font-mono text-[10px]">
-        <span className="text-[#8F98AD]">
-          {activeIdx !== null && activeTs
-            ? `${formatUtcTime(activeTs)} · Bar ${activeIdx + 1}/${model.len}`
-            : `Last 6h · ${model.len} one-minute bars`}
-        </span>
-        <span
-          className={`tabular-nums font-semibold ${
-            (activeVal ?? model.finalPct) >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
-          }`}
-        >
-          {formatSignedPct(activeVal ?? model.finalPct, 2)}
-        </span>
+      {/* Legend + Live #1 Delta Badge */}
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[10px]">
+          <span className="inline-flex items-center gap-1.5 text-[#F5F2EB]">
+            <span className="inline-block h-0.5 w-3 rounded-full bg-[#F5A623]" />
+            Your Draft
+            <strong
+              className={`tabular-nums ${displayUserPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'}`}
+            >
+              {formatSignedPct(displayUserPct, 2)}
+            </strong>
+          </span>
+          {model.ghostName && displayGhostPct !== null && (
+            <span className="inline-flex items-center gap-1.5 text-[#94A3B8]">
+              <span className="inline-block h-0 w-3 border-t-[1.5px] border-dashed border-[#94A3B8]" />
+              <span className="max-w-[130px] truncate">
+                #1 {model.ghostName}
+              </span>
+              <strong className="tabular-nums text-[#C5CCD9]">
+                {formatSignedPct(displayGhostPct, 2)}
+              </strong>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 font-mono text-[10px]">
+          {activeIdx !== null && activeTs && (
+            <span className="tabular-nums text-[#8F98AD]">{formatUtcTime(activeTs)}</span>
+          )}
+          {displayDelta !== null && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold tabular-nums ${
+                displayDelta >= 0
+                  ? 'border-[#2EE59D]/35 bg-[#2EE59D]/12 text-[#2EE59D]'
+                  : 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]'
+              }`}
+              title={
+                model.deltaQualityScore !== null
+                  ? `Δ Quality Score vs #1: ${model.deltaQualityScore >= 0 ? '+' : ''}${model.deltaQualityScore.toFixed(2)}`
+                  : undefined
+              }
+            >
+              Δ vs #1: {formatSignedPct(displayDelta, 2)}
+            </span>
+          )}
+        </div>
       </div>
 
       <svg
@@ -412,9 +522,9 @@ function DiagnosticEquitySvg({
       >
         <defs>
           <linearGradient id="forge-diag-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.24" />
-            <stop offset="80%" stopColor={strokeColor} stopOpacity="0.02" />
-            <stop offset="100%" stopColor={strokeColor} stopOpacity="0" />
+            <stop offset="0%" stopColor="#F5A623" stopOpacity="0.22" />
+            <stop offset="80%" stopColor="#F5A623" stopOpacity="0.02" />
+            <stop offset="100%" stopColor="#F5A623" stopOpacity="0" />
           </linearGradient>
         </defs>
 
@@ -436,7 +546,7 @@ function DiagnosticEquitySvg({
                 textAnchor="end"
                 className="fill-[#8F98AD] font-mono text-[9.5px] tabular-nums"
               >
-                {tick > 0 ? `+${tick.toFixed(2)}%` : `${tick.toFixed(2)}%`}
+                {formatSignedPct(tick, 2)}
               </text>
             </g>
           );
@@ -456,11 +566,29 @@ function DiagnosticEquitySvg({
 
         <path d={model.areaPath} fill="url(#forge-diag-fill)" />
 
+        {/* #1 Public Leader Ghost Curve */}
+        {model.ghostPath && (
+          <motion.path
+            key={`ghost-${model.ghostPath.slice(0, 36)}`}
+            d={model.ghostPath}
+            fill="none"
+            stroke="#94A3B8"
+            strokeWidth="1.6"
+            strokeDasharray="4 4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 0.9 }}
+            transition={{ duration: 0.4, ease: RADEMA_EASE }}
+          />
+        )}
+
+        {/* User Draft Curve */}
         <motion.path
           key={model.linePath.slice(0, 48)}
           d={model.linePath}
           fill="none"
-          stroke={strokeColor}
+          stroke="#F5A623"
           strokeWidth="2.1"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -480,12 +608,22 @@ function DiagnosticEquitySvg({
               strokeWidth="1"
               strokeDasharray="3 3"
             />
+            {activeGhostVal !== null && (
+              <circle
+                cx={getX(activeIdx)}
+                cy={getY(activeGhostVal)}
+                r="3.5"
+                fill="#050608"
+                stroke="#94A3B8"
+                strokeWidth="1.75"
+              />
+            )}
             <circle
               cx={getX(activeIdx)}
               cy={getY(activeVal)}
               r="4.5"
               fill="#050608"
-              stroke={strokeColor}
+              stroke="#F5A623"
               strokeWidth="2"
             />
           </g>
@@ -554,9 +692,16 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   const [showReference, setShowReference] = useState<boolean>(false);
   const [showMoreStats, setShowMoreStats] = useState<boolean>(false);
 
+  const [thesisInput, setThesisInput] = useState<string>('');
+  const [isCompiling, setIsCompiling] = useState<boolean>(false);
+  const [compiledClauses, setCompiledClauses] = useState<ThesisClause[]>([]);
+  const [compiledTier, setCompiledTier] = useState<'deterministic' | 'llm' | null>(null);
+
   const [preview, setPreview] = useState<PreviewSimulationResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [isPreviewing, setIsPreviewing] = useState<boolean>(false);
+
+  const prefersReducedMotion = useReducedMotion();
 
   const [mutationResult, setMutationResult] = useState<MutateApiResponse | null>(null);
   const [isMutating, setIsMutating] = useState<boolean>(false);
@@ -682,9 +827,16 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
     setPreviewError(null);
   }, [cloneTemplate, onSelectAsset]);
 
+  const previewReqIdRef = useRef(0);
+  const compileReqIdRef = useRef(0);
+
   const handleLoadPreset = (genomeId: string) => {
     const preset = GENESIS_GENOMES.find((g) => g.id === genomeId);
     if (!preset) return;
+    compileReqIdRef.current += 1;
+    previewReqIdRef.current += 1;
+    setIsCompiling(false);
+    setIsPreviewing(false);
     const copy = PRESET_COPY[preset.id];
     setDsl(preset.dsl);
     setAsset(preset.asset);
@@ -719,7 +871,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
       el.focus();
       const caretOffset = snippet.endsWith('()')
         ? snippet.length - 1
-        : snippet.startsWith('clip(') || snippet.startsWith('if_gt(')
+        : snippet.startsWith('clip(') || snippet.startsWith('if_gt(') || snippet.startsWith('ntz(')
           ? snippet.indexOf('(') + 1
           : snippet.length;
       const nextPos = start + caretOffset;
@@ -727,38 +879,193 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
     });
   };
 
-  const handleRunPreview = useCallback(async () => {
-    if (!liveParse.valid) return;
-    setIsPreviewing(true);
-    setPreviewError(null);
-    try {
-      const res = await fetch('/api/strategies/preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          dsl,
-          asset,
-          stopLossBps,
-          cooldownBars,
-        }),
-      });
-      const data = (await res.json()) as PreviewSimulationResult & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error ?? `Test failed (HTTP ${res.status})`);
+  const handleRunPreview = useCallback(
+    async (overrides?: {
+      dsl: string;
+      asset: AssetSymbol;
+      stopLossBps: number;
+      cooldownBars: number;
+    }) => {
+      const targetDsl = overrides?.dsl ?? dsl;
+      const targetAsset = overrides?.asset ?? asset;
+      const targetStopLossBps = overrides?.stopLossBps ?? stopLossBps;
+      const targetCooldownBars = overrides?.cooldownBars ?? cooldownBars;
+
+      if (!overrides && !liveParse.valid) return;
+      if (targetDsl.trim().length === 0) return;
+
+      const reqId = ++previewReqIdRef.current;
+      setIsPreviewing(true);
+      setPreviewError(null);
+      try {
+        const res = await fetch('/api/strategies/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dsl: targetDsl,
+            asset: targetAsset,
+            stopLossBps: targetStopLossBps,
+            cooldownBars: targetCooldownBars,
+          }),
+        });
+        const data = (await res.json()) as PreviewSimulationResult & { error?: string };
+        if (reqId !== previewReqIdRef.current) return;
+        if (!res.ok) {
+          throw new Error(data.error ?? `Test failed (HTTP ${res.status})`);
+        }
+        setPreview(data);
+      } catch (err) {
+        if (reqId !== previewReqIdRef.current) return;
+        const message = getReadableError(err);
+        setPreviewError(message);
+        pushToast({
+          status: 'error',
+          title: '6h Backtest Failed',
+          description: message,
+        });
+      } finally {
+        if (reqId === previewReqIdRef.current) {
+          setIsPreviewing(false);
+        }
       }
-      setPreview(data);
+    },
+    [asset, cooldownBars, dsl, liveParse.valid, pushToast, stopLossBps],
+  );
+
+  const handleCompileThesis = useCallback(
+    async (overrideThesis?: string, overrideAsset?: AssetSymbol) => {
+      const text = (overrideThesis ?? thesisInput).trim();
+      if (text.length === 0) {
+        pushToast({
+          status: 'error',
+          title: 'Enter a Trading Thesis',
+          description: 'Describe your idea in plain English or pick a starter preset.',
+        });
+        return;
+      }
+
+      const compileId = ++compileReqIdRef.current;
+      setIsCompiling(true);
+      try {
+        const res = await fetch('/api/strategies/compile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            thesis: text,
+            defaultAsset: overrideAsset ?? asset,
+          }),
+        });
+        const data = (await res.json()) as CompileApiResponse & { error?: string };
+        if (compileId !== compileReqIdRef.current) return;
+        if (!res.ok) {
+          throw new Error(data.error ?? `Compile failed (HTTP ${res.status})`);
+        }
+
+        setDsl(data.canonicalDSL);
+        setAsset(data.asset);
+        onSelectAsset(data.asset);
+        setStopLossBps(data.stopLossBps);
+        setStopLossPctInput(formatPctInputFromBps(data.stopLossBps));
+        setCooldownBars(data.cooldownBars);
+        setCooldownMinInput(String(data.cooldownBars));
+        setStrategyName(data.name);
+        setActivePresetId(null);
+        setMutationResult(null);
+        setCompiledClauses(data.clauses);
+        setCompiledTier(data.tier);
+        if (cloneTemplate) {
+          onClearCloneTemplate();
+        }
+
+        await handleRunPreview({
+          dsl: data.canonicalDSL,
+          asset: data.asset,
+          stopLossBps: data.stopLossBps,
+          cooldownBars: data.cooldownBars,
+        });
+      } catch (err) {
+        if (compileId !== compileReqIdRef.current) return;
+        pushToast({
+          status: 'error',
+          title: 'Thesis Compile Failed',
+          description: getReadableError(err),
+        });
+      } finally {
+        if (compileId === compileReqIdRef.current) {
+          setIsCompiling(false);
+        }
+      }
+    },
+    [
+      asset,
+      cloneTemplate,
+      handleRunPreview,
+      onClearCloneTemplate,
+      onSelectAsset,
+      pushToast,
+      thesisInput,
+    ],
+  );
+
+  const canApplyFeeShield = useMemo(() => {
+    if (!liveParse.valid || !preview?.attribution) return false;
+    if (preview.attribution.feeDragPct < 0.25) return false;
+    return !/\bntz\s*\(/.test(dsl) && !/\bntz\s*\(/.test(preview.canonicalDSL);
+  }, [dsl, liveParse.valid, preview]);
+
+  const handleApplyFeeShield = useCallback(async () => {
+    const baseDsl = liveParse.canonical ?? preview?.canonicalDSL ?? dsl.trim();
+    if (!baseDsl) return;
+    const wrappedCandidate = `ntz(${baseDsl}, 0.12)`;
+    try {
+      const parsed = parseRademaDSL(wrappedCandidate);
+      const canonical = canonicalPrint(parsed.ast);
+      if (parsed.depth > DSL_MAX_DEPTH) {
+        pushToast({
+          status: 'error',
+          title: 'Fee Shield Limit Reached',
+          description: `Wrapping with ntz(..., 0.12) exceeds max AST depth (${DSL_MAX_DEPTH}). Simplify one nested branch first.`,
+        });
+        return;
+      }
+      if (parsed.nodes > DSL_MAX_NODES) {
+        pushToast({
+          status: 'error',
+          title: 'Fee Shield Limit Reached',
+          description: `Wrapping with ntz(..., 0.12) exceeds max AST nodes (${DSL_MAX_NODES}).`,
+        });
+        return;
+      }
+      if (TEXT_ENCODER.encode(canonical).byteLength > DSL_MAX_BYTES) {
+        pushToast({
+          status: 'error',
+          title: 'Fee Shield Limit Reached',
+          description: `Wrapped formula exceeds max ${DSL_MAX_BYTES}-byte limit.`,
+        });
+        return;
+      }
+
+      setDsl(canonical);
+      setActivePresetId(null);
+      pushToast({
+        status: 'confirmed',
+        title: 'Fee Shield Applied',
+        description: 'Wrapped draft with ntz(..., 0.12) deadband and re-running 6h race.',
+      });
+      await handleRunPreview({
+        dsl: canonical,
+        asset,
+        stopLossBps,
+        cooldownBars,
+      });
     } catch (err) {
-      const message = getReadableError(err);
-      setPreviewError(message);
       pushToast({
         status: 'error',
-        title: '6h Backtest Failed',
-        description: message,
+        title: 'Cannot Apply Fee Shield',
+        description: getReadableError(err),
       });
-    } finally {
-      setIsPreviewing(false);
     }
-  }, [asset, cooldownBars, dsl, liveParse.valid, pushToast, stopLossBps]);
+  }, [asset, cooldownBars, dsl, handleRunPreview, liveParse.canonical, preview?.canonicalDSL, pushToast, stopLossBps]);
 
   const initializedRef = useRef(false);
   useEffect(() => {
@@ -804,6 +1111,10 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
   const handleAdoptMutation = () => {
     if (!mutationResult) return;
+    compileReqIdRef.current += 1;
+    previewReqIdRef.current += 1;
+    setIsCompiling(false);
+    setIsPreviewing(false);
     const { candidate, canonicalDSL, preview: mutPreview } = mutationResult;
     setDsl(canonicalDSL);
     setAsset(candidate.genome.asset);
@@ -1178,12 +1489,112 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
         )}
       </AnimatePresence>
 
+      {/* Plain-English Thesis -> Agent Hero Bar */}
+      <motion.section
+        variants={PANEL_VARIANTS}
+        className="radema-card-amber rounded-2xl p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wand2 className="h-4 w-4 text-[#F5A623]" />
+            <h2 className="font-display text-sm font-semibold text-[#F5F2EB]">
+              Plain-English Thesis → Agent
+            </h2>
+            {compiledTier && (
+              <span className="rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] text-[#2EE59D]">
+                {compiledTier === 'llm' ? 'AI Compiled' : 'DSL v2 Compiled'}
+              </span>
+            )}
+          </div>
+          <span className="font-mono text-[10px] tabular-nums text-[#8F98AD]">
+            {thesisInput.length} / {THESIS_MAX_CHARS} chars
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleCompileThesis();
+          }}
+          className="mt-3 flex flex-col gap-2.5 sm:flex-row"
+        >
+          <input
+            id="radema-thesis-input"
+            type="text"
+            maxLength={THESIS_MAX_CHARS}
+            value={thesisInput}
+            onChange={(e) => setThesisInput(e.target.value)}
+            placeholder="Describe a perp idea in plain English, e.g. Fade crowded HYPE funding with a 12% fee shield and 2% stop"
+            className="flex-1 rounded-xl border border-white/[0.1] bg-[#050608]/90 px-4 py-2.5 text-sm text-[#F5F2EB] placeholder:text-[#8F98AD]/55 focus:border-[#F5A623]/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]/60"
+          />
+          <button
+            type="submit"
+            disabled={isCompiling || isPreviewing || thesisInput.trim().length === 0}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-2.5 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+          >
+            {isCompiling ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Zap className="h-3.5 w-3.5" />
+            )}
+            Compile &amp; Race #1
+          </button>
+        </form>
+
+        {/* 4 Curated Thesis Starter Presets */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[#8F98AD]">
+            Try:
+          </span>
+          {THESIS_STARTER_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              disabled={isCompiling || isPreviewing}
+              onClick={() => {
+                setThesisInput(preset.thesis);
+                void handleCompileThesis(preset.thesis, preset.asset);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#050608]/70 px-2.5 py-1 text-[11px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:bg-[#F5A623]/10 hover:text-[#FFD166] disabled:opacity-45"
+            >
+              <span className="font-mono text-[9.5px] text-[#F5A623]">{preset.asset}</span>
+              <span>{preset.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Compiled Clause Chips */}
+        <AnimatePresence initial={false}>
+          {compiledClauses.length > 0 && (
+            <motion.div
+              key="compiled-clauses"
+              initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: RADEMA_EASE }}
+              className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3"
+            >
+              {compiledClauses.map((clause, idx) => (
+                <div
+                  key={`${clause.label}-${idx}`}
+                  title={clause.explanation}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/25 bg-[#050608]/80 px-2.5 py-1 text-[11px]"
+                >
+                  <span className="font-medium text-[#FFD166]">{clause.label}</span>
+                  <span className="font-mono text-[10px] text-[#9FA8BE]">{clause.dslFragment}</span>
+                </div>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.section>
+
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left Column: Step 1 (Design) + Step 3 (Enter Next Round) */}
         <motion.section
           variants={PANEL_VARIANTS}
-          className="radema-card flex flex-col gap-6 rounded-2xl p-5 sm:p-6 xl:col-span-7"
+          className="radema-card flex flex-col gap-6 rounded-2xl p-5 sm:p-6 xl:col-span-6"
         >
           {/* Step 1: Pick a Starting Strategy or Auto-Mutate */}
           <div>
@@ -1606,7 +2017,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
                 type="button"
-                disabled={!liveParse.valid || isPreviewing}
+                disabled={!liveParse.valid || isPreviewing || isCompiling}
                 onClick={() => void handleRunPreview()}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 font-display text-xs font-semibold text-[#F5F2EB] transition-all hover:border-[#F5A623]/45 hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
               >
@@ -1779,22 +2190,22 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           </AnimatePresence>
         </motion.section>
 
-        {/* Right Column: Step 2 Results Panel */}
+        {/* Right Column: Step 2 Results Panel + Live #1 Ghost Race + Quant Diagnostics Lab */}
         <motion.section
           variants={PANEL_VARIANTS}
-          className="radema-card-amber flex flex-col gap-5 rounded-2xl p-5 sm:p-6 xl:col-span-5"
+          className="radema-card-amber flex flex-col gap-4 rounded-2xl p-5 sm:p-6 xl:col-span-6"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/[0.06] pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/[0.06] pb-3.5">
             <div>
               <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
-                6-Hour Test Results
+                Live #1 Ghost Race &amp; Quant Lab
               </h2>
               <p className="mt-0.5 text-xs text-[#8F98AD]">
                 Simulated on live Hyperliquid {asset} 1m prices with fees &amp; funding.
               </p>
             </div>
-            <span className="inline-flex items-center rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[10px] font-medium text-[#FFD166]">
-              6h Backtest Preview · Not Scored
+            <span className="inline-flex items-center rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166]">
+              6H DIAGNOSTIC PREVIEW · NON-SCORING
             </span>
           </div>
 
@@ -1808,10 +2219,10 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           )}
 
           {/* Clean 4 Primary Metrics */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {[
               {
-                label: '6h Return',
+                label: '6h Net Return',
                 value: preview ? formatSignedPct(preview.metrics.netReturnPct, 2) : '—',
                 tone:
                   preview && preview.metrics.netReturnPct > 0
@@ -1838,22 +2249,304 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
               },
               {
                 label: 'Consistency',
-                value: preview ? `${preview.metrics.subWinPos} / 4 windows` : '—',
+                value: preview ? `${preview.metrics.subWinPos}/4 win` : '—',
                 tone:
                   preview && preview.metrics.subWinPos >= 3 ? 'text-[#2EE59D]' : 'text-[#F5F2EB]',
               },
             ].map((metric) => (
               <div
                 key={metric.label}
-                className="rounded-xl border border-white/[0.07] bg-[#050608]/75 px-4 py-3.5"
+                className="rounded-xl border border-white/[0.07] bg-[#050608]/75 px-3 py-2.5"
               >
-                <div className="text-[11px] text-[#8F98AD]">{metric.label}</div>
-                <div className={`mt-1.5 font-mono text-lg font-semibold tabular-nums ${metric.tone}`}>
+                <div className="text-[10.5px] text-[#8F98AD]">{metric.label}</div>
+                <div className={`mt-1 font-mono text-sm font-semibold tabular-nums ${metric.tone}`}>
                   {metric.value}
                 </div>
               </div>
             ))}
           </div>
+
+          {/* Pre-Commit Quant Diagnostics Lab (2x2 Compact Grid) */}
+          {preview?.attribution && preview?.diagnostics && (
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9FA8BE]">
+                  Pre-Commit Diagnostics
+                </span>
+                <span className="font-mono text-[9.5px] text-[#8F98AD]">
+                  Advisory Only · Never Blocks Commit
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {/* 1. 3-Way PnL Attribution */}
+                {(() => {
+                  const attr = preview.attribution;
+                  const grossAbs = Math.abs(attr.grossReturnPct);
+                  const feeAbs = Math.abs(attr.feeDragPct);
+                  const fundAbs = Math.abs(attr.fundingPnlPct);
+                  const rawTotal = grossAbs + feeAbs + fundAbs;
+                  const grossW = rawTotal > 1e-9 ? Math.round((grossAbs / rawTotal) * 100) : 0;
+                  const feeW = rawTotal > 1e-9 ? Math.round((feeAbs / rawTotal) * 100) : 0;
+                  const fundW = rawTotal > 1e-9 ? Math.max(0, 100 - grossW - feeW) : 0;
+
+                  return (
+                    <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-[#C5CCD9]">
+                            3-Way PnL Attribution
+                          </span>
+                          <span
+                            className={`font-mono text-[10.5px] font-semibold tabular-nums ${
+                              attr.netReturnPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                            }`}
+                          >
+                            Net {formatSignedPct(attr.netReturnPct, 2)}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                          <div
+                            style={{ width: `${grossW}%` }}
+                            className={attr.grossReturnPct >= 0 ? 'bg-[#2EE59D]' : 'bg-[#FF4D6D]'}
+                            title={`Gross Alpha: ${formatSignedPct(attr.grossReturnPct, 2)}`}
+                          />
+                          <div
+                            style={{ width: `${feeW}%` }}
+                            className="bg-[#F5A623]"
+                            title={`Fee Drag: -${feeAbs.toFixed(2)}%`}
+                          />
+                          <div
+                            style={{ width: `${fundW}%` }}
+                            className="bg-[#94A3B8]"
+                            title={`Funding PnL: ${formatSignedPct(attr.fundingPnlPct, 2)}`}
+                          />
+                        </div>
+
+                        <div className="mt-2.5 grid grid-cols-3 gap-1.5 font-mono text-[10px] tabular-nums">
+                          <div>
+                            <div className="text-[#8F98AD]">Gross</div>
+                            <div
+                              className={
+                                attr.grossReturnPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                              }
+                            >
+                              {formatSignedPct(attr.grossReturnPct, 2)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#8F98AD]">Fees</div>
+                            <div className="text-[#F5A623]">-{feeAbs.toFixed(2)}%</div>
+                          </div>
+                          <div>
+                            <div className="text-[#8F98AD]">Funding</div>
+                            <div
+                              className={
+                                attr.fundingPnlPct >= 0 ? 'text-[#C5CCD9]' : 'text-[#FF4D6D]'
+                              }
+                            >
+                              {formatSignedPct(attr.fundingPnlPct, 2)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {canApplyFeeShield && (
+                        <button
+                          type="button"
+                          disabled={isPreviewing || isCompiling}
+                          onClick={() => void handleApplyFeeShield()}
+                          className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-2.5 py-1.5 font-mono text-[10.5px] font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/25 disabled:opacity-45"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 text-[#F5A623]" />
+                          Apply Fee Shield (ntz 0.12)
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* 2. 12x30m Rolling Rounds */}
+                {(() => {
+                  const rr = preview.diagnostics.rollingRounds;
+                  const maxAbsRound = Math.max(
+                    0.15,
+                    ...rr.rounds.map((r) => Math.abs(r.netReturnPct)),
+                  );
+
+                  return (
+                    <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#C5CCD9]">
+                          12×30m Rolling Rounds
+                        </span>
+                        <span className="font-mono text-[10.5px] font-semibold tabular-nums text-[#F5F2EB]">
+                          {rr.positiveRounds} / {rr.totalRounds} Positive
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 flex h-10 items-end gap-1">
+                        {rr.rounds.map((round) => {
+                          const heightPct = Math.max(
+                            18,
+                            Math.min(100, Math.round((Math.abs(round.netReturnPct) / maxAbsRound) * 100)),
+                          );
+                          return (
+                            <div
+                              key={round.index}
+                              title={`Round ${round.index + 1}: ${formatSignedPct(round.netReturnPct, 2)}`}
+                              className="flex h-full flex-1 items-end"
+                            >
+                              <div
+                                style={{ height: `${heightPct}%` }}
+                                className={`w-full rounded-sm transition-opacity hover:opacity-100 ${
+                                  round.passedPositive
+                                    ? 'bg-[#2EE59D]/85'
+                                    : 'bg-[#FF4D6D]/80'
+                                }`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                        <span>
+                          Win Rate:{' '}
+                          <strong
+                            className={
+                              rr.winRatePct >= 50 ? 'text-[#2EE59D]' : 'text-[#FFD166]'
+                            }
+                          >
+                            {rr.winRatePct.toFixed(0)}%
+                          </strong>
+                        </span>
+                        <span>
+                          {formatSignedPct(rr.worstRoundPct, 2)} /{' '}
+                          {formatSignedPct(rr.bestRoundPct, 2)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 3. Public-Pool Originality (MMC) */}
+                {(() => {
+                  const orig = preview.diagnostics.originality;
+                  const levelTone =
+                    orig.crowdingLevel === 'ORIGINAL'
+                      ? 'border-[#2EE59D]/35 bg-[#2EE59D]/12 text-[#2EE59D]'
+                      : orig.crowdingLevel === 'MODERATE'
+                        ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                        : 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]';
+                  const barTone =
+                    orig.crowdingLevel === 'ORIGINAL'
+                      ? 'bg-[#2EE59D]'
+                      : orig.crowdingLevel === 'MODERATE'
+                        ? 'bg-[#F5A623]'
+                        : 'bg-[#FF4D6D]';
+
+                  return (
+                    <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#C5CCD9]">
+                          Originality (MMC)
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${levelTone}`}
+                        >
+                          {orig.crowdingLevel}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex items-baseline justify-between gap-2">
+                        <span className="font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
+                          {orig.originalityPct.toFixed(0)}%
+                        </span>
+                        <span className="truncate font-mono text-[10px] text-[#9FA8BE]">
+                          vs {orig.mostSimilarName ?? 'Protocol Pool'}
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                        <div
+                          style={{ width: `${Math.max(4, Math.min(100, orig.originalityPct))}%` }}
+                          className={`h-full rounded-full ${barTone}`}
+                        />
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between font-mono text-[9.5px] text-[#8F98AD]">
+                        <span>Public protocol pool only</span>
+                        <span className="tabular-nums">
+                          {orig.crowdingLevel === 'CROWDED'
+                            ? 'Low MMC Bonus'
+                            : `|r| ${orig.maxAbsCorr.toFixed(2)}`}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 4. 4-Perturbation Overfit Stress */}
+                {(() => {
+                  const rob = preview.diagnostics.robustness;
+                  const gradeTone =
+                    rob.grade === 'ROBUST'
+                      ? 'border-[#2EE59D]/35 bg-[#2EE59D]/12 text-[#2EE59D]'
+                      : rob.grade === 'MODERATE'
+                        ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                        : 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]';
+
+                  return (
+                    <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#C5CCD9]">
+                          Overfit Stress
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums ${gradeTone}`}
+                        >
+                          {rob.grade} · {rob.passedCount}/{rob.totalChecks} Passed
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                        {rob.checks.map((check) => (
+                          <div
+                            key={check.id}
+                            className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1 font-mono text-[9.5px] tabular-nums ${
+                              check.passed
+                                ? 'border-[#2EE59D]/20 bg-[#2EE59D]/[0.07] text-[#C5CCD9]'
+                                : 'border-[#FF4D6D]/25 bg-[#FF4D6D]/[0.07] text-[#C5CCD9]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1 truncate">
+                              {check.passed ? (
+                                <CheckCircle2 className="h-2.5 w-2.5 shrink-0 text-[#2EE59D]" />
+                              ) : (
+                                <AlertTriangle className="h-2.5 w-2.5 shrink-0 text-[#FF4D6D]" />
+                              )}
+                              <span className="truncate">
+                                {ROBUSTNESS_CHECK_LABELS[check.id] ?? check.label}
+                              </span>
+                            </span>
+                            <span
+                              className={
+                                check.passed ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                              }
+                            >
+                              {formatSignedPct(check.netReturnPct, 1)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
 
           {/* Qualification Readiness + Collapsible Technical Details */}
           <div className="mt-auto flex flex-col gap-3">

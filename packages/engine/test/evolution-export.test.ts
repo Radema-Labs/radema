@@ -49,6 +49,9 @@ function makeScored(overrides: {
       activeBars: evalBars,
       totalTurnover: overrides.totalTurnover ?? 3.0,
       netReturnPct: overrides.netReturnPct ?? 2.4,
+      grossReturnPct: (overrides.netReturnPct ?? 2.4) + 0.21,
+      feeDragPct: 0.21,
+      fundingPnlPct: 0,
       maxDrawdown: 0.01,
       realizedVol: overrides.returnStd ?? 0.0015,
       stopLossTriggers: 0,
@@ -561,6 +564,105 @@ describe('Runnable Hyperliquid bot.ts Exporter (bot-exporter.ts)', () => {
       expect(Number.isFinite(out.targetPosition)).toBe(true);
       // With aligned grids, HYPE outperforming BTC gives positive beta_spread -> negative signal from -22 * beta_spread
       expect(out.targetPosition).toBeLessThan(-0.1);
+    } finally {
+      globalThis.fetch = origFetch;
+      console.log = origLog;
+    }
+  });
+
+  it('exports and executes DSL v2 strategies (basis, basis_z, efficiency, vwap_z, wick_skew, lead_ret, ntz) with prevPos hysteresis', async () => {
+    const v2Genome: StrategyGenome = {
+      id: 'USR-V2-001',
+      name: 'V2 Perp Microstructure Shield',
+      description: 'Exercises all DSL v2 primitives in standalone bot export',
+      asset: 'HYPE',
+      dsl: 'ntz(tanh((20 * lead_ret(BTC, 5) - 0.5 * vwap_z(12) + 0.8 * wick_skew(4)) + (0.2 * efficiency(10) - 0.1 * basis() - 0.1 * basis_z(4))), 0.15)',
+      stopLossBps: 200,
+      cooldownBars: 4,
+      origin: 'user',
+      generation: 1,
+      parentIds: [],
+    };
+
+    const code = exportRunnableBot(v2Genome);
+    expect(code).toContain('premiumByHour');
+    expect(code).toContain('"BTC"');
+    expect(code).toContain('"HYPE"');
+
+    const js = ts.transpileModule(code, {
+      reportDiagnostics: true,
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        strict: true,
+      },
+    });
+    expect(js.diagnostics ?? []).toHaveLength(0);
+
+    const BAR_MS = 60_000;
+    const HOUR_MS = 3_600_000;
+    const origFetch = globalThis.fetch;
+    const origLog = console.log;
+    console.log = () => {};
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        type?: string;
+        coin?: string;
+        startTime?: number;
+        endTime?: number;
+        req?: { coin: string; startTime: number; endTime: number };
+      };
+      if (body.type === 'candleSnapshot' && body.req) {
+        const { coin, startTime, endTime } = body.req;
+        const lastClosedOpen = Math.floor(endTime / BAR_MS) * BAR_MS - BAR_MS;
+        const rows = [];
+        let idx = 0;
+        for (let tsBar = startTime; tsBar <= lastClosedOpen; tsBar += BAR_MS) {
+          const base = coin === 'BTC' ? 90_000 * Math.exp(0.001 * idx) : 25 + Math.sin(idx * 0.2) * 0.4;
+          rows.push({
+            t: tsBar,
+            T: tsBar + BAR_MS - 1,
+            o: String(base * 0.999),
+            h: String(base * 1.003),
+            l: String(base * 0.995),
+            c: String(base),
+            v: String(500 + (idx % 5) * 100),
+          });
+          idx += 1;
+        }
+        return new Response(JSON.stringify(rows), { status: 200 });
+      }
+      if (body.type === 'fundingHistory' && body.endTime) {
+        const endHour = Math.floor(body.endTime / HOUR_MS) * HOUR_MS;
+        const rows = Array.from({ length: 8 }, (_, h) => ({
+          time: endHour - (7 - h) * HOUR_MS,
+          fundingRate: '0.0001',
+          premium: String(0.0001 * (h + 1)),
+        }));
+        return new Response(JSON.stringify(rows), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const dataUrl = `data:text/javascript;base64,${Buffer.from(js.outputText, 'utf8').toString('base64')}`;
+      const mod = (await import(dataUrl)) as {
+        runOnce: (prevPos?: number) => Promise<{
+          asset: string;
+          targetPosition: number;
+          targetNotionalUsd: number;
+          dryRun: boolean;
+        }>;
+      };
+      const fresh = await mod.runOnce(0);
+      expect(fresh.asset).toBe('HYPE');
+      expect(Number.isFinite(fresh.targetPosition)).toBe(true);
+      expect(Math.abs(fresh.targetPosition)).toBeGreaterThan(0.15);
+
+      // Passing prevPos within delta=0.15 of fresh.targetPosition must hold prevPos via ntz hysteresis
+      const nearbyPrev = Math.max(-1, Math.min(1, fresh.targetPosition - 0.05));
+      const held = await mod.runOnce(nearbyPrev);
+      expect(held.targetPosition).toBeCloseTo(nearbyPrev, 9);
     } finally {
       globalThis.fetch = origFetch;
       console.log = origLog;

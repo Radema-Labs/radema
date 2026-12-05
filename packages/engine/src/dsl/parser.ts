@@ -15,6 +15,8 @@ import {
   DSL_MAX_LOOKBACK,
   DSL_MAX_NODES,
   DSL_MIN_LOOKBACK,
+  DSL_NTZ_MAX_DELTA,
+  DSL_NTZ_MIN_DELTA,
   DslParseError,
 } from './limits.js';
 import { canonicalPrint } from './printer.js';
@@ -26,6 +28,8 @@ export {
   DSL_MAX_LOOKBACK,
   DSL_MAX_NODES,
   DSL_MIN_LOOKBACK,
+  DSL_NTZ_MAX_DELTA,
+  DSL_NTZ_MIN_DELTA,
   DslParseError,
 };
 
@@ -211,9 +215,15 @@ function measureAst(node: AstNode): { nodes: number; depth: number } {
   switch (node.kind) {
     case 'num':
     case 'funding':
+    case 'basis':
     case 'feat1n':
     case 'beta_spread':
+    case 'lead_ret':
       return { nodes: 1, depth: 1 };
+    case 'ntz': {
+      const child = measureAst(node.x);
+      return { nodes: 1 + child.nodes, depth: 1 + child.depth };
+    }
     case 'neg':
     case 'fn1': {
       const child = measureAst(node.arg);
@@ -334,17 +344,39 @@ export function parseRademaDSL(source: string): ParseResult {
     return tok.value;
   }
 
-  function parseAssetIdent(): AssetSymbol {
+  function parseAssetIdent(fnName: string): AssetSymbol {
     const tok = peek();
     if (tok.kind !== 'ident' || !isAssetSymbol(tok.raw)) {
       const got = tok.kind === 'ident' ? `'${tok.raw}'` : tok.kind;
       throw new DslParseError(
-        `Invalid asset identifier ${got} for 'beta_spread'; expected one of ${ASSETS.join(', ')}`,
+        `Invalid asset identifier ${got} for '${fnName}'; expected one of ${ASSETS.join(', ')}`,
         tok.pos,
       );
     }
     advance();
     return tok.raw;
+  }
+
+  function parseNtzDelta(): number {
+    const tok = peek();
+    if (tok.kind !== 'number') {
+      throw new DslParseError(
+        `Delta for 'ntz' must be a numeric literal between ${DSL_NTZ_MIN_DELTA} and ${DSL_NTZ_MAX_DELTA}`,
+        tok.pos,
+      );
+    }
+    advance();
+    if (
+      !Number.isFinite(tok.value) ||
+      tok.value < DSL_NTZ_MIN_DELTA ||
+      tok.value > DSL_NTZ_MAX_DELTA
+    ) {
+      throw new DslParseError(
+        `Delta for 'ntz' out of range: got ${tok.value}, expected ${DSL_NTZ_MIN_DELTA}..${DSL_NTZ_MAX_DELTA}`,
+        tok.pos,
+      );
+    }
+    return tok.value;
   }
 
   function parseAddExpr(): AstNode {
@@ -424,6 +456,11 @@ export function parseRademaDSL(source: string): ParseResult {
       return allocateNode({ kind: 'funding' });
     }
 
+    if (name === 'basis') {
+      expect('rparen', "')' after basis(");
+      return allocateNode({ kind: 'basis' });
+    }
+
     if (isFeature1N(name)) {
       const n = parseLookback(name);
       expect('rparen', `')' after ${name}(lookback)`);
@@ -431,11 +468,27 @@ export function parseRademaDSL(source: string): ParseResult {
     }
 
     if (name === 'beta_spread') {
-      const refAsset = parseAssetIdent();
+      const refAsset = parseAssetIdent('beta_spread');
       expect('comma', "',' after beta_spread asset");
       const n = parseLookback('beta_spread');
       expect('rparen', "')' after beta_spread(asset, lookback)");
       return allocateNode({ kind: 'beta_spread', refAsset, n });
+    }
+
+    if (name === 'lead_ret') {
+      const refAsset = parseAssetIdent('lead_ret');
+      expect('comma', "',' after lead_ret asset");
+      const n = parseLookback('lead_ret');
+      expect('rparen', "')' after lead_ret(asset, lookback)");
+      return allocateNode({ kind: 'lead_ret', refAsset, n });
+    }
+
+    if (name === 'ntz') {
+      const x = parseAddExpr();
+      expect('comma', "',' after first argument of ntz");
+      const delta = parseNtzDelta();
+      expect('rparen', "')' after ntz(expr, delta)");
+      return allocateNode({ kind: 'ntz', x, delta });
     }
 
     if (isUnaryFn(name)) {

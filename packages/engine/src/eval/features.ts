@@ -11,13 +11,17 @@ const EPS = 1e-9;
 const BETA_VAR_EPS = 1e-12;
 const SIGN_EPS = 1e-12;
 const FUNDING_BPS_SCALE = 1e4;
+const EMPTY_F64 = new Float64Array(0);
 
-export type FeatureAstNode = Extract<AstNode, { kind: 'funding' | 'feat1n' | 'beta_spread' }>;
+export type FeatureAstNode = Extract<
+  AstNode,
+  { kind: 'funding' | 'basis' | 'feat1n' | 'beta_spread' | 'lead_ret' }
+>;
 
 export interface FeatureContext {
   readonly bundle: AlignedMarketBundle;
   getFeatureSeries(asset: AssetSymbol, node: FeatureAstNode): Float64Array;
-  evalAstAt(ast: AstNode, asset: AssetSymbol, barIndex: number): number;
+  evalAstAt(ast: AstNode, asset: AssetSymbol, barIndex: number, prevPos?: number): number;
 }
 
 interface AssetArrays {
@@ -453,6 +457,77 @@ function computeFeature1N(arr: AssetArrays, fn: Feature1N, n: number): Float64Ar
       }
       return out;
     }
+
+    case 'basis_z': {
+      const p = series.fundingPremiums ?? EMPTY_F64;
+      const pLen = p.length;
+      const { mean, std } = computeRollingMeanStd(p, n, n - 1);
+      const hourlyZ = new Float64Array(pLen);
+      for (let h = n - 1; h < pLen; h += 1) {
+        const s = std[h]!;
+        hourlyZ[h] = s < EPS ? 0 : sanitizeNumber((p[h]! - mean[h]!) / s);
+      }
+      for (let i = 0; i < len; i += 1) {
+        const hIdx = hourIndexByBar[i]!;
+        out[i] = hIdx >= 0 && hIdx < pLen ? hourlyZ[hIdx]! : 0;
+      }
+      return out;
+    }
+
+    case 'efficiency': {
+      const prefix = new Float64Array(len + 1);
+      for (let i = 1; i < len; i += 1) {
+        prefix[i + 1] = prefix[i]! + Math.abs(C[i]! - C[i - 1]!);
+      }
+      for (let i = n; i < len; i += 1) {
+        const pathLen = prefix[i + 1]! - prefix[i - n + 1]!;
+        if (pathLen > EPS) {
+          const netMove = Math.abs(C[i]! - C[i - n]!);
+          out[i] = clamp(sanitizeNumber(netMove / pathLen), 0, 1);
+        }
+      }
+      return out;
+    }
+
+    case 'vwap_z': {
+      const { mean, std } = computeRollingMeanStd(C, n, n - 1);
+      const prefixPV = new Float64Array(len + 1);
+      const prefixV = new Float64Array(len + 1);
+      for (let i = 0; i < len; i += 1) {
+        const tp = (H[i]! + L[i]! + C[i]!) / 3;
+        const vol = V[i]!;
+        prefixPV[i + 1] = prefixPV[i]! + tp * vol;
+        prefixV[i + 1] = prefixV[i]! + vol;
+      }
+      for (let i = n - 1; i < len; i += 1) {
+        const s = std[i]!;
+        if (s <= EPS) {
+          out[i] = 0;
+          continue;
+        }
+        const sumV = prefixV[i + 1]! - prefixV[i + 1 - n]!;
+        const vwap = sumV > EPS ? (prefixPV[i + 1]! - prefixPV[i + 1 - n]!) / sumV : mean[i]!;
+        out[i] = clamp(sanitizeNumber((C[i]! - vwap) / s), -6, 6);
+      }
+      return out;
+    }
+
+    case 'wick_skew': {
+      const raw = new Float64Array(len);
+      for (let i = 0; i < len; i += 1) {
+        const h = H[i]!;
+        const l = L[i]!;
+        const range = h - l;
+        if (range > EPS) {
+          const o = O[i]!;
+          const c = C[i]!;
+          const lowerWick = Math.min(o, c) - l;
+          const upperWick = h - Math.max(o, c);
+          raw[i] = clamp(sanitizeNumber((lowerWick - upperWick) / range), -1, 1);
+        }
+      }
+      return computeRollingMean(raw, n);
+    }
   }
 }
 
@@ -478,10 +553,14 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
     let key: string;
     if (node.kind === 'funding') {
       key = `${asset}:funding`;
+    } else if (node.kind === 'basis') {
+      key = `${asset}:basis`;
     } else if (node.kind === 'feat1n') {
       key = `${asset}:${node.fn}:${node.n}`;
-    } else {
+    } else if (node.kind === 'beta_spread') {
       key = `${asset}:beta_spread:${node.refAsset}:${node.n}`;
+    } else {
+      key = `${asset}:lead_ret:${node.refAsset}:${node.n}`;
     }
 
     const hit = featureCache.get(key);
@@ -501,9 +580,18 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
         computed[i] =
           hIdx >= 0 && hIdx < fLen ? sanitizeNumber(f[hIdx]! * FUNDING_BPS_SCALE) : 0;
       }
+    } else if (node.kind === 'basis') {
+      const p = arr.series.fundingPremiums ?? EMPTY_F64;
+      const pLen = p.length;
+      computed = new Float64Array(arr.len);
+      for (let i = 0; i < arr.len; i += 1) {
+        const hIdx = arr.hourIndexByBar[i]!;
+        computed[i] =
+          hIdx >= 0 && hIdx < pLen ? sanitizeNumber(p[hIdx]! * FUNDING_BPS_SCALE) : 0;
+      }
     } else if (node.kind === 'feat1n') {
       computed = computeFeature1N(arr, node.fn, node.n);
-    } else {
+    } else if (node.kind === 'beta_spread') {
       computed = new Float64Array(arr.len);
       if (node.refAsset !== asset) {
         const refArr = getArrays(node.refAsset);
@@ -522,23 +610,35 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
           }
         }
       }
+    } else {
+      computed = new Float64Array(arr.len);
+      const refArr = getArrays(node.refAsset);
+      const n = node.n;
+      const limit = Math.min(arr.len, refArr.len);
+      for (let i = n; i < limit; i += 1) {
+        const ri = refArr.C[i]!;
+        const rp = refArr.C[i - n]!;
+        if (ri > 0 && rp > EPS) {
+          computed[i] = sanitizeNumber((ri - rp) / rp);
+        }
+      }
     }
 
     featureCache.set(key, computed);
     return computed;
   };
 
-  const evalAstAt = (ast: AstNode, asset: AssetSymbol, barIndex: number): number => {
+  const evalAstAt = (ast: AstNode, asset: AssetSymbol, barIndex: number, prevPos = 0): number => {
     switch (ast.kind) {
       case 'num':
         return sanitizeNumber(ast.value);
 
       case 'neg':
-        return sanitizeNumber(-evalAstAt(ast.arg, asset, barIndex));
+        return sanitizeNumber(-evalAstAt(ast.arg, asset, barIndex, prevPos));
 
       case 'bin': {
-        const left = evalAstAt(ast.left, asset, barIndex);
-        const right = evalAstAt(ast.right, asset, barIndex);
+        const left = evalAstAt(ast.left, asset, barIndex, prevPos);
+        const right = evalAstAt(ast.right, asset, barIndex, prevPos);
         switch (ast.op) {
           case '+':
             return sanitizeNumber(left + right);
@@ -552,7 +652,7 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
       }
 
       case 'fn1': {
-        const arg = evalAstAt(ast.arg, asset, barIndex);
+        const arg = evalAstAt(ast.arg, asset, barIndex, prevPos);
         switch (ast.fn) {
           case 'tanh':
             return sanitizeNumber(Math.tanh(arg));
@@ -564,31 +664,39 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
       }
 
       case 'fn2': {
-        const a = evalAstAt(ast.a, asset, barIndex);
-        const b = evalAstAt(ast.b, asset, barIndex);
+        const a = evalAstAt(ast.a, asset, barIndex, prevPos);
+        const b = evalAstAt(ast.b, asset, barIndex, prevPos);
         return ast.fn === 'min' ? sanitizeNumber(Math.min(a, b)) : sanitizeNumber(Math.max(a, b));
       }
 
       case 'clip': {
-        const x = evalAstAt(ast.x, asset, barIndex);
-        const loRaw = evalAstAt(ast.lo, asset, barIndex);
-        const hiRaw = evalAstAt(ast.hi, asset, barIndex);
+        const x = evalAstAt(ast.x, asset, barIndex, prevPos);
+        const loRaw = evalAstAt(ast.lo, asset, barIndex, prevPos);
+        const hiRaw = evalAstAt(ast.hi, asset, barIndex, prevPos);
         const lo = loRaw <= hiRaw ? loRaw : hiRaw;
         const hi = loRaw <= hiRaw ? hiRaw : loRaw;
         return sanitizeNumber(clamp(x, lo, hi));
       }
 
       case 'if_gt': {
-        const a = evalAstAt(ast.a, asset, barIndex);
-        const b = evalAstAt(ast.b, asset, barIndex);
+        const a = evalAstAt(ast.a, asset, barIndex, prevPos);
+        const b = evalAstAt(ast.b, asset, barIndex, prevPos);
         return a > b
-          ? evalAstAt(ast.thenBranch, asset, barIndex)
-          : evalAstAt(ast.elseBranch, asset, barIndex);
+          ? evalAstAt(ast.thenBranch, asset, barIndex, prevPos)
+          : evalAstAt(ast.elseBranch, asset, barIndex, prevPos);
+      }
+
+      case 'ntz': {
+        const target = clamp(sanitizeNumber(evalAstAt(ast.x, asset, barIndex, prevPos)), -1, 1);
+        const held = clamp(sanitizeNumber(prevPos), -1, 1);
+        return Math.abs(target - held) < ast.delta ? held : target;
       }
 
       case 'funding':
+      case 'basis':
       case 'feat1n':
-      case 'beta_spread': {
+      case 'beta_spread':
+      case 'lead_ret': {
         const series = getFeatureSeries(asset, ast);
         if (barIndex < 0 || barIndex >= series.length) {
           return 0;

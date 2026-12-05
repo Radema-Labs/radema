@@ -24,16 +24,21 @@ import {
   mutateWithOptionalLLM,
   parseRademaDSL,
   PREVIEW_BARS,
+  runStrategyDiagnostics,
   scoreEpochStrategies,
   settleEpoch,
   updateMapElitesArchive,
   type AlignedMarketBundle,
   type AssetSymbol,
+  type AstNode,
   type EnsembleSignal,
   type FeatureContext,
+  type PublicPeerSimulation,
   type ScoredStrategy,
   type StakerWeightInput,
+  type StrategyDiagnosticsResult,
   type StrategyGenome,
+  type StrategyOrigin,
 } from '@radema/engine';
 import { getActiveChain, getRpcUrl } from '@/lib/chains';
 import { REDACTED_USER_DSL } from '@/lib/api-types';
@@ -105,6 +110,26 @@ export interface TickResult {
   settledEpochId: number | null;
 }
 
+export interface PreviewAttribution {
+  grossReturnPct: number;
+  feeDragPct: number;
+  fundingPnlPct: number;
+  netReturnPct: number;
+}
+
+export interface PreviewGhostLeader {
+  id: string;
+  name: string;
+  asset: AssetSymbol;
+  origin: Exclude<StrategyOrigin, 'user'>;
+  netReturnPct: number;
+  qualityScore: number;
+  epochSharpe: number;
+  equityCurve: number[];
+  deltaNetReturnPct: number;
+  deltaQualityScore: number;
+}
+
 export interface PreviewSimulationResult {
   diagnosticBadge: typeof DIAGNOSTIC_PREVIEW_BADGE;
   canonicalDSL: string;
@@ -125,6 +150,9 @@ export interface PreviewSimulationResult {
     stopLossTriggers: number;
     passedGate: boolean;
   };
+  attribution: PreviewAttribution;
+  ghostLeader: PreviewGhostLeader;
+  diagnostics: StrategyDiagnosticsResult;
   equityCurve: number[];
   timestamps: number[];
   lastSignal: number;
@@ -2107,6 +2135,30 @@ export async function fetchPreviewMarketBundle(
   return bundle;
 }
 
+const MAX_PREVIEW_PUBLIC_PEERS = 12;
+
+interface ParsedPublicPeer {
+  genome: StrategyGenome & { origin: Exclude<StrategyOrigin, 'user'> };
+  ast: AstNode;
+}
+
+function tryParsePublicPeer(genome: StrategyGenome): ParsedPublicPeer | null {
+  // Security invariant: never simulate or correlate private user submissions in preview.
+  if (genome.origin === 'user') return null;
+  if (typeof genome.dsl !== 'string') return null;
+  const trimmed = genome.dsl.trim();
+  if (trimmed.length === 0 || trimmed === REDACTED_USER_DSL) return null;
+  try {
+    const parsed = parseRademaDSL(trimmed);
+    return {
+      genome: { ...genome, origin: genome.origin },
+      ast: parsed.ast,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function runPreviewSimulation(params: {
   dsl: string;
   asset: AssetSymbol;
@@ -2118,6 +2170,8 @@ export async function runPreviewSimulation(params: {
   const parsed = parseRademaDSL(params.dsl);
   const canonicalDSL = canonicalPrint(parsed.ast);
   const bundle = await fetchPreviewMarketBundle(params.nowMs, params.fetcher);
+  const featureContext = createFeatureContext(bundle);
+
   const simulation = evaluateStrategy({
     ast: parsed.ast,
     asset: params.asset,
@@ -2125,6 +2179,7 @@ export async function runPreviewSimulation(params: {
     cooldownBars: params.cooldownBars,
     bundle,
     evalBars: PREVIEW_BARS,
+    featureContext,
   });
 
   const previewGenome: StrategyGenome = {
@@ -2140,6 +2195,94 @@ export async function runPreviewSimulation(params: {
     parentIds: [],
   };
   const [scored] = scoreEpochStrategies([{ genome: previewGenome, simulation }]);
+
+  const arenaState = await getRepository()
+    .getArenaState()
+    .catch(() => null);
+
+  // Strictly filter to public protocol bots (origin !== 'user') sorted by qualityScore descending.
+  const rankedPublicArenaPeers: ParsedPublicPeer[] = [];
+  if (arenaState && Array.isArray(arenaState.scoredStrategies)) {
+    const publicScored = arenaState.scoredStrategies
+      .filter((item) => item.genome.origin !== 'user')
+      .sort((a, b) => b.qualityScore - a.qualityScore || a.genome.id.localeCompare(b.genome.id));
+    for (const item of publicScored) {
+      const parsedPeer = tryParsePublicPeer(item.genome);
+      if (parsedPeer) {
+        rankedPublicArenaPeers.push(parsedPeer);
+      }
+    }
+  }
+
+  const parsedGenesisPeers: ParsedPublicPeer[] = [];
+  for (const genome of GENESIS_GENOMES) {
+    const parsedPeer = tryParsePublicPeer(genome);
+    if (parsedPeer) {
+      parsedGenesisPeers.push(parsedPeer);
+    }
+  }
+
+  const seenPeerIds = new Set<string>();
+  const publicPeerPool: ParsedPublicPeer[] = [];
+  for (const peer of [...rankedPublicArenaPeers, ...parsedGenesisPeers]) {
+    if (seenPeerIds.has(peer.genome.id)) continue;
+    seenPeerIds.add(peer.genome.id);
+    publicPeerPool.push(peer);
+    if (publicPeerPool.length >= MAX_PREVIEW_PUBLIC_PEERS) break;
+  }
+
+  const ghostPeer = rankedPublicArenaPeers[0] ?? parsedGenesisPeers[0]!;
+
+  const simulatedPublicPeers: PublicPeerSimulation[] = publicPeerPool.map((peer) => ({
+    genome: peer.genome,
+    simulation: evaluateStrategy({
+      ast: peer.ast,
+      asset: peer.genome.asset,
+      stopLossBps: peer.genome.stopLossBps,
+      cooldownBars: peer.genome.cooldownBars,
+      bundle,
+      evalBars: PREVIEW_BARS,
+      featureContext,
+    }),
+  }));
+
+  const ghostEntry = simulatedPublicPeers.find((p) => p.genome.id === ghostPeer.genome.id) ?? {
+    genome: ghostPeer.genome,
+    simulation: evaluateStrategy({
+      ast: ghostPeer.ast,
+      asset: ghostPeer.genome.asset,
+      stopLossBps: ghostPeer.genome.stopLossBps,
+      cooldownBars: ghostPeer.genome.cooldownBars,
+      bundle,
+      evalBars: PREVIEW_BARS,
+      featureContext,
+    }),
+  };
+
+  const [ghostScored] = scoreEpochStrategies([ghostEntry]);
+  const userQualityScore = scored?.qualityScore ?? 0;
+  const ghostQualityScore = ghostScored?.qualityScore ?? 0;
+
+  const ghostLeader: PreviewGhostLeader = {
+    id: ghostPeer.genome.id,
+    name: ghostPeer.genome.name,
+    asset: ghostPeer.genome.asset,
+    origin: ghostPeer.genome.origin,
+    netReturnPct: ghostEntry.simulation.netReturnPct,
+    qualityScore: ghostQualityScore,
+    epochSharpe: ghostScored?.epochSharpe ?? 0,
+    equityCurve: ghostEntry.simulation.equityCurve,
+    deltaNetReturnPct: simulation.netReturnPct - ghostEntry.simulation.netReturnPct,
+    deltaQualityScore: userQualityScore - ghostQualityScore,
+  };
+
+  const diagnostics = runStrategyDiagnostics({
+    genome: previewGenome,
+    simulation,
+    bundle,
+    publicPeers: simulatedPublicPeers,
+    featureContext,
+  });
 
   return {
     diagnosticBadge: DIAGNOSTIC_PREVIEW_BADGE,
@@ -2161,6 +2304,14 @@ export async function runPreviewSimulation(params: {
       stopLossTriggers: simulation.stopLossTriggers,
       passedGate: scored?.passedGate ?? false,
     },
+    attribution: {
+      grossReturnPct: simulation.grossReturnPct,
+      feeDragPct: simulation.feeDragPct,
+      fundingPnlPct: simulation.fundingPnlPct,
+      netReturnPct: simulation.netReturnPct,
+    },
+    ghostLeader,
+    diagnostics,
     equityCurve: simulation.equityCurve,
     timestamps: simulation.timestamps,
     lastSignal: simulation.lastSignal,

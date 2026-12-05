@@ -12,6 +12,7 @@ import {
   HOUR_MS,
   parseRademaDSL,
   PREVIEW_BARS,
+  THESIS_MAX_CHARS,
   WARMUP_BARS,
   WARMUP_HOURS,
 } from '@radema/engine';
@@ -36,6 +37,7 @@ import { POST as postAuthNonce } from '@/app/api/auth/nonce/route';
 import { POST as postAuthVerify } from '@/app/api/auth/verify/route';
 import { POST as postAuthLogout } from '@/app/api/auth/logout/route';
 import { POST as postPreview } from '@/app/api/strategies/preview/route';
+import { POST as postCompile } from '@/app/api/strategies/compile/route';
 import { POST as postCommit } from '@/app/api/strategies/commit/route';
 import { POST as postMutate } from '@/app/api/strategies/mutate/route';
 import { GET as getCronTick, POST as postCronTick } from '@/app/api/cron/tick/route';
@@ -303,6 +305,82 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(typeof data.metrics.netReturnPct).toBe('number');
       expect(typeof data.metrics.epochSharpe).toBe('number');
       expect(typeof data.metrics.maxDrawdown).toBe('number');
+
+      // Strategy Forge v2: 3-way PnL attribution, #1 public ghost leader, and pre-commit diagnostics
+      expect(typeof data.attribution.grossReturnPct).toBe('number');
+      expect(typeof data.attribution.feeDragPct).toBe('number');
+      expect(typeof data.attribution.fundingPnlPct).toBe('number');
+      expect(data.attribution.netReturnPct).toBeCloseTo(data.metrics.netReturnPct, 8);
+
+      expect(typeof data.ghostLeader.id).toBe('string');
+      expect(data.ghostLeader.origin).not.toBe('user');
+      expect(data.ghostLeader.equityCurve).toHaveLength(PREVIEW_BARS);
+      expect(data.ghostLeader.deltaNetReturnPct).toBeCloseTo(
+        data.metrics.netReturnPct - data.ghostLeader.netReturnPct,
+        8,
+      );
+      expect(typeof data.ghostLeader.deltaQualityScore).toBe('number');
+
+      expect(data.diagnostics.rollingRounds.totalRounds).toBe(12);
+      expect(data.diagnostics.rollingRounds.rounds).toHaveLength(12);
+      expect(data.diagnostics.originality.peersCompared).toBeGreaterThan(0);
+      expect(['ORIGINAL', 'MODERATE', 'CROWDED']).toContain(
+        data.diagnostics.originality.crowdingLevel,
+      );
+      expect(data.diagnostics.robustness.totalChecks).toBe(4);
+      expect(data.diagnostics.robustness.checks).toHaveLength(4);
+      expect(['ROBUST', 'MODERATE', 'FRAGILE']).toContain(data.diagnostics.robustness.grade);
+    });
+
+    it('strictly excludes private origin=user strategies from ghostLeader and originality peers', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+      const state = await repo.getArenaState();
+      expect(state).not.toBeNull();
+
+      const secretDsl = 'ntz(tanh(-0.85 * basis_z(24) + 1.2 * wick_skew(6)), 0.12)';
+      const templateScored = state!.scoredStrategies[0]!;
+      const privateUserStrategy = {
+        ...templateScored,
+        qualityScore: 99_999,
+        epochSharpe: 42,
+        genome: {
+          ...templateScored.genome,
+          id: 'USR-PRIVATE-ALPHA-999',
+          name: 'Secret Whale Alpha',
+          asset: 'HYPE' as const,
+          dsl: secretDsl,
+          origin: 'user' as const,
+          stopLossBps: 200,
+          cooldownBars: 4,
+        },
+      };
+
+      await repo.saveArenaState({
+        ...state!,
+        scoredStrategies: [privateUserStrategy, ...state!.scoredStrategies],
+      });
+
+      const res = await postPreview(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/preview',
+          'POST',
+          {
+            dsl: secretDsl,
+            asset: 'HYPE',
+            stopLossBps: 200,
+            cooldownBars: 4,
+          },
+          { 'x-forwarded-for': '10.0.0.55' },
+        ),
+      );
+      expect(res.status).toBe(200);
+      const data = await res.json();
+
+      expect(data.ghostLeader.id).not.toBe('USR-PRIVATE-ALPHA-999');
+      expect(data.ghostLeader.name).not.toBe('Secret Whale Alpha');
+      expect(data.ghostLeader.origin).not.toBe('user');
+      expect(data.diagnostics.originality.mostSimilarId).not.toBe('USR-PRIVATE-ALPHA-999');
+      expect(data.diagnostics.originality.mostSimilarName).not.toBe('Secret Whale Alpha');
     });
 
     it('returns 400 on invalid DSL syntax or disallowed identifiers', async () => {
@@ -345,6 +423,89 @@ describe('Next.js 15 RADEMA API Routes', () => {
     });
   });
 
+  describe('POST /api/strategies/compile', () => {
+    it('compiles a plain-English thesis into valid canonical DSL v2 with clause breakdown', async () => {
+      const res = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          {
+            thesis: 'Fade crowded HYPE funding and perp basis extremes with a 12% fee shield and 2% stop',
+            defaultAsset: 'HYPE',
+          },
+          { 'x-forwarded-for': '10.0.9.1' },
+        ),
+      );
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.asset).toBe('HYPE');
+      expect(data.tier).toBe('deterministic');
+      expect(data.stopLossBps).toBe(200);
+      expect(typeof data.name).toBe('string');
+      expect(data.clauses.length).toBeGreaterThanOrEqual(2);
+      expect(data.canonicalDSL).toContain('ntz(');
+      expect(data.astStats.nodes).toBeGreaterThan(0);
+      expect(data.astStats.depth).toBeGreaterThan(0);
+      expect(() => parseRademaDSL(data.canonicalDSL)).not.toThrow();
+    });
+
+    it('rejects empty, overlong, or invalid defaultAsset compile payloads with 400', async () => {
+      const emptyRes = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          { thesis: '   ' },
+          { 'x-forwarded-for': '10.0.9.2' },
+        ),
+      );
+      expect(emptyRes.status).toBe(400);
+
+      const overlongRes = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          { thesis: 'a'.repeat(THESIS_MAX_CHARS + 1) },
+          { 'x-forwarded-for': '10.0.9.2' },
+        ),
+      );
+      expect(overlongRes.status).toBe(400);
+
+      const badAssetRes = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          { thesis: 'Trade momentum cleanly', defaultAsset: 'DOGE' },
+          { 'x-forwarded-for': '10.0.9.2' },
+        ),
+      );
+      expect(badAssetRes.status).toBe(400);
+    });
+
+    it('defaults public unauthenticated compile calls to deterministic even in production with LLM keys set', async () => {
+      process.env.GEMINI_API_KEY = 'test-fake-key-for-compile-guard';
+      vi.stubEnv('NODE_ENV', 'production');
+      try {
+        const res = await postCompile(
+          makeJsonRequest(
+            'http://localhost:3000/api/strategies/compile',
+            'POST',
+            {
+              thesis: 'Ride BTC lead into HYPE during clean trends',
+              mode: 'llm',
+            },
+            { 'x-forwarded-for': '10.0.9.3' },
+          ),
+        );
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data.tier).toBe('deterministic');
+        expect(data.canonicalDSL).toContain('lead_ret(BTC');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
   describe('POST /api/strategies/mutate', () => {
     it('falls back silently to Tier-1 Symbolic mutator and attaches 6h preview metrics', async () => {
       const req = makeJsonRequest(
@@ -384,6 +545,89 @@ describe('Next.js 15 RADEMA API Routes', () => {
         lastStatus = res.status;
       }
       expect(lastStatus).toBe(429);
+    });
+  });
+
+  describe('POST /api/strategies/compile', () => {
+    it('compiles a plain-English thesis into valid canonical DSL v2 with clause breakdown', async () => {
+      const res = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          {
+            thesis: 'Fade crowded HYPE funding and perp basis extremes with a 12% fee shield and 2% stop',
+            defaultAsset: 'HYPE',
+          },
+          { 'x-forwarded-for': '10.0.9.1' },
+        ),
+      );
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.asset).toBe('HYPE');
+      expect(data.tier).toBe('deterministic');
+      expect(data.stopLossBps).toBe(200);
+      expect(typeof data.name).toBe('string');
+      expect(data.clauses.length).toBeGreaterThanOrEqual(2);
+      expect(data.canonicalDSL).toContain('ntz(');
+      expect(data.astStats.nodes).toBeGreaterThan(0);
+      expect(data.astStats.depth).toBeGreaterThan(0);
+      expect(() => parseRademaDSL(data.canonicalDSL)).not.toThrow();
+    });
+
+    it('rejects empty, overlong, or invalid defaultAsset compile payloads with 400', async () => {
+      const emptyRes = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          { thesis: '   ' },
+          { 'x-forwarded-for': '10.0.9.2' },
+        ),
+      );
+      expect(emptyRes.status).toBe(400);
+
+      const overlongRes = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          { thesis: 'a'.repeat(THESIS_MAX_CHARS + 1) },
+          { 'x-forwarded-for': '10.0.9.2' },
+        ),
+      );
+      expect(overlongRes.status).toBe(400);
+
+      const badAssetRes = await postCompile(
+        makeJsonRequest(
+          'http://localhost:3000/api/strategies/compile',
+          'POST',
+          { thesis: 'Trade momentum cleanly', defaultAsset: 'DOGE' },
+          { 'x-forwarded-for': '10.0.9.2' },
+        ),
+      );
+      expect(badAssetRes.status).toBe(400);
+    });
+
+    it('defaults public unauthenticated compile calls to deterministic even in production with LLM keys set', async () => {
+      process.env.GEMINI_API_KEY = 'test-fake-key-for-compile-guard';
+      vi.stubEnv('NODE_ENV', 'production');
+      try {
+        const res = await postCompile(
+          makeJsonRequest(
+            'http://localhost:3000/api/strategies/compile',
+            'POST',
+            {
+              thesis: 'Ride BTC lead into HYPE during clean trends',
+              mode: 'llm',
+            },
+            { 'x-forwarded-for': '10.0.9.3' },
+          ),
+        );
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data.tier).toBe('deterministic');
+        expect(data.canonicalDSL).toContain('lead_ret(BTC');
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 

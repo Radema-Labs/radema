@@ -965,6 +965,272 @@ describe('all 6 Genesis genomes performance & validity', () => {
         expect(Number.isFinite(res.equityCurve[k])).toBe(true);
         expect(res.equityCurve[k]!).toBeGreaterThan(0);
       }
+
+      // Exact 3-way PnL attribution conservation identity
+      expect(res.feeDragPct).toBeGreaterThanOrEqual(0);
+      expect(res.grossReturnPct - res.feeDragPct + res.fundingPnlPct).toBeCloseTo(
+        res.netReturnPct,
+        9,
+      );
+    }
+  });
+});
+
+describe('DSL v2 causal features, ntz hysteresis fee-shield, and 3-way PnL attribution', () => {
+  it('computes basis(), basis_z(n), efficiency(n), vwap_z(n), wick_skew(n), and lead_ret(ASSET, n) accurately and causally', () => {
+    const evalBars = 12;
+    const evalStartMs = BASE_EVAL_START_MS;
+    const hour12 = evalStartMs;
+
+    // Monotonic uptrend on BTC -> efficiency = 1.0, exact simple lead_ret
+    const btcCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const c = 100 + i * 0.5;
+      return { o: c - 0.1, h: c + 0.2, l: c - 0.2, c, v: 100 };
+    });
+
+    // Controlled HYPE candles with asymmetric lower wicks and weighted volume
+    const hypeCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const c = 20 + (i % 4) * 0.5 + (i >= WARMUP_BARS ? 0.25 : 0);
+      const o = c - 0.1;
+      // Lower wick = 0.6, upper wick = 0.2, total range = 0.9 -> skew = (0.6 - 0.2) / 0.9 = 4/9
+      const l = Math.min(o, c) - 0.6;
+      const h = Math.max(o, c) + 0.2;
+      const v = i % 2 === 0 ? 1000 : 200;
+      return { o, h, l, c, v };
+    });
+
+    const hypeFunding: FundingPoint[] = [
+      { time: hour12 - 3 * HOUR_MS + 15, fundingRate: 0.0001, premium: 0.0002 },
+      { time: hour12 - 2 * HOUR_MS + 15, fundingRate: 0.0001, premium: 0.0004 },
+      { time: hour12 - 1 * HOUR_MS + 15, fundingRate: 0.0002, premium: 0.0006 },
+      { time: hour12 + 42, fundingRate: 0.0003, premium: 0.0010 }, // 10.0 bps at 12:00
+    ];
+
+    const bundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      BTC: { rawCandles: btcCandles },
+      HYPE: { rawCandles: hypeCandles, rawFunding: hypeFunding },
+    });
+    const ctx = createFeatureContext(bundle);
+    const idx1159 = WARMUP_BARS - 1;
+    const idx1200 = WARMUP_BARS;
+
+    // 1. basis(): strict causality across hour boundary (11:59 reads 6.0 bps, 12:00 reads 10.0 bps)
+    expect(ctx.evalAstAt(parseRademaDSL('basis()').ast, 'HYPE', idx1159)).toBeCloseTo(6.0, 10);
+    expect(ctx.evalAstAt(parseRademaDSL('basis()').ast, 'HYPE', idx1200)).toBeCloseTo(10.0, 10);
+
+    // 2. basis_z(4) at 12:00 uses [0.0002, 0.0004, 0.0006, 0.0010]
+    const premSlice = [0.0002, 0.0004, 0.0006, 0.0010];
+    const pMean = premSlice.reduce((a, b) => a + b, 0) / 4;
+    const pStd = Math.sqrt(premSlice.reduce((a, b) => a + (b - pMean) ** 2, 0) / 4);
+    expect(ctx.evalAstAt(parseRademaDSL('basis_z(4)').ast, 'HYPE', idx1200)).toBeCloseTo(
+      (0.0010 - pMean) / pStd,
+      10,
+    );
+
+    // 3. efficiency(10): straight monotonic uptrend on BTC gives exact 1.0
+    expect(ctx.evalAstAt(parseRademaDSL('efficiency(10)').ast, 'BTC', idx1200)).toBeCloseTo(1.0, 10);
+    // Perfect zig-zag back to start gives exact 0.0
+    const chopCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const c = i % 2 === 0 ? 100 : 102;
+      return { o: c, h: c, l: c, c, v: 100 };
+    });
+    const chopBundle = makeSyntheticBundle(evalStartMs, evalBars, { SOL: { rawCandles: chopCandles } });
+    const chopCtx = createFeatureContext(chopBundle);
+    expect(chopCtx.evalAstAt(parseRademaDSL('efficiency(10)').ast, 'SOL', idx1200)).toBeCloseTo(0, 10);
+
+    // 4. vwap_z(4): exact typicalPrice volume-weighted average vs rolling close std
+    const hSlice = hypeCandles.slice(idx1200 - 3, idx1200 + 1);
+    const sumPV = hSlice.reduce((acc, b) => acc + ((b.h + b.l + b.c) / 3) * b.v, 0);
+    const sumV = hSlice.reduce((acc, b) => acc + b.v, 0);
+    const vwap = sumPV / sumV;
+    const cMean = hSlice.reduce((acc, b) => acc + b.c, 0) / 4;
+    const cStd = Math.sqrt(hSlice.reduce((acc, b) => acc + (b.c - cMean) ** 2, 0) / 4);
+    expect(ctx.evalAstAt(parseRademaDSL('vwap_z(4)').ast, 'HYPE', idx1200)).toBeCloseTo(
+      (hypeCandles[idx1200]!.c - vwap) / cStd,
+      10,
+    );
+
+    // 5. wick_skew(4): every HYPE bar has skew = (0.6 - 0.2) / 0.9 = 4/9
+    expect(ctx.evalAstAt(parseRademaDSL('wick_skew(4)').ast, 'HYPE', idx1200)).toBeCloseTo(
+      4 / 9,
+      10,
+    );
+    // Zero-range candles give exact 0 wick_skew
+    const flatBundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      ETH: { rawCandles: makeConstantCandles(evalStartMs, evalBars, 3000, 0) },
+    });
+    const flatCtx = createFeatureContext(flatBundle);
+    expect(flatCtx.evalAstAt(parseRademaDSL('wick_skew(4)').ast, 'ETH', idx1200)).toBe(0);
+    expect(flatCtx.evalAstAt(parseRademaDSL('vwap_z(4)').ast, 'ETH', idx1200)).toBe(0);
+
+    // 6. lead_ret(BTC, 5) evaluated on HYPE uses BTC's simple 5-bar return
+    const expectedLeadRet =
+      (btcCandles[idx1200]!.c - btcCandles[idx1200 - 5]!.c) / btcCandles[idx1200 - 5]!.c;
+    expect(ctx.evalAstAt(parseRademaDSL('lead_ret(BTC, 5)').ast, 'HYPE', idx1200)).toBeCloseTo(
+      expectedLeadRet,
+      12,
+    );
+
+    // Zero-lookahead check on lead_ret: mutating BTC bar k=4 must NOT alter HYPE bar k=4 position
+    const btcMutated = btcCandles.map((c) => ({ ...c }));
+    btcMutated[WARMUP_BARS + 4]!.c = 1;
+    const bundleMut = makeSyntheticBundle(evalStartMs, evalBars, {
+      BTC: { rawCandles: btcMutated },
+      HYPE: { rawCandles: hypeCandles, rawFunding: hypeFunding },
+    });
+    const leadAst = parseRademaDSL('tanh(50 * lead_ret(BTC, 5))').ast;
+    const simBase = evaluateStrategy({
+      ast: leadAst,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+    });
+    const simMut = evaluateStrategy({
+      ast: leadAst,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: bundleMut,
+      evalBars,
+    });
+    expect(simMut.positions[4]).toBe(simBase.positions[4]);
+    expect(simMut.positions[5]).not.toBe(simBase.positions[5]);
+  });
+
+  it('reduces turnover and feeDragPct with ntz(expr, delta) hysteresis vs unwrapped baseline', () => {
+    const evalBars = 120;
+    const evalStartMs = BASE_EVAL_START_MS;
+    // Realistic 1m microstructure jitter around a slow wave where raw signal chatters +/-0.10 bar-to-bar
+    const noisyCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const slow = Math.sin(i * 0.06) * 0.02;
+      const microNoise = (i % 2 === 0 ? 1 : -1) * 0.0004;
+      const c = 25 * (1 + slow + microNoise);
+      const o = c * (i % 2 === 0 ? 0.9997 : 1.0003);
+      const h = Math.max(o, c) * 1.001;
+      const l = Math.min(o, c) * 0.999;
+      return { o, h, l, c, v: 600 + (i % 5) * 120 };
+    });
+    const bundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      HYPE: { rawCandles: noisyCandles },
+    });
+    const ctx = createFeatureContext(bundle);
+
+    const rawAst = parseRademaDSL('tanh(18 * ema(18) - 0.15 * vwap_z(12))').ast;
+    const shieldedAst = parseRademaDSL(
+      'ntz(tanh(18 * ema(18) - 0.15 * vwap_z(12)), 0.2)',
+    ).ast;
+
+    const rawSim = evaluateStrategy({
+      ast: rawAst,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+      featureContext: ctx,
+    });
+    const shieldedSim = evaluateStrategy({
+      ast: shieldedAst,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+      featureContext: ctx,
+    });
+
+    expect(shieldedSim.totalTurnover).toBeLessThan(rawSim.totalTurnover * 0.5);
+    expect(shieldedSim.feeDragPct).toBeLessThan(rawSim.feeDragPct * 0.5);
+
+    // Every non-zero position step under ntz(expr, 0.2) must be >= 0.2
+    let prev = 0;
+    for (const pos of shieldedSim.positions) {
+      const step = Math.abs(pos - prev);
+      if (step > 1e-12) {
+        expect(step).toBeGreaterThanOrEqual(0.2 - 1e-9);
+      }
+      prev = pos;
+    }
+
+    // 3-way PnL attribution conservation holds on both runs
+    expect(rawSim.grossReturnPct - rawSim.feeDragPct + rawSim.fundingPnlPct).toBeCloseTo(
+      rawSim.netReturnPct,
+      9,
+    );
+    expect(
+      shieldedSim.grossReturnPct - shieldedSim.feeDragPct + shieldedSim.fundingPnlPct,
+    ).toBeCloseTo(shieldedSim.netReturnPct, 9);
+  });
+
+  it('verifies exact 3-way PnL attribution, frictionMultiplier, and extraDelayBars', () => {
+    const evalBars = 70;
+    const evalStartMs = BASE_EVAL_START_MS;
+    const rawCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      let c = 100;
+      if (i >= WARMUP_BARS && i < WARMUP_BARS + 61) c = 101;
+      else if (i >= WARMUP_BARS + 61) c = 103.02;
+      return { o: c, h: c, l: c, c, v: 100 };
+    });
+    const rawFunding: FundingPoint[] = [
+      { time: evalStartMs + 10, fundingRate: 0.001 }, // k=0 not charged
+      { time: evalStartMs + HOUR_MS + 10, fundingRate: 0.002 }, // k=60 charged
+    ];
+    const bundle = makeSyntheticBundle(evalStartMs, evalBars, {
+      HYPE: { rawCandles, rawFunding },
+    });
+
+    const baseSim = evaluateStrategy({
+      ast: parseRademaDSL('1').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+    });
+    expect(baseSim.feeDragPct).toBeCloseTo(0.07, 10);
+    expect(baseSim.fundingPnlPct).toBeLessThan(0); // long paid positive funding
+    expect(baseSim.grossReturnPct - baseSim.feeDragPct + baseSim.fundingPnlPct).toBeCloseTo(
+      baseSim.netReturnPct,
+      10,
+    );
+
+    const stressSim = evaluateStrategy({
+      ast: parseRademaDSL('1').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle,
+      evalBars,
+      frictionMultiplier: 1.5,
+    });
+    expect(stressSim.feeDragPct).toBeCloseTo(baseSim.feeDragPct * 1.5, 10);
+    expect(stressSim.netReturnPct).toBeLessThan(baseSim.netReturnPct);
+
+    // extraDelayBars=1 shifts signal lookup by 1 additional closed bar
+    const oscBundle = makeSyntheticBundle(evalStartMs, 20);
+    const sigAst = parseRademaDSL('sign(ret(2))').ast;
+    const d0 = evaluateStrategy({
+      ast: sigAst,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: oscBundle,
+      evalBars: 20,
+      extraDelayBars: 0,
+    });
+    const d1 = evaluateStrategy({
+      ast: sigAst,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: oscBundle,
+      evalBars: 20,
+      extraDelayBars: 1,
+    });
+    for (let k = 1; k < 20; k += 1) {
+      expect(d1.positions[k]).toBe(d0.positions[k - 1]);
     }
   });
 });
