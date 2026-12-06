@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   useAccount,
+  useBalance,
   useChainId,
+  useConnect,
   usePublicClient,
   useSwitchChain,
   useWriteContract,
@@ -26,6 +28,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Wallet,
   Wand2,
   X,
   Zap,
@@ -319,6 +322,13 @@ function getReadableError(err: unknown): string {
 function formatPctInputFromBps(bps: number): string {
   const pct = bps / 100;
   return Number.isInteger(pct * 10) ? pct.toFixed(1) : pct.toFixed(2);
+}
+
+function formatMinutesSeconds(remainingMs: number): string {
+  const safeSec = Math.max(0, Math.floor(remainingMs / 1000));
+  const minutes = Math.floor(safeSec / 60);
+  const seconds = safeSec % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 function DiagnosticEquitySvg({
@@ -690,6 +700,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   const [activePresetId, setActivePresetId] = useState<string | null>(
     cloneTemplate ? null : defaultSeed.id,
   );
+  const [showAdvancedFormula, setShowAdvancedFormula] = useState<boolean>(false);
   const [showReference, setShowReference] = useState<boolean>(false);
   const [showMoreStats, setShowMoreStats] = useState<boolean>(false);
 
@@ -711,6 +722,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   const [isRetryingPreimage, setIsRetryingPreimage] = useState<boolean>(false);
   const [pendingCommit, setPendingCommit] = useState<PendingCommitPayload | null>(null);
   const [commitReceipt, setCommitReceipt] = useState<CommitReceiptState | null>(null);
+  const [receiptNowMs, setReceiptNowMs] = useState<number>(() => Date.now());
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
   const [copiedBackup, setCopiedBackup] = useState<boolean>(false);
 
@@ -726,18 +738,48 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   const explorerBase = useMemo(() => getExplorerUrl().replace(/\/$/, ''), []);
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
+  const { connect, connectors, isPending: isConnecting } = useConnect();
   const publicClient = usePublicClient({ chainId: activeChain.id });
+  const { data: nativeBalance } = useBalance({
+    address,
+    chainId: activeChain.id,
+    query: {
+      enabled: mounted && isConnected && Boolean(address),
+    },
+  });
   const { writeContractAsync } = useWriteContract();
   const { switchChainAsync } = useSwitchChain();
   const { pushToast, updateToast } = useTxToast();
 
+  const walletDisconnected = mounted && !isConnected;
   const wrongChain = mounted && isConnected && chainId !== activeChain.id;
+  const hasZeroNativeGas =
+    mounted && isConnected && nativeBalance !== undefined && nativeBalance.value === 0n;
   const vaultConfigured = Boolean(vault?.configured && vault.vaultAddress);
 
   const currentEpochId = vault?.configured
     ? vault.currentEpochId
     : (arena?.currentEpochId ?? 0);
   const nextEpochId = currentEpochId + 1;
+
+  const nextRoundStartMs = useMemo(() => {
+    if (vault?.configured && vault.epochEndSec > 0) {
+      return vault.epochEndSec * 1000;
+    }
+    if (arena?.epochEndMs && arena.epochEndMs > 0) {
+      return arena.epochEndMs;
+    }
+    return null;
+  }, [arena?.epochEndMs, vault?.configured, vault?.epochEndSec]);
+
+  useEffect(() => {
+    if (!commitReceipt || !nextRoundStartMs) return;
+    setReceiptNowMs(Date.now());
+    const id = setInterval(() => {
+      setReceiptNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, [commitReceipt, nextRoundStartMs]);
 
   // Load wallet-scoped pending commits (pruning expired epochs) and auto-clear if already queued.
   useEffect(() => {
@@ -810,6 +852,12 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
       };
     }
   }, [dsl]);
+
+  useEffect(() => {
+    if (!liveParse.valid) {
+      setShowAdvancedFormula(true);
+    }
+  }, [liveParse.valid]);
 
   const appliedCloneRef = useRef<typeof cloneTemplate>(cloneTemplate);
   const previewReqIdRef = useRef(0);
@@ -1160,7 +1208,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
   const registerPreimageWithRetry = useCallback(
     async (payload: PendingCommitPayload): Promise<{ ok: true } | { ok: false; error: string }> => {
       const maxAttempts = COMMIT_RETRY_DELAYS_MS.length + 1;
-      let lastError = 'Preimage registration failed';
+      let lastError = 'Strategy registration failed';
 
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         if (attempt > 0) {
@@ -1188,7 +1236,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           if (apiRes.ok) {
             return { ok: true };
           }
-          lastError = apiData.error ?? `Preimage registration failed (HTTP ${apiRes.status})`;
+          lastError = apiData.error ?? `Strategy registration failed (HTTP ${apiRes.status})`;
           const shouldRetry = apiRes.status === 409 || apiRes.status >= 500;
           if (!shouldRetry) {
             return { ok: false, error: lastError };
@@ -1268,21 +1316,42 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
     }
   };
 
+  const handleConnectWallet = useCallback(() => {
+    const injectedConnector = connectors[0];
+    if (!injectedConnector) {
+      pushToast({
+        status: 'error',
+        title: 'No EVM Wallet Detected',
+        description: 'Install Rabby, MetaMask, or another injected wallet to connect on Elysium.',
+      });
+      return;
+    }
+    connect(
+      { connector: injectedConnector, chainId: activeChain.id },
+      {
+        onError: (err) => {
+          pushToast({
+            status: 'error',
+            title: 'Wallet Connection Declined',
+            description: err.message.slice(0, 140),
+          });
+        },
+      },
+    );
+  }, [activeChain.id, connect, connectors, pushToast]);
+
   const handleCommitToNextEpoch = async () => {
     if (!vaultConfigured || !vault?.vaultAddress) return;
+    if (!isConnected || !address) {
+      handleConnectWallet();
+      return;
+    }
     if (!liveParse.valid || !liveParse.canonical) {
+      setShowAdvancedFormula(true);
       pushToast({
         status: 'error',
         title: 'Fix Formula Before Committing',
         description: liveParse.error ?? 'Formula must be valid before entering the next round.',
-      });
-      return;
-    }
-    if (!isConnected || !address) {
-      pushToast({
-        status: 'error',
-        title: 'Wallet Required',
-        description: 'Connect your wallet in the top bar to enter the next 30-minute round.',
       });
       return;
     }
@@ -1411,7 +1480,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
         updateToast(toastId, {
           status: 'error',
           title: 'On-Chain Lock Confirmed · Registration Pending',
-          description: `${registration.error} Use "Retry Preimage Registration" below — your salt is preserved.`,
+          description: `${registration.error} Use "Retry Strategy Registration" below — your salt is preserved.`,
           txHash,
         });
         return;
@@ -1457,6 +1526,11 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
   const effectiveDepth = liveParse.valid ? liveParse.depth : (preview?.astStats.depth ?? 0);
   const effectiveNodes = liveParse.valid ? liveParse.nodes : (preview?.astStats.nodes ?? 0);
+  const isCrowdedDraft = preview?.diagnostics?.originality?.crowdingLevel === 'CROWDED';
+  const receiptStartsIn =
+    commitReceipt && nextRoundStartMs !== null
+      ? formatMinutesSeconds(nextRoundStartMs - receiptNowMs)
+      : null;
 
   return (
     <motion.div
@@ -1476,7 +1550,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           </p>
         </div>
 
-        <span className="rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-3 py-1 font-mono text-xs tabular-nums text-[#FFD166]">
+        <span className="whitespace-nowrap rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-3 py-1 font-mono text-xs tabular-nums text-[#FFD166]">
           Next Entry: Round #{nextEpochId}
         </span>
       </div>
@@ -1526,8 +1600,8 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
               Plain-English Thesis → Agent
             </h2>
             {compiledTier && (
-              <span className="rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] text-[#2EE59D]">
-                {compiledTier === 'llm' ? 'AI Compiled' : 'DSL v2 Compiled'}
+              <span className="whitespace-nowrap rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] text-[#2EE59D]">
+                {compiledTier === 'llm' ? 'AI Compiled' : 'Strategy Ready'}
               </span>
             )}
           </div>
@@ -1549,13 +1623,13 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
             maxLength={THESIS_MAX_CHARS}
             value={thesisInput}
             onChange={(e) => setThesisInput(e.target.value)}
-            placeholder="Describe a perp idea in plain English, e.g. Fade crowded HYPE funding with a 12% fee shield and 2% stop"
+            placeholder="e.g. Buy HYPE dips when traders are overly short, take profits gently"
             className="flex-1 rounded-xl border border-white/[0.1] bg-[#050608]/90 px-4 py-2.5 text-sm text-[#F5F2EB] placeholder:text-[#8F98AD]/55 focus:border-[#F5A623]/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]/60"
           />
           <button
             type="submit"
             disabled={isCompiling || isPreviewing || thesisInput.trim().length === 0}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-2.5 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+            className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-2.5 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
           >
             {isCompiling ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1637,7 +1711,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 type="button"
                 disabled={isMutating}
                 onClick={() => void handleMutate()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/12 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/65 hover:bg-[#F5A623]/20 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/12 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/65 hover:bg-[#F5A623]/20 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isMutating ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1745,123 +1819,161 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
             )}
           </AnimatePresence>
 
-          {/* Strategy Formula Editor + Collapsible Formula Reference */}
-          <div>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+          {/* Collapsible Advanced Formula Editor */}
+          <div className="rounded-xl border border-white/[0.07] bg-[#050608]/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <label
                   htmlFor="radema-dsl-editor"
-                  className="text-xs font-medium text-[#C5CCD9]"
+                  className="whitespace-nowrap text-xs font-medium text-[#C5CCD9]"
                 >
-                  Strategy Formula
+                  Advanced Formula Editor
                 </label>
                 {liveParse.valid ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2EE59D]">
-                    <CheckCircle2 className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2EE59D]">
+                    <CheckCircle2 className="h-3 w-3 shrink-0" />
                     Valid
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#FF4D6D]">
-                    <AlertTriangle className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#FF4D6D]">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
                     Check Syntax
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-3">
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    byteLength > DSL_MAX_BYTES ? 'text-[#FF4D6D]' : 'text-[#8F98AD]'
-                  }`}
-                >
-                  {byteLength} / {DSL_MAX_BYTES} B
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowReference((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1 text-[11px] font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
-                >
-                  Formula Reference
-                  {showReference ? (
-                    <ChevronUp className="h-3 w-3 text-[#F5A623]" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3 text-[#8F98AD]" />
-                  )}
-                </button>
-              </div>
+              <button
+                type="button"
+                aria-expanded={showAdvancedFormula}
+                onClick={() => setShowAdvancedFormula((prev) => !prev)}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
+              >
+                {showAdvancedFormula ? 'Hide Formula Code' : 'Edit Formula Code'}
+                {showAdvancedFormula ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-[#F5A623]" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-[#8F98AD]" />
+                )}
+              </button>
             </div>
 
-            <textarea
-              id="radema-dsl-editor"
-              ref={textareaRef}
-              value={dsl}
-              onChange={(e) => {
-                setDsl(e.target.value);
-                setActivePresetId(null);
-              }}
-              spellCheck={false}
-              rows={3}
-              placeholder="tanh(-0.85 * funding_z(24) - 0.55 * zscore(24) - 0.3 * funding())"
-              className={`w-full resize-y rounded-xl border bg-[#050608]/90 px-4 py-3 font-mono text-[13px] leading-relaxed text-[#F5F2EB] placeholder:text-[#8F98AD]/45 focus:outline-none focus-visible:ring-1 ${
-                liveParse.valid
-                  ? 'border-white/[0.09] focus:border-[#F5A623]/55 focus-visible:ring-[#F5A623]/60'
-                  : 'border-[#FF4D6D]/50 focus:border-[#FF4D6D] focus-visible:ring-[#FF4D6D]/60'
-              }`}
-            />
+            {!showAdvancedFormula && (
+              <div
+                title={liveParse.canonical ?? dsl}
+                className="mt-2 truncate rounded-lg border border-white/[0.05] bg-[#0B0D12]/80 px-3 py-1.5 font-mono text-[11px] text-[#9FA8BE]"
+              >
+                {liveParse.canonical ?? dsl}
+              </div>
+            )}
 
-            <AnimatePresence>
-              {!liveParse.valid && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  className="mt-2 flex items-start gap-2 rounded-lg border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-3 py-2 font-mono text-[11px] text-[#FF4D6D]"
-                >
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <span>{liveParse.error}</span>
-                    {liveParse.pos !== undefined && (
-                      <span className="ml-2 rounded bg-[#FF4D6D]/20 px-1.5 py-0.5 text-[10px]">
-                        col {liveParse.pos + 1}
-                      </span>
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Collapsible Reference Chips */}
             <AnimatePresence initial={false}>
-              {showReference && (
+              {showAdvancedFormula && (
                 <motion.div
-                  key="formula-reference-chips"
-                  initial={{ opacity: 0, height: 0 }}
+                  key="advanced-formula-editor-body"
+                  initial={prefersReducedMotion ? false : { opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
+                  exit={prefersReducedMotion ? undefined : { opacity: 0, height: 0 }}
                   transition={{ duration: 0.2, ease: RADEMA_EASE }}
                   className="overflow-hidden"
                 >
-                  <div className="mt-3 rounded-xl border border-white/[0.06] bg-[#050608]/70 p-3">
-                    <p className="mb-2 text-[11px] text-[#8F98AD]">
-                      Click any market signal or math function to insert at your cursor:
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {REFERENCE_CHIPS.map((chip) => (
-                        <button
-                          key={chip.label}
-                          type="button"
-                          title={chip.hint}
-                          onClick={() => handleInsertChip(chip.snippet)}
-                          className={`rounded-md border px-2 py-1 font-mono text-[11px] transition-colors ${
-                            chip.kind === 'operator'
-                              ? 'border-[#F5A623]/25 bg-[#F5A623]/[0.08] text-[#FFD166] hover:border-[#F5A623]/55 hover:bg-[#F5A623]/15'
-                              : 'border-white/[0.08] bg-[#0B0D12] text-[#C5CCD9] hover:border-[#F5A623]/40 hover:text-[#F5F2EB]'
-                          }`}
-                        >
-                          {chip.label}
-                        </button>
-                      ))}
+                  <div className="mt-3 border-t border-white/[0.06] pt-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`font-mono text-[10px] tabular-nums ${
+                          byteLength > DSL_MAX_BYTES ? 'text-[#FF4D6D]' : 'text-[#8F98AD]'
+                        }`}
+                      >
+                        {byteLength} / {DSL_MAX_BYTES} B
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowReference((prev) => !prev)}
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1 text-[11px] font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+                      >
+                        Formula Reference
+                        {showReference ? (
+                          <ChevronUp className="h-3 w-3 text-[#F5A623]" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3 text-[#8F98AD]" />
+                        )}
+                      </button>
                     </div>
+
+                    <textarea
+                      id="radema-dsl-editor"
+                      ref={textareaRef}
+                      value={dsl}
+                      onChange={(e) => {
+                        setDsl(e.target.value);
+                        setActivePresetId(null);
+                      }}
+                      spellCheck={false}
+                      rows={3}
+                      placeholder="tanh(-0.85 * funding_z(24) - 0.55 * zscore(24) - 0.3 * funding())"
+                      className={`w-full resize-y rounded-xl border bg-[#050608]/90 px-4 py-3 font-mono text-[13px] leading-relaxed text-[#F5F2EB] placeholder:text-[#8F98AD]/45 focus:outline-none focus-visible:ring-1 ${
+                        liveParse.valid
+                          ? 'border-white/[0.09] focus:border-[#F5A623]/55 focus-visible:ring-[#F5A623]/60'
+                          : 'border-[#FF4D6D]/50 focus:border-[#FF4D6D] focus-visible:ring-[#FF4D6D]/60'
+                      }`}
+                    />
+
+                    <AnimatePresence>
+                      {!liveParse.valid && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          className="mt-2 flex items-start gap-2 rounded-lg border border-[#FF4D6D]/35 bg-[#FF4D6D]/10 px-3 py-2 font-mono text-[11px] text-[#FF4D6D]"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <span>{liveParse.error}</span>
+                            {liveParse.pos !== undefined && (
+                              <span className="ml-2 rounded bg-[#FF4D6D]/20 px-1.5 py-0.5 text-[10px]">
+                                col {liveParse.pos + 1}
+                              </span>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    {/* Collapsible Reference Chips */}
+                    <AnimatePresence initial={false}>
+                      {showReference && (
+                        <motion.div
+                          key="formula-reference-chips"
+                          initial={prefersReducedMotion ? false : { opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={prefersReducedMotion ? undefined : { opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2, ease: RADEMA_EASE }}
+                          className="overflow-hidden"
+                        >
+                          <div className="mt-3 rounded-xl border border-white/[0.06] bg-[#050608]/70 p-3">
+                            <p className="mb-2 text-[11px] text-[#8F98AD]">
+                              Click any market signal or math function to insert at your cursor:
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {REFERENCE_CHIPS.map((chip) => (
+                                <button
+                                  key={chip.label}
+                                  type="button"
+                                  title={chip.hint}
+                                  onClick={() => handleInsertChip(chip.snippet)}
+                                  className={`whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[11px] transition-colors ${
+                                    chip.kind === 'operator'
+                                      ? 'border-[#F5A623]/25 bg-[#F5A623]/[0.08] text-[#FFD166] hover:border-[#F5A623]/55 hover:bg-[#F5A623]/15'
+                                      : 'border-white/[0.08] bg-[#0B0D12] text-[#C5CCD9] hover:border-[#F5A623]/40 hover:text-[#F5F2EB]'
+                                  }`}
+                                >
+                                  {chip.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </motion.div>
               )}
@@ -2039,6 +2151,39 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
           {/* Step 2 & Step 3 Primary Actions */}
           <div className="flex flex-col gap-3 border-t border-white/[0.06] pt-5">
+            {isCrowdedDraft && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F5A623]/45 bg-[#F5A623]/[0.1] px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(255,209,102,0.18)]">
+                <div className="flex min-w-0 flex-1 items-start gap-2 text-xs leading-relaxed text-[#FFD166]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F5A623]" />
+                  <span>
+                    Too similar to an existing public bot — identical copies split or lose HYPE prize weight. Click Auto-Mutate or tweak your idea first.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => void handleMutate()}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/55 bg-[#F5A623]/20 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/30 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {isMutating ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <Dna className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  Auto-Mutate
+                </button>
+              </div>
+            )}
+
+            {hasZeroNativeGas && (
+              <div className="flex items-center gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.08] px-3.5 py-2 text-xs text-[#FFD166]">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                <span>
+                  0 HYPE detected for Elysium gas — add a small amount of HYPE to commit on-chain.
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
                 type="button"
@@ -2059,21 +2204,36 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
               <button
                 type="button"
-                disabled={!vaultConfigured || !liveParse.valid || isCommitting}
-                onClick={() => void handleCommitToNextEpoch()}
+                disabled={
+                  !vaultConfigured ||
+                  (!walletDisconnected && !liveParse.valid) ||
+                  isCommitting ||
+                  isConnecting
+                }
+                onClick={() => {
+                  if (walletDisconnected) {
+                    handleConnectWallet();
+                    return;
+                  }
+                  void handleCommitToNextEpoch();
+                }}
                 className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-3 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
               >
                 <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/15 font-mono text-[10px]">
                   3
                 </span>
-                {isCommitting ? (
+                {isCommitting || isConnecting ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                ) : walletDisconnected ? (
+                  <Wallet className="h-3.5 w-3.5 shrink-0" />
                 ) : (
                   <Lock className="h-3.5 w-3.5 shrink-0" />
                 )}
-                {wrongChain
-                  ? 'Switch & Commit'
-                  : `Commit Round #${nextEpochId}`}
+                {walletDisconnected
+                  ? 'Connect Wallet to Commit'
+                  : wrongChain
+                    ? 'Switch & Commit'
+                    : `Commit Round #${nextEpochId}`}
               </button>
             </div>
 
@@ -2109,19 +2269,19 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                       type="button"
                       disabled={isRetryingPreimage}
                       onClick={() => void handleRetryPendingCommit()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-[#F5A623] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-[#F5A623] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105 disabled:opacity-50"
                     >
                       {isRetryingPreimage ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <RefreshCw className="h-3.5 w-3.5" />
                       )}
-                      Retry Preimage Registration
+                      Retry Strategy Registration
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleCopyBackupJson()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#050608]/80 px-2.5 py-1.5 font-mono text-[11px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.12] bg-[#050608]/80 px-2.5 py-1.5 font-mono text-[11px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
                     >
                       {copiedBackup ? (
                         <Check className="h-3 w-3 text-[#2EE59D]" />
@@ -2133,7 +2293,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                     <button
                       type="button"
                       onClick={handleDismissPendingCommit}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[11px] text-[#8F98AD] transition-colors hover:border-white/[0.22] hover:text-[#F5F2EB]"
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[11px] text-[#8F98AD] transition-colors hover:border-white/[0.22] hover:text-[#F5F2EB]"
                     >
                       <X className="h-3 w-3" />
                       Dismiss
@@ -2172,18 +2332,56 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 className="radema-card-amber rounded-xl p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[#FFD166]">
-                    <CheckCircle2 className="h-4 w-4 text-[#2EE59D]" />
-                    Agent Locked for Round #{commitReceipt.epochId} ({commitReceipt.asset})
+                  <div className="flex flex-wrap items-center gap-2 font-display text-sm font-semibold text-[#FFD166]">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2EE59D]" />
+                    <span>
+                      Agent Locked for Round #{commitReceipt.epochId} ({commitReceipt.asset})
+                    </span>
+                    {receiptStartsIn && (
+                      <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#FFD166]">
+                        Starts in {receiptStartsIn}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={onOpenNextRound}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105"
                   >
                     View Your Agent in Next Round
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
+                </div>
+
+                <div className="mt-3 rounded-lg border border-white/[0.06] bg-[#050608]/70 px-3 py-2.5">
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#8F98AD]">
+                    What Happens Next
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#C5CCD9]">
+                    <span className="inline-flex items-center gap-1">
+                      <strong className="font-mono text-[#FFD166]">1.</strong>
+                      {receiptStartsIn ? (
+                        <>
+                          Round opens in{' '}
+                          <span className="font-mono font-semibold tabular-nums text-[#F5F2EB]">
+                            {receiptStartsIn}
+                          </span>
+                        </>
+                      ) : (
+                        'Round opens shortly'
+                      )}
+                    </span>
+                    <span className="text-[#8F98AD]/60">→</span>
+                    <span className="inline-flex items-center gap-1">
+                      <strong className="font-mono text-[#FFD166]">2.</strong>
+                      Runs sealed for 30m (zero copycats)
+                    </span>
+                    <span className="text-[#8F98AD]/60">→</span>
+                    <span className="inline-flex items-center gap-1">
+                      <strong className="font-mono text-[#FFD166]">3.</strong>
+                      Claim HYPE in Earn HYPE 1h after settlement
+                    </span>
+                  </div>
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#050608]/80 px-3 py-2 font-mono text-[11px]">
@@ -2223,7 +2421,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/[0.06] pb-3.5">
             <div>
               <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
-                Live #1 Ghost Race &amp; Quant Lab
+                Live #1 Ghost Race &amp; Strategy Checkup
               </h2>
               <p className="mt-0.5 text-xs text-[#8F98AD]">
                 Simulated on live Hyperliquid {asset} 1m prices with fees &amp; funding.
@@ -2260,7 +2458,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 label: 'Max Drawdown',
                 value: preview ? `-${(preview.metrics.maxDrawdown * 100).toFixed(2)}%` : '—',
                 tone:
-                  preview && preview.metrics.maxDrawdown > 0.08
+                  preview && preview.metrics.maxDrawdown > 0.05
                     ? 'text-[#FF4D6D]'
                     : 'text-[#F5F2EB]',
               },
@@ -2478,10 +2676,10 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                     <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-[#C5CCD9]">
-                          Originality (MMC)
+                          Uniqueness
                         </span>
                         <span
-                          className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${levelTone}`}
+                          className={`whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${levelTone}`}
                         >
                           {orig.crowdingLevel}
                         </span>
@@ -2577,30 +2775,76 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
           {/* Qualification Readiness + Collapsible Technical Details */}
           <div className="mt-auto flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#050608]/65 px-4 py-3 text-xs">
-              <span className="text-[#9FA8BE]">
-                Arena Readiness:{' '}
-                {preview ? (
-                  <strong className={preview.metrics.passedGate ? 'text-[#2EE59D]' : 'text-[#FFD166]'}>
-                    {preview.metrics.passedGate ? 'Passes Quality Gate' : 'Below Quality Gate'}
-                  </strong>
-                ) : (
-                  <strong className="text-[#8F98AD]">Pending</strong>
-                )}
-              </span>
+            <div className="flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-[#050608]/65 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[#9FA8BE]">
+                  Arena Readiness:{' '}
+                  {preview ? (
+                    <strong className={preview.metrics.passedGate ? 'text-[#2EE59D]' : 'text-[#FFD166]'}>
+                      {preview.metrics.passedGate ? 'Passes Quality Gate' : 'Below Quality Gate'}
+                    </strong>
+                  ) : (
+                    <strong className="text-[#8F98AD]">Pending</strong>
+                  )}
+                </span>
 
-              <button
-                type="button"
-                onClick={() => setShowMoreStats((prev) => !prev)}
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8F98AD] transition-colors hover:text-[#F5F2EB]"
-              >
-                {showMoreStats ? 'Hide details' : 'More details'}
-                {showMoreStats ? (
-                  <ChevronUp className="h-3 w-3" />
-                ) : (
-                  <ChevronDown className="h-3 w-3" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreStats((prev) => !prev)}
+                  className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[11px] text-[#8F98AD] transition-colors hover:text-[#F5F2EB]"
+                >
+                  {showMoreStats ? 'Hide details' : 'More details'}
+                  {showMoreStats ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
+
+              {preview && (
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    {
+                      label: 'Active ≥ 6m',
+                      passed: preview.metrics.activeBars >= 6,
+                      detail: `${preview.metrics.activeBars} active minutes (min 6m)`,
+                    },
+                    {
+                      label: 'Drawdown ≤ 5%',
+                      passed: preview.metrics.maxDrawdown <= 0.05,
+                      detail: `-${(preview.metrics.maxDrawdown * 100).toFixed(2)}% max drawdown (max 5.00%)`,
+                    },
+                    {
+                      label: 'Signal t ≥ 1.50',
+                      passed: preview.metrics.tStat >= 1.5,
+                      detail: `Signal Strength t = ${preview.metrics.tStat.toFixed(2)} (min 1.50)`,
+                    },
+                    {
+                      label: 'Steady ≥ 3/4',
+                      passed: preview.metrics.subWinPos >= 3,
+                      detail: `${preview.metrics.subWinPos}/4 positive quarters (min 3/4)`,
+                    },
+                  ].map((check) => (
+                    <span
+                      key={check.label}
+                      title={check.detail}
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium ${
+                        check.passed
+                          ? 'border-[#2EE59D]/30 bg-[#2EE59D]/10 text-[#2EE59D]'
+                          : 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                      }`}
+                    >
+                      {check.passed ? (
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#2EE59D]" />
+                      ) : (
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                      )}
+                      {check.label}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <AnimatePresence initial={false}>
@@ -2621,7 +2865,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-[#8F98AD]">t-Stat</div>
+                      <div className="text-[10px] text-[#8F98AD]">Signal Strength (t)</div>
                       <div className="mt-0.5 text-[#F5F2EB]">
                         {preview ? preview.metrics.tStat.toFixed(2) : '—'}
                       </div>
