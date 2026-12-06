@@ -88,3 +88,14 @@ export function getRpcUrl(): string {
 export function getExplorerUrl(): string {
   return getActiveChain().blockExplorers.default.url;
 }
+
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+const EVM_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
+
+export function getMontraBuyUrl(rdmaTokenAddress?: string | null): string {
+  const addr = rdmaTokenAddress?.trim();
+  if (addr && EVM_ADDRESS_REGEX.test(addr) && addr.toLowerCase() !== ZERO_ADDRESS) {
+    return `https://montramarkets.xyz/token/${addr}`;
+  }
+  return 'https://montramarkets.xyz';
+}

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useSignMessage } from 'wagmi';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUpRight, Coins, Cpu, RefreshCw } from 'lucide-react';
 import { GENESIS_GENOMES, type AssetSymbol } from '@radema/engine';
 import {
   REDACTED_USER_DSL,
@@ -21,6 +21,7 @@ import { useHyperCoreStream } from '@/lib/hooks/useHyperCoreStream';
 import { useLiveArenaMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { VIEW_VARIANTS } from '@/lib/motion';
 import { formatCountdown, formatHypeWei, formatSignedPct } from '@/lib/format';
+import { getMontraBuyUrl } from '@/lib/chains';
 import { TelemetryRibbon } from '@/components/TelemetryRibbon';
 import { HowItWorksModal } from '@/components/HowItWorksModal';
 import {
@@ -534,6 +535,19 @@ export function TerminalShell({
     vaultQuery.isError ||
     arena?.marketStatus === 'STALE';
 
+  const montraBuyUrl = useMemo(
+    () => getMontraBuyUrl(vault?.rdmaTokenAddress),
+    [vault?.rdmaTokenAddress],
+  );
+
+  const hasClaimableRewards = useMemo(() => {
+    try {
+      return BigInt(vault?.user?.earnedPassiveWei || '0') > 0n;
+    } catch {
+      return false;
+    }
+  }, [vault?.user?.earnedPassiveWei]);
+
   const slotContext = useMemo<TerminalSlotContext>(
     () => ({
       arena,
@@ -576,6 +590,8 @@ export function TerminalShell({
         hypeMid={stream.mids.HYPE}
         marketSnapshots={arena?.marketSnapshots ?? []}
         isApiStale={isApiStale}
+        hasClaimableRewards={hasClaimableRewards}
+        montraBuyUrl={montraBuyUrl}
       />
 
       <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-6 px-4 pt-6 pb-16 sm:px-6 lg:px-8">
@@ -627,6 +643,74 @@ export function TerminalShell({
                       'linear-gradient(180deg, rgba(5,6,8,0.18) 0%, rgba(5,6,8,0.0) 35%, rgba(5,6,8,0.0) 70%, rgba(5,6,8,0.52) 100%)',
                   }}
                 />
+              </div>
+            </div>
+
+            {/* 2-Path Quick-Start Strip */}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {/* Card A — Passive Holder */}
+              <div className="radema-glass flex flex-col justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 px-4 py-3.5 xl:flex-row xl:items-center">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#F5A623]/30 bg-[#F5A623]/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#FFD166] uppercase">
+                      <Coins className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                      Passive Holder
+                    </span>
+                    <span className="font-display text-sm font-semibold text-[#F5F2EB]">
+                      Stake $RDMA
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#9FA8BE]">
+                    Earn 30% passive HYPE every second + automatic 30m Jackpots. Zero lockup.
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+                  <a
+                    href={montraBuyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/10 px-3 py-1.5 font-display text-xs font-medium text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/20"
+                  >
+                    Buy $RDMA
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('vault')}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 font-display text-xs font-medium text-[#F5F2EB] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                  >
+                    Earn HYPE
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Card B — Free Active Arena */}
+              <div className="radema-glass flex flex-col justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 px-4 py-3.5 xl:flex-row xl:items-center">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#2EE59D] uppercase">
+                      <Cpu className="h-3 w-3 shrink-0 text-[#2EE59D]" />
+                      Free Active Arena
+                    </span>
+                    <span className="font-display text-sm font-semibold text-[#F5F2EB]">
+                      Build a Bot
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#9FA8BE]">
+                    100% paper-simulated on live Hyperliquid prices ($0 deposit, $0 liquidation risk). Protocol AI takes 0% — qualifying user bots split 55% HYPE.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('forge')}
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
+                  >
+                    Build Free Agent
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -712,7 +796,7 @@ export function TerminalShell({
                     onClick={() => setActiveTab('forge')}
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
                   >
-                    Enter Arena
+                    Build Free Agent
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                   <button
@@ -863,6 +947,7 @@ export function TerminalShell({
         open={isHowItWorksOpen}
         onClose={() => setIsHowItWorksOpen(false)}
         onNavigateTab={setActiveTab}
+        montraBuyUrl={montraBuyUrl}
       />
 
       {/* Open Protocol Roadmap & Changelog Modal */}

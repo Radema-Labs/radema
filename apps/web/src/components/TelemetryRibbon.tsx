@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import {
   ArrowRightLeft,
+  ArrowUpRight,
   Compass,
   HelpCircle,
   LogOut,
@@ -37,6 +38,8 @@ export interface TelemetryRibbonProps {
   hypeMid: AssetMidState;
   marketSnapshots: readonly MarketSnapshotSummary[];
   isApiStale: boolean;
+  hasClaimableRewards?: boolean;
+  montraBuyUrl?: string;
 }
 
 const TOP_NAV_ITEMS: ReadonlyArray<{
@@ -62,6 +65,8 @@ export function TelemetryRibbon({
   hypeMid,
   marketSnapshots,
   isApiStale,
+  hasClaimableRewards = false,
+  montraBuyUrl,
 }: TelemetryRibbonProps) {
   const [mounted, setMounted] = useState(false);
 
@@ -142,7 +147,7 @@ export function TelemetryRibbon({
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050608]/84 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3 sm:px-6 lg:px-8">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-3 gap-y-2.5 px-4 py-3 sm:px-6 lg:px-8 xl:gap-x-4">
         {/* Left: Official RADEMA Emblem + Wordmark + Subtle Live Status */}
         <div className="flex items-center gap-3.5">
           <button
@@ -206,7 +211,7 @@ export function TelemetryRibbon({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-1.5 font-display text-[13px] font-medium transition-colors focus:outline-none ${
+                  className={`relative flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-[13px] font-medium transition-colors focus:outline-none ${
                     isActive ? 'text-[#F5F2EB]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                   }`}
                 >
@@ -217,7 +222,17 @@ export function TelemetryRibbon({
                       className="absolute inset-0 rounded-lg border border-[#F5A623]/40 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/[0.08] shadow-[inset_0_1px_0_rgba(255,209,102,0.26)]"
                     />
                   )}
-                  <span className="relative z-10">{item.label}</span>
+                  <span className="relative z-10 whitespace-nowrap">{item.label}</span>
+                  {item.id === 'vault' && hasClaimableRewards && (
+                    <span
+                      title="HYPE rewards ready to claim"
+                      aria-label="HYPE rewards ready to claim"
+                      className="relative z-10 flex h-1.5 w-1.5 shrink-0"
+                    >
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-[#F5A623] opacity-75 motion-safe:animate-ping" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#F5A623]" />
+                    </span>
+                  )}
                   <kbd
                     className={`relative z-10 hidden h-4 min-w-4 items-center justify-center rounded border px-1 font-mono text-[9px] leading-none sm:inline-flex ${
                       isActive
@@ -233,8 +248,8 @@ export function TelemetryRibbon({
           </div>
         </nav>
 
-        {/* Right: Live HYPE Price Chip + How It Works + Wallet */}
-        <div className="order-2 flex items-center gap-2.5 lg:order-3">
+        {/* Right: Live HYPE Price Chip + Buy $RDMA + How It Works + Wallet */}
+        <div className="order-2 flex items-center gap-2 lg:order-3">
           <div
             className={`hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-200 sm:flex ${hypeChipFlash}`}
           >
@@ -246,6 +261,16 @@ export function TelemetryRibbon({
               {formatSignedPct(hypeDelta, 2)}
             </span>
           </div>
+
+          <a
+            href={montraBuyUrl || 'https://montramarkets.xyz'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/30 bg-[#F5A623]/[0.08] px-2.5 py-1.5 font-display text-xs font-medium text-[#FFD166] transition-colors hover:border-[#F5A623]/60 hover:bg-[#F5A623]/15 sm:inline-flex"
+          >
+            Buy $RDMA
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+          </a>
 
           <button
             type="button"
