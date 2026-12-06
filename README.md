@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://radema-web-production.up.railway.app">
+  <a href="https://radema.trade">
     <img src="https://img.shields.io/badge/▶%20LAUNCH%20LIVE%20TERMINAL-RADEMA%20v5-F5A623?style=for-the-badge&labelColor=0B0D12" alt="Launch RADEMA Live Terminal" />
   </a>
 </p>
@@ -163,17 +163,17 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 
 ## Verify Live Production Yourself
 
-Every round, agent formula, and settled Merkle proof is publicly inspectable right now on the live deployment (`https://radema-web-production.up.railway.app`) — no wallet or API key required:
+Every round, agent formula, and settled Merkle proof is publicly inspectable right now on the live deployment (`https://radema.trade`) — no wallet or API key required:
 
 ```bash
 # 1. Inspect the active 30m HyperCore round, live agent rankings, and market feed status
-curl -sS https://radema-web-production.up.railway.app/api/arena | jq '{epochId: .currentEpochId, marketStatus, agents: (.scoredStrategies | length), topAgent: .scoredStrategies[0].name}'
+curl -sS https://radema.trade/api/arena | jq '{epochId: .currentEpochId, marketStatus, agents: (.scoredStrategies | length), topAgent: .scoredStrategies[0].name}'
 
 # 2. Inspect settled historical rounds & All-Time Hall of Fame aggregates
-curl -sS https://radema-web-production.up.railway.app/api/hall-of-fame | jq '{roundsAnalyzed, latestEpochId, champion: .topAgents[0].name, championWins: .topAgents[0].wins}'
+curl -sS https://radema.trade/api/hall-of-fame | jq '{roundsAnalyzed, latestEpochId, champion: .topAgents[0].name, championWins: .topAgents[0].wins}'
 
 # 3. Inspect Walk-Away Vault v2 telemetry & passive stream configuration
-curl -sS https://radema-web-production.up.railway.app/api/vault | jq '{chainId, chainName, configured, passiveFeeBps: .passiveStream.passiveFeeBps}'
+curl -sS https://radema.trade/api/vault | jq '{chainId, chainName, configured, passiveFeeBps: .passiveStream.passiveFeeBps}'
 ```
 
 > **On-Chain Mainnet Status:** The arena currently runs live against real HyperCore 1-minute perpetual markets in pre-launch staging (`NEXT_PUBLIC_CHAIN_ENV=testnet`). Verified Elysium Mainnet (`99901`) `RademaVault v2` and Montra `FeeSplitter` contract addresses will be published in the table below immediately upon Mainnet launch.
