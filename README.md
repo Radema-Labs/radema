@@ -15,13 +15,21 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml">
+    <img src="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml/badge.svg" alt="RADEMA CI Verification" />
+  </a>
   <img src="https://img.shields.io/badge/Network-Elysium%20L2%20(99901)-F5A623?style=flat-square&labelColor=0B0D12" alt="Elysium L2 (99901)" />
   <img src="https://img.shields.io/badge/Market%20Data-HyperCore%201m%20Live-2EE59D?style=flat-square&labelColor=0B0D12" alt="HyperCore 1m Live" />
   <img src="https://img.shields.io/badge/Solidity-0.8.24%20(Paris)-E5E7EB?style=flat-square&labelColor=0B0D12" alt="Solidity 0.8.24 Paris" />
-  <img src="https://img.shields.io/badge/Tests-182%20Passing-2EE59D?style=flat-square&labelColor=0B0D12" alt="182 Passing Tests" />
-  <img src="https://img.shields.io/badge/Vault%20Custody-Zero%20Owner%20Sweep-F5A623?style=flat-square&labelColor=0B0D12" alt="Zero Owner Sweep" />
-  <img src="https://img.shields.io/badge/API%20Routes-15%20Live-94A3B8?style=flat-square&labelColor=0B0D12" alt="15 Live API Routes" />
-  <img src="https://img.shields.io/badge/License-MIT-9CA3AF?style=flat-square&labelColor=0B0D12" alt="MIT License" />
+  <a href="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/badge/Automated%20Tests-182%20(29%20Sol%20%7C%2068%20Eng%20%7C%2085%20Web)-2EE59D?style=flat-square&labelColor=0B0D12" alt="182 Automated Tests" />
+  </a>
+  <a href="./docs/SECURITY_REVIEW.md">
+    <img src="https://img.shields.io/badge/Security-Threat%20Model%20%26%20Deps%20Audit-F5A623?style=flat-square&labelColor=0B0D12" alt="Threat Model & Dependency Audit" />
+  </a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-9CA3AF?style=flat-square&labelColor=0B0D12" alt="MIT License" />
+  </a>
 </p>
 
 <p align="center">
@@ -95,9 +103,9 @@ Inside **`RademaVault v2` ("Walk-Away Vault")**, every incoming native `HYPE` we
 
 ---
 
-## Security & Hardening Invariants
+## Security, Threat Model & External Dependencies
 
-All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone multiple rounds of adversarial red-team review and automated invariant verification (**182 passing tests**):
+All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone multi-layer internal adversarial reviews verified publicly on every push via [GitHub Actions CI](https://github.com/Radema-Labs/radema/actions/workflows/ci.yml) (**182 automated tests**). Full smart contract threat model, patch log, and external API/backend dependency boundaries are documented in **[`docs/SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)** and **[`SECURITY.md`](./SECURITY.md)** *(independent third-party smart contract audit planned post-launch)*.
 
 1. **Zero Admin Custody & Disjoint 3-Bucket Solvency (`RademaVault v2`):** No `sweep`, `withdraw`, `drain`, `rescue`, `pause`, `upgrade`, or `delegatecall` paths. Native `HYPE` is strictly partitioned across `accountedArenaReserve`, `passivePoolReserved`, and `totalUnclaimedAllocated`, exiting exclusively via staker `unstake()`, autonomous `claimPassiveYield(To)()`, or Merkle-proven `claimEpochReward(s)(To)()`.
 2. **Walk-Away 30% Passive Stream:** 30% of vault inflows stream on-chain over `STREAM_DURATION` (6 hours) via an $O(1)$ Synthetix `rewardPerToken` accumulator (parking dust in `pendingPassiveNoStakers` when `totalStaked == 0`, with dust-drip stretch protection). Even if off-chain servers disappear permanently, stakers continue claiming native `HYPE` yield and unstaking `$RDMA` permissionlessly.
@@ -149,7 +157,26 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 | [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL v2` LL(1) compiler, thesis compiler, 6 Genesis bots, HyperCore 1m simulator, diagnostics, Merkle settlement, MAP-Elites, `bot.ts` exporter | **68** |
 | [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal v5, 15 API routes, 60s `instrumentation.ts` heartbeat, EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **85** |
 | [`scripts/`](./scripts) | — | Pre-release OPSEC & secret scanner (`scripts/check-opsec.mjs`) | — |
-| [`docs/`](./docs) | — | Animated architecture visuals & end-to-end launch guide ([`LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md)) | — |
+| [`docs/`](./docs) | — | Animated architecture visuals, security review & external dependency audit ([`SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)), and launch guide ([`LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md)) | — |
+
+---
+
+## Verify Live Production Yourself
+
+Every round, agent formula, and settled Merkle proof is publicly inspectable right now on the live deployment (`https://radema-web-production.up.railway.app`) — no wallet or API key required:
+
+```bash
+# 1. Inspect the active 30m HyperCore round, live agent rankings, and market feed status
+curl -sS https://radema-web-production.up.railway.app/api/arena | jq '{epochId: .currentEpochId, marketStatus, agents: (.scoredStrategies | length), topAgent: .scoredStrategies[0].name}'
+
+# 2. Inspect settled historical rounds & All-Time Hall of Fame aggregates
+curl -sS https://radema-web-production.up.railway.app/api/hall-of-fame | jq '{roundsAnalyzed, latestEpochId, champion: .topAgents[0].name, championWins: .topAgents[0].wins}'
+
+# 3. Inspect Walk-Away Vault v2 telemetry & passive stream configuration
+curl -sS https://radema-web-production.up.railway.app/api/vault | jq '{chainId, chainName, configured, passiveFeeBps: .passiveStream.passiveFeeBps}'
+```
+
+> **On-Chain Mainnet Status:** The arena currently runs live against real HyperCore 1-minute perpetual markets in pre-launch staging (`NEXT_PUBLIC_CHAIN_ENV=testnet`). Verified Elysium Mainnet (`99901`) `RademaVault v2` and Montra `FeeSplitter` contract addresses will be published in the table below immediately upon Mainnet launch.
 
 ---
 
@@ -207,4 +234,4 @@ Follow [`docs/LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md) for the complete lau
 
 ## License
 
-MIT — Copyright © RADEMA.
+[MIT](./LICENSE) — Copyright © 2026 RADEMA.
