@@ -7,6 +7,7 @@
 ## 1. Smart Contract Threat Model (`contracts/contracts/RademaVault.sol`)
 
 - **Compiler & Target:** Solidity `0.8.24`, EVM target `paris`, OpenZeppelin Contracts `5.1.0` (`Ownable2Step`, `ReentrancyGuard`, `SafeERC20`, `MerkleProof`).
+- **Verified Mainnet Deployment (Elysium L2 · `99901`):** [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) (Source Verified ✓ on Blockscout · Block `18711827` · Tx `0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5`).
 - **Deployed Runtime Size:** `18,672` bytes (comfortably under the `24,576`-byte EIP-170 limit).
 - **Automated Contract Suite:** `29` Hardhat tests in [`contracts/test/RademaVault.test.ts`](../contracts/test/RademaVault.test.ts).
 

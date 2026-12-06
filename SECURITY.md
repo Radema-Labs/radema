@@ -25,6 +25,11 @@ Include:
 
 We target an initial acknowledgment within **48 hours** and coordinated disclosure once a fix is verified.
 
+## Verified Mainnet Deployment (Elysium L2 · Chain ID 99901)
+
+- **`RademaVault v2` (Source Verified & Immutable):** [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) (Block `18711827` · `18,672` bytes · Tx [`0x6d23...77a5`](https://elysium.kinetiq.xyz/explorer/tx/0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5))
+- **3-Wallet OPSEC Separation:** Owner (`0x3C39...9a3E`) ≠ Hot Keeper (`0x67ab...33C8`) ≠ Team Treasury (`0xedC8...b8df`).
+
 ## Core On-Chain Safety Guarantees (`RademaVault.sol`)
 
 - **Zero Admin Custody:** No owner `withdraw`, `sweep`, `drain`, `rescue`, `pause`, `upgrade`, or `delegatecall` functions exist.
