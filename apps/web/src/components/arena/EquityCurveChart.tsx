@@ -681,7 +681,18 @@ export function EquityCurveChart({
 
             {/* Center Tug-of-War Bar + Spread Pill */}
             <div className="flex w-full flex-col items-start gap-1 sm:items-center">
-              <span className="whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] leading-none font-semibold tracking-wider text-[#FFD166] tabular-nums">
+              <span
+                title={
+                  !isReplayActive && !duelContenders.isNeckAndNeck && duelContenders.spreadUsd < 0
+                    ? 'Ranked by steady risk-adjusted return, not lucky swings'
+                    : undefined
+                }
+                className={`whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] leading-none font-semibold tracking-wider text-[#FFD166] tabular-nums ${
+                  !isReplayActive && !duelContenders.isNeckAndNeck && duelContenders.spreadUsd < 0
+                    ? 'cursor-help'
+                    : ''
+                }`}
+              >
                 {isReplayActive
                   ? duelContenders.isNeckAndNeck
                     ? `M${String(displayReplayMinute).padStart(2, '0')} · NECK & NECK`
@@ -859,8 +870,8 @@ export function EquityCurveChart({
 
           <p className="text-xs leading-relaxed text-[#8F98AD]">
             {stageMode === 'equity'
-              ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K notional).'
-              : 'Real 1m HyperCore candlesticks + live forming wick overlaid with verified protocol bot fills.'}
+              ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K paper simulation · $0 risk).'
+              : 'Streaming live Hyperliquid 1m candles + live forming wick overlaid with verified protocol bot fills.'}
           </p>
         </div>
 

@@ -126,7 +126,7 @@ export function AgentBrainVisualizer({
         <div className="flex items-center gap-2">
           <Cpu className="h-4 w-4 text-[#F5A623]" />
           <span className="font-mono text-[10.5px] font-semibold tracking-[0.14em] text-[#FFD166] uppercase">
-            X-Ray AI Brain · Live AST Telemetry
+            X-Ray AI Brain · Live Strategy Signals
           </span>
         </div>
         <span className="font-mono text-[10px] text-[#8F98AD]">
@@ -186,7 +186,7 @@ export function AgentBrainVisualizer({
           </div>
           {agentBrain.inputs.length === 0 ? (
             <div className="flex flex-1 items-center justify-center py-6 font-mono text-[11px] text-[#8F98AD]">
-              Constant-rule AST
+              Fixed rule
             </div>
           ) : (
             <div className="flex flex-col gap-2">

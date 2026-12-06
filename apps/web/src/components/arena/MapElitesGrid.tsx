@@ -155,7 +155,7 @@ export function MapElitesGrid({
                     {hoveredCell.genome.name}
                   </div>
                   <div className="mt-0.5 text-[10px] text-[#8F98AD]">
-                    Bin T{hoveredCell.turnoverBin}·V{hoveredCell.volBin} · {hoveredCell.genome.origin.toUpperCase()} · Click to inspect AST
+                    Bin T{hoveredCell.turnoverBin}·V{hoveredCell.volBin} · {hoveredCell.genome.origin.toUpperCase()} · Click to inspect
                   </div>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
@@ -172,7 +172,7 @@ export function MapElitesGrid({
             ) : (
               <div className="flex h-[36px] items-center justify-between text-[10px] text-[#8F98AD]">
                 <span>Hover a cell to inspect niche elite</span>
-                <span className="shrink-0 whitespace-nowrap text-[#F5A623]">Brighter = Higher Fitness</span>
+                <span className="shrink-0 whitespace-nowrap text-[#F5A623]">Brighter = Stronger Score</span>
               </div>
             )}
           </div>

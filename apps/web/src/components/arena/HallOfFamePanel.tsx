@@ -265,7 +265,7 @@ export function HallOfFamePanel({
 
                         <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2">
                           <div className="font-mono text-[9.5px] tracking-wide text-[#8F98AD] uppercase">
-                            Compounded OOS
+                            Total Live Return
                           </div>
                           <div
                             className={`mt-0.5 font-mono text-xs font-semibold tabular-nums ${
@@ -345,7 +345,7 @@ export function HallOfFamePanel({
                       <th className="whitespace-nowrap px-4 py-3 font-medium">Rank</th>
                       <th className="whitespace-nowrap px-4 py-3 font-medium">Agent</th>
                       <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Wins / Top-3 / Rnds</th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Compounded</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Total Live Return</th>
                       <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Best Round</th>
                       <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Avg Quality</th>
                       <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Actions</th>
