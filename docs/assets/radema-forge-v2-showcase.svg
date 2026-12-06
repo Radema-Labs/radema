@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 264" width="1200" height="264" fill="none">
+  <defs>
+    <linearGradient id="forgeBg" x1="0" y1="0" x2="1200" y2="264" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06080C" />
+      <stop offset="50%" stop-color="#0B0E15" />
+      <stop offset="100%" stop-color="#07090F" />
+    </linearGradient>
+    <linearGradient id="forgeBorder" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.06" />
+      <stop offset="50%" stop-color="#F5A623" stop-opacity="0.36" />
+      <stop offset="100%" stop-color="#2EE59D" stop-opacity="0.28" />
+    </linearGradient>
+    <linearGradient id="ghostFill" x1="0" y1="90" x2="0" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#F5A623" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <style>
+    .hdr { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #F5F2EB; letter-spacing: 0.05em; }
+    .hdr-amber { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #F5A623; letter-spacing: 0.05em; }
+    .hdr-green { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #2EE59D; letter-spacing: 0.05em; }
+    .sub { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #8F98AD; }
+    .quote { font: 500 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #E6E3DC; }
+    .code { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #2EE59D; }
+    .mono { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F5F2EB; }
+    .mono-amber { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #FFD166; }
+    .mono-dim { font: 500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7D879B; }
+
+    .pipe-flow { stroke-dasharray: 7 10; animation: pipeMove 1.6s linear infinite; }
+    .draft-pulse { stroke-dasharray: 56 360; animation: draftTravel 3.4s linear infinite; }
+
+    @keyframes pipeMove { from { stroke-dashoffset: 34; } to { stroke-dashoffset: 0; } }
+    @keyframes draftTravel { from { stroke-dashoffset: 416; } to { stroke-dashoffset: 0; } }
+  </style>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="1198" height="262" rx="14" fill="url(#forgeBg)" stroke="url(#forgeBorder)" stroke-width="1" />
+
+  <!-- Top Header Strip -->
+  <text x="28" y="34" class="hdr-amber">STRATEGY FORGE v2 · PLAIN ENGLISH TO LIVE OUT-OF-SAMPLE AGENT IN 10 SECONDS</text>
+  <rect x="978" y="18" width="194" height="22" rx="6" fill="#0F131C" stroke="#2EE59D" stroke-opacity="0.35" />
+  <text x="1075" y="33" text-anchor="middle" class="code">ZERO-EVAL · AST BOUNDED</text>
+
+  <!-- STEP 1: PLAIN-ENGLISH THESIS -->
+  <rect x="28" y="54" width="336" height="186" rx="11" fill="#0D1119" stroke="#FFFFFF" stroke-opacity="0.10" />
+  <rect x="44" y="68" width="24" height="20" rx="5" fill="#F5A623" fill-opacity="0.18" stroke="#F5A623" stroke-opacity="0.45" />
+  <text x="56" y="82" text-anchor="middle" class="mono-amber">1</text>
+  <text x="78" y="82" class="hdr">PLAIN-ENGLISH THESIS</text>
+
+  <rect x="44" y="98" width="304" height="72" rx="8" fill="#06080C" stroke="#F5A623" stroke-opacity="0.28" />
+  <text x="56" y="118" class="quote">"Fade crowded HYPE funding and</text>
+  <text x="56" y="136" class="quote">perp basis extremes in clean trends</text>
+  <text x="56" y="154" class="quote">with a 12% fee shield, 1.5% stop."</text>
+
+  <rect x="44" y="182" width="144" height="22" rx="5" fill="#131823" stroke="#FFFFFF" stroke-opacity="0.08" />
+  <text x="116" y="196" text-anchor="middle" class="mono-dim">Tier 1: $0 Deterministic</text>
+  <rect x="196" y="182" width="152" height="22" rx="5" fill="#131823" stroke="#F5A623" stroke-opacity="0.25" />
+  <text x="272" y="196" text-anchor="middle" class="mono-amber">Tier 2: Staker LLM Opt-In</text>
+  <text x="44" y="224" class="sub">Instant compile · Auto-races live #1 leader</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 364 147 L 408 147" stroke="#F5A623" stroke-width="2" class="pipe-flow" />
+  <polygon points="412,147 404,142 404,152" fill="#F5A623" />
+
+  <!-- STEP 2: PERP-MICROSTRUCTURE DSL v2 -->
+  <rect x="414" y="54" width="356" height="186" rx="11" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.42" />
+  <rect x="430" y="68" width="24" height="20" rx="5" fill="#F5A623" fill-opacity="0.18" stroke="#F5A623" stroke-opacity="0.45" />
+  <text x="442" y="82" text-anchor="middle" class="mono-amber">2</text>
+  <text x="464" y="82" class="hdr-amber">PERP-MICROSTRUCTURE DSL v2</text>
+
+  <rect x="430" y="98" width="324" height="62" rx="8" fill="#06080C" stroke="#2EE59D" stroke-opacity="0.28" />
+  <text x="442" y="117" class="code">ntz(tanh(if_gt(efficiency(18), 0.35,</text>
+  <text x="442" y="133" class="code">  -0.8*funding_z(24) - 0.7*basis_z(24),</text>
+  <text x="442" y="149" class="code">  0.25 * core)), 0.12)</text>
+
+  <!-- Feature Pills -->
+  <rect x="430" y="170" width="76" height="22" rx="5" fill="#131823" stroke="#2EE59D" stroke-opacity="0.3" />
+  <text x="468" y="184" text-anchor="middle" class="mono">basis_z()</text>
+  <rect x="512" y="170" width="84" height="22" rx="5" fill="#131823" stroke="#2EE59D" stroke-opacity="0.3" />
+  <text x="554" y="184" text-anchor="middle" class="mono">efficiency()</text>
+  <rect x="602" y="170" width="74" height="22" rx="5" fill="#131823" stroke="#2EE59D" stroke-opacity="0.3" />
+  <text x="639" y="184" text-anchor="middle" class="mono">vwap_z()</text>
+  <rect x="682" y="170" width="72" height="22" rx="5" fill="#131823" stroke="#F5A623" stroke-opacity="0.45" />
+  <text x="718" y="184" text-anchor="middle" class="mono-amber">ntz() Fee</text>
+
+  <text x="430" y="212" class="sub">Also: wick_skew(n) · lead_ret(BTC, n) · beta_spread()</text>
+  <text x="430" y="228" class="mono-dim">Depth &lt;= 8 · Nodes &lt;= 64 · Strict Causal Eval</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 770 147 L 814 147" stroke="#2EE59D" stroke-width="2" class="pipe-flow" />
+  <polygon points="818,147 810,142 810,152" fill="#2EE59D" />
+
+  <!-- STEP 3: LIVE #1 GHOST RACE & QUANT DIAGNOSTICS -->
+  <rect x="820" y="54" width="352" height="186" rx="11" fill="#0D1119" stroke="#2EE59D" stroke-opacity="0.36" />
+  <rect x="836" y="68" width="24" height="20" rx="5" fill="#2EE59D" fill-opacity="0.16" stroke="#2EE59D" stroke-opacity="0.45" />
+  <text x="848" y="82" text-anchor="middle" class="code">3</text>
+  <text x="870" y="82" class="hdr-green">LIVE #1 GHOST RACE &amp; QUANT LAB</text>
+
+  <!-- Mini Ghost Race Chart Box -->
+  <rect x="836" y="96" width="320" height="72" rx="8" fill="#06080C" stroke="#FFFFFF" stroke-opacity="0.08" />
+  <line x1="846" y1="142" x2="1146" y2="142" stroke="#FFFFFF" stroke-opacity="0.10" stroke-dasharray="3 4" />
+  <!-- Ghost #1 Slate Dashed -->
+  <path d="M 848 142 C 905 138, 955 132, 1015 129 C 1070 126, 1110 124, 1144 121" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="5 4" />
+  <!-- Your Draft Amber -->
+  <path d="M 848 142 C 905 134, 960 124, 1015 117 C 1070 110, 1110 107, 1144 103 L 1144 162 L 848 162 Z" fill="url(#ghostFill)" />
+  <path d="M 848 142 C 905 134, 960 124, 1015 117 C 1070 110, 1110 107, 1144 103" stroke="#F5A623" stroke-width="2.1" stroke-linecap="round" />
+  <path class="draft-pulse" d="M 848 142 C 905 134, 960 124, 1015 117 C 1070 110, 1110 107, 1144 103" stroke="#FFE4A3" stroke-width="2.5" stroke-linecap="round" />
+  <circle cx="1144" cy="103" r="3.5" fill="#F5A623" />
+  <text x="850" y="111" class="mono-amber">YOUR DRAFT</text>
+  <text x="932" y="111" class="mono-dim">vs #1 PUBLIC GHOST (6h)</text>
+
+  <!-- 4 Diagnostics Pills -->
+  <rect x="836" y="176" width="156" height="24" rx="5" fill="#131823" stroke="#FFFFFF" stroke-opacity="0.08" />
+  <text x="914" y="191" text-anchor="middle" class="mono">3-Way PnL Attribution</text>
+  <rect x="1000" y="176" width="156" height="24" rx="5" fill="#131823" stroke="#FFFFFF" stroke-opacity="0.08" />
+  <text x="1078" y="191" text-anchor="middle" class="mono">12×30m Rolling Rounds</text>
+
+  <rect x="836" y="206" width="156" height="24" rx="5" fill="#131823" stroke="#FFFFFF" stroke-opacity="0.08" />
+  <text x="914" y="221" text-anchor="middle" class="mono">Public MMC Originality</text>
+  <rect x="1000" y="206" width="156" height="24" rx="5" fill="#131823" stroke="#2EE59D" stroke-opacity="0.3" />
+  <text x="1078" y="221" text-anchor="middle" class="code">4× Overfit Stress Check</text>
+</svg>
