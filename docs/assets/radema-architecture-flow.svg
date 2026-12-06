@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 350" width="1200" height="350" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 356" width="1200" height="356" fill="none">
   <defs>
-    <linearGradient id="archBg" x1="0" y1="0" x2="1200" y2="350" gradientUnits="userSpaceOnUse">
+    <linearGradient id="archBg" x1="0" y1="0" x2="1200" y2="356" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#06080B" />
       <stop offset="100%" stop-color="#0B0E15" />
     </linearGradient>
@@ -17,11 +17,11 @@
   <style>
     .hdr { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #F5F2EB; letter-spacing: 0.05em; }
     .hdr-amber { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #F5A623; letter-spacing: 0.05em; }
-    .hdr-green { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #10B981; letter-spacing: 0.05em; }
+    .hdr-green { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #2EE59D; letter-spacing: 0.05em; }
     .body { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #9CA3AF; }
     .tag { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #D1D5DB; }
     .tag-amber { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F5A623; }
-    .tag-green { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #10B981; }
+    .tag-green { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #2EE59D; }
 
     .flow-fast { stroke-dasharray: 7 11; animation: flowMove 1.6s linear infinite; }
     .flow-med { stroke-dasharray: 8 12; animation: flowMove 2.2s linear infinite; }
@@ -34,79 +34,77 @@
   </style>
 
   <!-- Outer Frame -->
-  <rect x="1" y="1" width="1198" height="348" rx="14" fill="url(#archBg)" stroke="#FFFFFF" stroke-opacity="0.08" />
+  <rect x="1" y="1" width="1198" height="354" rx="14" fill="url(#archBg)" stroke="#FFFFFF" stroke-opacity="0.08" />
 
   <!-- Subtle Dot Grid -->
   <g fill="#FFFFFF" fill-opacity="0.04">
     <circle cx="40" cy="30" r="1" /><circle cx="120" cy="30" r="1" /><circle cx="200" cy="30" r="1" />
     <circle cx="1000" cy="30" r="1" /><circle cx="1080" cy="30" r="1" /><circle cx="1160" cy="30" r="1" />
-    <circle cx="40" cy="320" r="1" /><circle cx="120" cy="320" r="1" /><circle cx="1160" cy="320" r="1" />
+    <circle cx="40" cy="326" r="1" /><circle cx="120" cy="326" r="1" /><circle cx="1160" cy="326" r="1" />
   </g>
 
-  <!-- TOP ROW: HYPERCORE (LEFT) & CRON (RIGHT) -->
-  <!-- HyperCore -->
-  <rect x="44" y="28" width="440" height="76" rx="10" fill="#0D1119" stroke="#10B981" stroke-opacity="0.4" />
-  <circle cx="64" cy="52" r="4" fill="#10B981" class="node-pulse" />
+  <!-- TOP ROW: HYPERCORE (LEFT) & SELF-TICKING HEARTBEAT + CRON (RIGHT) -->
+  <rect x="44" y="28" width="440" height="76" rx="10" fill="#0D1119" stroke="#2EE59D" stroke-opacity="0.4" />
+  <circle cx="64" cy="52" r="4" fill="#2EE59D" class="node-pulse" />
   <text x="76" y="56" class="hdr-green">HYPERCORE LIVE PERPETUALS</text>
-  <text x="64" y="76" class="body">HYPE · BTC · ETH · SOL · 1m Closed Candles · Hourly Funding</text>
+  <text x="64" y="76" class="body">HYPE · BTC · ETH · SOL · 1m Closed Candles · Funding &amp; Basis</text>
   <text x="64" y="92" class="tag">wss://api.hyperliquid.xyz/ws (allMids + l2Book)</text>
 
-  <!-- GitHub 5m Cron -->
   <rect x="716" y="28" width="440" height="76" rx="10" fill="#0D1119" stroke="url(#cardEdge)" />
   <circle cx="736" cy="52" r="4" fill="#F5A623" class="node-pulse" />
-  <text x="748" y="56" class="hdr">GITHUB ACTIONS 5-MIN CRON</text>
-  <text x="736" y="76" class="body">Stateless Scheduler · SHA-256 Timing-Safe CRON_SECRET</text>
-  <text x="736" y="92" class="tag">POST /api/cron/tick → Advisory-Locked Settlement</text>
+  <text x="748" y="56" class="hdr">60s SELF-TICKING HEARTBEAT + 5m CRON</text>
+  <text x="736" y="76" class="body">Next.js instrumentation.ts + Redundant GitHub Actions Tick</text>
+  <text x="736" y="92" class="tag">Advisory-Locked Settlement · SHA-256 Timing-Safe Auth</text>
 
   <!-- Animated Conduits Top -> Center Engine -->
-  <path d="M 330 104 C 330 128, 456 122, 456 144" stroke="#10B981" stroke-width="1.8" class="flow-fast" />
-  <polygon points="456,148 451,140 461,140" fill="#10B981" />
+  <path d="M 330 104 C 330 128, 456 122, 456 144" stroke="#2EE59D" stroke-width="1.8" class="flow-fast" />
+  <polygon points="456,148 451,140 461,140" fill="#2EE59D" />
 
   <path d="M 780 104 C 780 126, 740 122, 740 144" stroke="#F5A623" stroke-width="1.8" class="flow-med" />
   <polygon points="740,148 735,140 745,140" fill="#F5A623" />
 
-  <!-- Direct HyperCore WS Stream to Terminal (clean outer routing above Cron conduit) -->
-  <path d="M 484 66 L 594 66 C 626 66, 636 122, 682 126 L 1068 126 C 1096 126, 1110 140, 1110 166 L 1110 254" stroke="#10B981" stroke-opacity="0.68" stroke-width="1.6" class="flow-fast" />
-  <polygon points="1110,258 1105,250 1115,250" fill="#10B981" />
-  <rect x="920" y="172" width="174" height="24" rx="6" fill="#0B1413" stroke="#10B981" stroke-opacity="0.48" />
+  <!-- Direct HyperCore WS Stream to Terminal -->
+  <path d="M 484 66 L 594 66 C 626 66, 636 122, 682 126 L 1068 126 C 1096 126, 1110 140, 1110 166 L 1110 256" stroke="#2EE59D" stroke-opacity="0.68" stroke-width="1.6" class="flow-fast" />
+  <polygon points="1110,260 1105,252 1115,252" fill="#2EE59D" />
+  <rect x="920" y="172" width="174" height="24" rx="6" fill="#0B1413" stroke="#2EE59D" stroke-opacity="0.48" />
   <text x="1007" y="188" text-anchor="middle" class="tag-green">SUB-SECOND WS MtM</text>
 
-  <!-- CENTER BOX: RADEMA STATELESS QUANT ENGINE -->
-  <rect x="330" y="148" width="540" height="86" rx="11" fill="#10141E" stroke="url(#amberEdge)" stroke-width="1.2" />
-  <text x="600" y="172" text-anchor="middle" class="hdr-amber">RADEMA STATELESS ENGINE (@radema/engine + POSTGRES)</text>
-  <text x="600" y="193" text-anchor="middle" class="body">LL(1) RademaDSL Compiler · 30m Zero-Lookahead Simulator · Unclamped OLS MMC</text>
-  <text x="600" y="211" text-anchor="middle" class="body">MAP-Elites + AST Evolver · Two-Phase Atomic PENDING → FINALIZED Merkle Tree</text>
-  <text x="600" y="226" text-anchor="middle" class="tag-amber">pg_try_advisory_lock · 100-Chunk Multicall · totalStaked() Reconciliation</text>
+  <!-- CENTER BOX: RADEMA QUANT ENGINE + POSTGRES -->
+  <rect x="320" y="148" width="560" height="88" rx="11" fill="#10141E" stroke="url(#amberEdge)" stroke-width="1.2" />
+  <text x="600" y="172" text-anchor="middle" class="hdr-amber">RADEMA QUANT ENGINE (@radema/engine + POSTGRES)</text>
+  <text x="600" y="192" text-anchor="middle" class="body">Perp-Microstructure DSL v2 · Thesis Compiler · 30m Zero-Lookahead Sim</text>
+  <text x="600" y="210" text-anchor="middle" class="body">MAP-Elites Evolver · Two-Phase PENDING → FINALIZED Merkle Settlement</text>
+  <text x="600" y="227" text-anchor="middle" class="tag-amber">15 API Routes · Batched Proofs · Multicall3 Fallback · 182 Tests</text>
 
   <!-- Animated Conduits Center -> Bottom Left (Vault) & Bottom Right (Web Terminal) -->
-  <path d="M 456 234 L 456 254" stroke="#F5A623" stroke-width="1.8" class="flow-fast" />
-  <polygon points="456,258 451,250 461,250" fill="#F5A623" />
+  <path d="M 456 236 L 456 256" stroke="#F5A623" stroke-width="1.8" class="flow-fast" />
+  <polygon points="456,260 451,252 461,252" fill="#F5A623" />
 
-  <path d="M 744 234 L 744 254" stroke="#E5E7EB" stroke-opacity="0.7" stroke-width="1.6" class="flow-med" />
-  <polygon points="744,258 739,250 749,250" fill="#E5E7EB" />
+  <path d="M 744 236 L 744 256" stroke="#E5E7EB" stroke-opacity="0.7" stroke-width="1.6" class="flow-med" />
+  <polygon points="744,260 739,252 749,252" fill="#E5E7EB" />
 
-  <!-- BOTTOM LEFT: ELYSIUM L2 RADEMA VAULT -->
-  <rect x="274" y="258" width="386" height="72" rx="10" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.55" />
-  <text x="292" y="280" class="hdr-amber">ELYSIUM L2 (99901) · RademaVault.sol</text>
-  <text x="292" y="299" class="body">Immutable · Zero Sweep · O(1) Dwell-Weighted TWAB</text>
-  <text x="292" y="316" class="tag">revokeKeeper() · 15% EWMR Cap · Merkle HYPE Claims</text>
+  <!-- BOTTOM LEFT: ELYSIUM L2 RADEMA VAULT v2 -->
+  <rect x="268" y="260" width="394" height="76" rx="10" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.55" />
+  <text x="286" y="282" class="hdr-amber">ELYSIUM L2 (99901) · RademaVault v2</text>
+  <text x="286" y="301" class="body">30% Passive Stream · 1h Optimistic Veto · Zero Sweep</text>
+  <text x="286" y="319" class="tag">O(1) Dwell TWAB · setStakeOperator · 15% EWMR Cap</text>
 
-  <!-- MONTRA FEESPLITTER PILL ON FAR LEFT FEEDING VAULT -->
-  <rect x="34" y="264" width="188" height="60" rx="9" fill="#0D1119" stroke="#F5A623" stroke-opacity="0.35" />
-  <text x="128" y="285" text-anchor="middle" class="tag-amber">MONTRA FEESPLITTER</text>
-  <text x="128" y="302" text-anchor="middle" class="body">70% Native HYPE Pull</text>
-  <text x="128" y="316" text-anchor="middle" class="tag">30% Ops Treasury</text>
-  <path d="M 222 294 L 270 294" stroke="#F5A623" stroke-width="2" class="flow-fast" />
-  <polygon points="274,294 266,289 266,299" fill="#F5A623" />
+  <!-- MONTRA FEESPLITTER PILL ON FAR LEFT -->
+  <rect x="34" y="266" width="184" height="64" rx="9" fill="#0D1119" stroke="#F5A623" stroke-opacity="0.35" />
+  <text x="126" y="287" text-anchor="middle" class="tag-amber">MONTRA FEESPLITTER</text>
+  <text x="126" y="304" text-anchor="middle" class="body">70% Native HYPE Pull</text>
+  <text x="126" y="320" text-anchor="middle" class="tag">30% Ops Treasury</text>
+  <path d="M 218 298 L 264 298" stroke="#F5A623" stroke-width="2" class="flow-fast" />
+  <polygon points="268,298 260,293 260,303" fill="#F5A623" />
 
   <!-- Bidirectional Wallet Link Vault <-> Web Terminal -->
-  <path d="M 660 294 L 792 294" stroke="#F5A623" stroke-opacity="0.75" stroke-width="1.6" class="flow-rev" />
-  <rect x="684" y="283" width="84" height="20" rx="4" fill="#0B0E14" stroke="#F5A623" stroke-opacity="0.35" />
-  <text x="726" y="296" text-anchor="middle" class="tag-amber">wagmi / viem</text>
+  <path d="M 662 298 L 792 298" stroke="#F5A623" stroke-opacity="0.75" stroke-width="1.6" class="flow-rev" />
+  <rect x="684" y="287" width="86" height="20" rx="4" fill="#0B0E14" stroke="#F5A623" stroke-opacity="0.35" />
+  <text x="727" y="300" text-anchor="middle" class="tag-amber">wagmi / viem</text>
 
-  <!-- BOTTOM RIGHT: LIVE TERMINAL -->
-  <rect x="794" y="258" width="372" height="72" rx="10" fill="#0D1119" stroke="url(#cardEdge)" />
-  <text x="812" y="280" class="hdr">RADEMA LIVE TERMINAL (Next.js 15)</text>
-  <text x="812" y="299" class="body">Arena v3 · Build Agent · Earn HYPE · Proofs</text>
-  <text x="812" y="316" class="tag">EIP-191 Auth · Full Claim History · bot.ts Export</text>
+  <!-- BOTTOM RIGHT: LIVE TERMINAL v5 -->
+  <rect x="794" y="260" width="372" height="76" rx="10" fill="#0D1119" stroke="url(#cardEdge)" />
+  <text x="812" y="282" class="hdr">RADEMA TERMINAL v5 (Next.js 15)</text>
+  <text x="812" y="301" class="body">Pulse Radar · 30m Replay · Forge v2 · Hall of Fame</text>
+  <text x="812" y="319" class="tag">Obsidian Flex Cards · Zero-Gas Pick'em · 3-Way Verifier</text>
 </svg>
