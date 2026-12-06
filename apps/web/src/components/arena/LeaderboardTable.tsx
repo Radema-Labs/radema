@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ChevronRight,
   Crown,
+  Lock,
   Minus,
   ShieldCheck,
   ShieldX,
@@ -21,7 +22,7 @@ import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { ROW_VARIANTS } from '@/lib/motion';
 import { formatSignedPct, formatSignedUsd } from '@/lib/format';
 import { AgentSigil } from './AgentSigil';
-import { formatAgentCreator } from './TopPodium';
+import { formatAgentCreator, isSealedLiveUserAgent } from './TopPodium';
 
 export interface LeaderboardTableProps {
   strategies: readonly PublicScoredStrategy[];
@@ -250,10 +251,11 @@ export function LeaderboardTable({
                 const isSelected = selectedGenomeId === item.genome.id;
                 const isHighlighted = highlightedGenomeId === item.genome.id;
                 const isUser = item.genome.origin === 'user';
+                const isSealedLive = isSealedLiveUserAgent(item);
                 const live = metricsById[item.genome.id];
                 const side = getMarketSideDisplay(item, live);
                 const creator = formatAgentCreator(item);
-                const isLeading = item.passedGate && rank <= 3;
+                const isLeading = !isSealedLive && item.passedGate && rank <= 3;
                 const pnlPct = live ? live.liveReturnPct : item.simulation.netReturnPct;
                 const pnlUsd = live ? live.liveDollarPnl : (pnlPct / 100) * 10_000;
 
@@ -339,17 +341,39 @@ export function LeaderboardTable({
                     {/* 30m Live PnL */}
                     <td
                       className={`whitespace-nowrap px-3 py-3.5 text-right font-mono text-[13px] font-semibold tabular-nums ${
-                        pnlPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                        isSealedLive
+                          ? 'text-[#FFD166]'
+                          : pnlPct >= 0
+                            ? 'text-[#2EE59D]'
+                            : 'text-[#FF4D6D]'
                       }`}
                     >
-                      {unitMode === 'usd'
-                        ? formatSignedUsd(pnlUsd, Math.abs(pnlUsd) >= 100 ? 0 : 2)
-                        : formatSignedPct(pnlPct, 2)}
+                      {isSealedLive ? (
+                        <span
+                          title="PnL stays hidden during the 30m round and unlocks at settlement"
+                          className="inline-flex items-center justify-end gap-1 text-xs font-medium text-[#FFD166]"
+                        >
+                          <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                          Sealed
+                        </span>
+                      ) : unitMode === 'usd' ? (
+                        formatSignedUsd(pnlUsd, Math.abs(pnlUsd) >= 100 ? 0 : 2)
+                      ) : (
+                        formatSignedPct(pnlPct, 2)
+                      )}
                     </td>
 
                     {/* Status */}
                     <td className="whitespace-nowrap px-3 py-3.5">
-                      {isLeading ? (
+                      {isSealedLive ? (
+                        <span
+                          title="Running live in this 30m round — metrics & survival checks unlock at settlement"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/40 bg-[#F5A623]/15 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#FFD166]"
+                        >
+                          <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                          Sealed · Live
+                        </span>
+                      ) : isLeading ? (
                         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#FFD166]">
                           <Crown className="h-3 w-3 shrink-0 text-[#F5A623]" />
                           Leading

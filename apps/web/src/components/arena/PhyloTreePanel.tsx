@@ -7,13 +7,19 @@ import {
   CheckCircle2,
   Copy,
   GitBranch,
+  Lock,
   ShieldCheck,
   ShieldX,
   Sparkles,
   X,
 } from 'lucide-react';
-import type { AssetSymbol } from '@radema/engine';
-import type { ArenaUnitMode, CloneTemplate } from '@/lib/api-types';
+import {
+  MAX_ALLOWED_DRAWDOWN,
+  MIN_SUB_WINDOWS_POSITIVE,
+  MIN_T_STAT,
+  type AssetSymbol,
+} from '@radema/engine';
+import { REDACTED_USER_DSL, type ArenaUnitMode, type CloneTemplate } from '@/lib/api-types';
 import type { AgentBrainSnapshot, LineageEdge, LineageNode } from '@/lib/repo/types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
@@ -173,11 +179,11 @@ export function PhyloTreePanel({
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#2EE59D]">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#2EE59D]" />
-            SURVIVED ({survivorCount})
+            QUALIFIED ({survivorCount})
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#FF4D6D]">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF4D6D]/80" />
-            CULLED ({Math.max(0, nodes.length - survivorCount)})
+            BELOW GATE ({Math.max(0, nodes.length - survivorCount)})
           </span>
         </div>
       </div>
@@ -406,13 +412,24 @@ export function GenomeInspectorDrawer({
         null
       : null;
 
+    const origin = scored?.genome.origin ?? node!.origin;
+    const dsl = scored?.genome.dsl ?? node!.dsl;
+    const isSealedLive =
+      origin === 'user' &&
+      (dsl === REDACTED_USER_DSL ||
+        dsl.includes('REDACTED') ||
+        dsl.startsWith('[SEALED') ||
+        (scored !== null &&
+          scored.simulation.equityCurve.length === 0 &&
+          scored.simulation.activeBars === 0));
+
     return {
       id: scored?.genome.id ?? node!.id,
       name: scored?.genome.name ?? node!.name,
       asset: scored?.genome.asset ?? node!.asset,
-      origin: scored?.genome.origin ?? node!.origin,
+      origin,
       generation: scored?.genome.generation ?? node!.generation,
-      dsl: scored?.genome.dsl ?? node!.dsl,
+      dsl,
       stopLossBps: scored?.genome.stopLossBps ?? null,
       cooldownBars: scored?.genome.cooldownBars ?? null,
       mutationOp: scored?.genome.mutationOp ?? node?.mutationOp ?? incomingEdges[0]?.mutationOp ?? null,
@@ -420,6 +437,7 @@ export function GenomeInspectorDrawer({
       rationale: node?.rationale ?? scored?.genome.description ?? null,
       commitmentHash: scored?.genome.commitmentHash ?? null,
       passedGate: scored?.passedGate ?? node?.passedGate ?? false,
+      isSealedLive,
       scored,
       parentIds,
       primaryParentDsl: primaryParent?.dsl ?? null,
@@ -478,15 +496,20 @@ export function GenomeInspectorDrawer({
                   <span className="rounded border border-white/[0.09] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#8F98AD] uppercase">
                     {inspected.origin} · G{inspected.generation}
                   </span>
-                  {inspected.passedGate ? (
+                  {inspected.isSealedLive ? (
+                    <span className="inline-flex items-center gap-1 rounded border border-[#F5A623]/40 bg-[#F5A623]/15 px-2 py-0.5 font-mono text-[10px] font-medium text-[#FFD166]">
+                      <Lock className="h-3 w-3 text-[#F5A623]" />
+                      SEALED · LIVE
+                    </span>
+                  ) : inspected.passedGate ? (
                     <span className="inline-flex items-center gap-1 rounded border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2EE59D]">
                       <ShieldCheck className="h-3 w-3" />
-                      SURVIVED GATE
+                      QUALIFIED
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded border border-[#FF4D6D]/30 bg-[#FF4D6D]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#FF4D6D]">
                       <ShieldX className="h-3 w-3" />
-                      CULLED
+                      BELOW GATE
                     </span>
                   )}
                 </div>
@@ -527,7 +550,7 @@ export function GenomeInspectorDrawer({
               <div>
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[10px] tracking-[0.14em] text-[#8F98AD] uppercase">
-                    Canonical RADEMA-DSL
+                    Strategy Formula
                   </span>
                   <button
                     type="button"
@@ -625,8 +648,24 @@ export function GenomeInspectorDrawer({
                 )}
               </div>
 
-              {/* OOS Quantitative Metrics & Anti-Luck Gate */}
-              {inspected.scored && (
+              {/* Quantitative Metrics & Survival Gate */}
+              {inspected.isSealedLive ? (
+                <div className="rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.07] p-4 shadow-[inset_0_1px_0_rgba(255,209,102,0.16)]">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/15 text-[#FFD166]">
+                      <Lock className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] font-semibold tracking-[0.14em] text-[#FFD166] uppercase">
+                        Sealed · Live Scoring In Progress
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-[#C5CCD9]">
+                        Live PnL, quality score, and survival gate checks stay hidden during the active 30-minute round to prevent copycats. All metrics and qualification results unlock automatically after this 30m round settles.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : inspected.scored ? (
                 <>
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     {[
@@ -637,7 +676,7 @@ export function GenomeInspectorDrawer({
                         tone: inspected.scored.simulation.netReturnPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]',
                       },
                       { label: 'Epoch Sharpe', value: inspected.scored.epochSharpe.toFixed(2), tone: 'text-[#F5F2EB]' },
-                      { label: 'Epoch MMC', value: inspected.scored.epochMmc.toFixed(3), tone: 'text-[#F5F2EB]' },
+                      { label: 'Originality', value: inspected.scored.epochMmc.toFixed(3), tone: 'text-[#F5F2EB]' },
                       { label: 'Max Drawdown', value: `${(inspected.scored.maxDrawdown * 100).toFixed(2)}%`, tone: 'text-[#F5F2EB]' },
                       { label: 'Uniqueness', value: `${(inspected.scored.uniqueness * 100).toFixed(1)}%`, tone: 'text-[#F5F2EB]' },
                     ].map((metric) => (
@@ -655,25 +694,25 @@ export function GenomeInspectorDrawer({
                     ))}
                   </div>
 
-                  {/* Hard Anti-Luck Gate Verification */}
+                  {/* Survival Gate Verification */}
                   <div className="rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 p-4">
                     <div className="font-mono text-[10px] tracking-[0.14em] text-[#8F98AD] uppercase">
-                      Hard Anti-Luck OOS Gate Audit
+                      Survival Gate Audit
                     </div>
                     <div className="mt-3 space-y-2 font-mono text-xs">
                       {[
                         {
-                          label: 'Max Drawdown ≤ 8.0%',
+                          label: `Max Drawdown ≤ ${(MAX_ALLOWED_DRAWDOWN * 100).toFixed(1)}%`,
                           passed: inspected.scored.passedMaxDrawdown,
                           actual: `${(inspected.scored.maxDrawdown * 100).toFixed(2)}%`,
                         },
                         {
-                          label: 'Positive Sub-Windows ≥ 3/4',
+                          label: `Positive Sub-Windows ≥ ${MIN_SUB_WINDOWS_POSITIVE}/4`,
                           passed: inspected.scored.passedSubWindows,
                           actual: `${inspected.scored.subWinPos}/4`,
                         },
                         {
-                          label: 't-Statistic ≥ 1.75',
+                          label: `Signal Strength (t-Stat) ≥ ${MIN_T_STAT.toFixed(2)}`,
                           passed: inspected.scored.passedTStat,
                           actual: inspected.scored.tStat.toFixed(2),
                         },
@@ -702,7 +741,7 @@ export function GenomeInspectorDrawer({
                     </div>
                   </div>
                 </>
-              )}
+              ) : null}
 
               {/* Cryptographic Commitment Hash */}
               <div className="rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 p-4">

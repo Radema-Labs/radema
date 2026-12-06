@@ -2,8 +2,8 @@
 
 import { useMemo } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Crown, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
-import type { ArenaUnitMode } from '@/lib/api-types';
+import { ArrowRight, Crown, Lock, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
+import { REDACTED_USER_DSL, type ArenaUnitMode } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { RADEMA_EASE } from '@/lib/motion';
@@ -91,6 +91,17 @@ export function formatMarketSide(
   };
 }
 
+export function isSealedLiveUserAgent(item: PublicScoredStrategy): boolean {
+  if (item.genome.origin !== 'user') return false;
+  const dsl = item.genome.dsl;
+  return (
+    dsl === REDACTED_USER_DSL ||
+    dsl.includes('REDACTED') ||
+    dsl.startsWith('[SEALED') ||
+    (item.simulation.equityCurve.length === 0 && item.simulation.activeBars === 0)
+  );
+}
+
 export function formatAgentCreator(item: PublicScoredStrategy): string {
   if (item.genome.origin === 'user') {
     return item.genome.wallet ? truncateAddress(item.genome.wallet) : 'User Strategist';
@@ -157,7 +168,7 @@ export function TopPodium({
             Live Round Podium
           </h2>
           <p className="mt-0.5 text-xs text-[#8F98AD]">
-            Top 3 performing agents right now — ticking live on Hyperliquid mid prices.
+            Top 3 live bots on simulated $10,000 paper portfolios ($0 deposit · Protocol AI takes 0% of HYPE prizes).
           </p>
         </div>
       </div>
@@ -185,6 +196,7 @@ export function TopPodium({
           const rank = idx + 1;
           const isFirst = rank === 1;
           const isUser = item.genome.origin === 'user';
+          const isSealedLive = isSealedLiveUserAgent(item);
           const isHighlighted = highlightedGenomeId === item.genome.id;
           const live = metricsById[item.genome.id];
           const side = formatMarketSide(item, live);
@@ -305,18 +317,27 @@ export function TopPodium({
                 </div>
 
                 <div className="mt-4 flex items-baseline justify-between gap-2">
-                  <span
-                    className={`font-mono text-3xl leading-none font-semibold tracking-tight whitespace-nowrap tabular-nums transition-colors duration-200 ${pnlTone}`}
-                  >
-                    {unitMode === 'usd'
-                      ? formatSignedUsd(pnlUsd, Math.abs(pnlUsd) >= 100 ? 0 : 2)
-                      : formatSignedPct(pnlPct, 2)}
-                  </span>
-                  <span className="shrink-0 font-mono text-[11px] leading-none whitespace-nowrap tabular-nums text-[#8F98AD]">
-                    {unitMode === 'usd'
-                      ? formatSignedPct(pnlPct, 2)
-                      : formatSignedUsd(pnlUsd, 2)}
-                  </span>
+                  {isSealedLive ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-sm font-semibold text-[#FFD166]">
+                      <Lock className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                      Sealed · Running Live
+                    </span>
+                  ) : (
+                    <>
+                      <span
+                        className={`font-mono text-3xl leading-none font-semibold tracking-tight whitespace-nowrap tabular-nums transition-colors duration-200 ${pnlTone}`}
+                      >
+                        {unitMode === 'usd'
+                          ? formatSignedUsd(pnlUsd, Math.abs(pnlUsd) >= 100 ? 0 : 2)
+                          : formatSignedPct(pnlPct, 2)}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] leading-none whitespace-nowrap tabular-nums text-[#8F98AD]">
+                        {unitMode === 'usd'
+                          ? formatSignedPct(pnlPct, 2)
+                          : formatSignedUsd(pnlUsd, 2)}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 {/* Visual Lead-Gap / Chase Progress Bar */}
@@ -326,9 +347,14 @@ export function TopPodium({
                       {isFirst ? 'Round Pace' : 'Chase vs #1'}
                     </span>
                     <span
+                      title={
+                        gapSummary.toLowerCase().includes('quality')
+                          ? 'Ranked by steady risk-adjusted return, not lucky swings'
+                          : undefined
+                      }
                       className={`min-w-0 truncate text-right ${
                         isFirst ? 'text-[#FFD166]' : 'text-[#9FA8BE]'
-                      }`}
+                      } ${gapSummary.toLowerCase().includes('quality') ? 'cursor-help' : ''}`}
                     >
                       {gapSummary}
                     </span>
@@ -353,16 +379,18 @@ export function TopPodium({
                 <span
                   className={`min-w-0 truncate ${
                     isUser
-                      ? item.passedGate
+                      ? isSealedLive || item.passedGate
                         ? 'font-medium text-[#FFD166]'
                         : 'text-[#8F98AD]'
                       : 'text-[#8F98AD]'
                   }`}
                 >
                   {isUser
-                    ? item.passedGate
-                      ? 'Est. Share of HYPE Pool'
-                      : 'Below Survival Gate'
+                    ? isSealedLive
+                      ? 'Sealed · Running Live'
+                      : item.passedGate
+                        ? 'Est. Share of HYPE Pool'
+                        : 'Below Survival Gate'
                     : 'Benchmark AI · 0% Prize Cut'}
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[11px] text-[#9FA8BE] transition-colors group-hover:text-[#FFD166]">

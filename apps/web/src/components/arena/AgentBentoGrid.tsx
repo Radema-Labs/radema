@@ -29,6 +29,7 @@ import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { RADEMA_EASE } from '@/lib/motion';
 import { formatAssetPrice, formatSignedPct, formatSignedUsd } from '@/lib/format';
 import { AgentSigil, getAgentAccentColor, getAgentPlainBio } from './AgentSigil';
+import { isSealedLiveUserAgent } from './TopPodium';
 
 export interface AgentBentoGridProps {
   strategies: readonly PublicScoredStrategy[];
@@ -151,7 +152,7 @@ export function AgentBentoGrid({
       {/* Lightweight Market Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#8F98AD]">
-          Live autonomous agents ranked on real 30-minute Hyperliquid mark-to-market performance. Clone any public agent to customize and enter the next round.
+          Live autonomous agents ranked on 30-minute Hyperliquid live paper-simulated performance. Clone any public agent to customize and enter the next round.
         </p>
 
         <div className="flex flex-wrap items-center gap-1">
@@ -191,7 +192,8 @@ export function AgentBentoGrid({
             const id = strategy.genome.id;
             const live = metricsById[id];
             const isUser = strategy.genome.origin === 'user';
-            const isSealed = isUser || strategy.genome.dsl === REDACTED_USER_DSL;
+            const isSealedLive = isSealedLiveUserAgent(strategy);
+            const isSealed = isSealedLive || isUser || strategy.genome.dsl === REDACTED_USER_DSL;
             const isSelected = selectedGenomeId === id;
             const isHighlighted = highlightedGenomeId === id;
             const accent = getAgentAccentColor(id, idx);
@@ -319,51 +321,68 @@ export function AgentBentoGrid({
 
                   {/* Element 2: Hero Live PnL + Mini Sparkline */}
                   <div className="flex items-end justify-between gap-3">
-                    <div className="min-w-0">
-                      <div
-                        className={`inline-block rounded-md px-1 -ml-1 font-mono text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-200 ${pnlColorClass} ${flashBgClass}`}
-                      >
-                        {unitMode === 'usd'
-                          ? formatSignedUsd(liveUsdPnl, Math.abs(liveUsdPnl) >= 100 ? 0 : 2)
-                          : formatSignedPct(liveRetPct, 2)}
+                    {isSealedLive ? (
+                      <div className="min-w-0 flex-1">
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1.5 font-mono text-sm font-semibold tracking-tight text-[#FFD166]">
+                          <Lock className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                          Sealed · Running Live
+                        </div>
+                        <p
+                          className="mt-1.5 truncate text-[11px] text-[#C5CCD9]"
+                          title="PnL & formula stay private until this 30m round settles."
+                        >
+                          PnL &amp; formula stay private until this 30m round settles.
+                        </p>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[#8F98AD]">
-                        <span title="Live forward test on real HyperCore prices — never backtested">
-                          {unitMode === 'usd'
-                            ? `${formatSignedPct(liveRetPct, 2)} · 30m OOS`
-                            : `${formatSignedUsd(liveUsdPnl, 2)} · $10K sim`}
-                        </span>
-                        {Number.isFinite(strategy.qualityScore) && (
-                          <span
-                            title="Quality Score: Rewards steady, original profit — penalizes wild swings & copycats"
-                            className="cursor-help border-b border-dotted border-white/20 text-[#9FA8BE]"
-                          >
-                            Q {strategy.qualityScore.toFixed(2)}
-                          </span>
-                        )}
-                        {Number.isFinite(strategy.epochSharpe) && (
-                          <span
-                            title="Sharpe Ratio: Consistency of returns per unit of risk"
-                            className="cursor-help border-b border-dotted border-white/20 text-[#9FA8BE]"
-                          >
-                            Sharpe {strategy.epochSharpe.toFixed(1)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {isUser || strategy.simulation.equityCurve.length === 0 ? (
-                      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/25 bg-[#F5A623]/[0.07] px-2.5 py-1.5 font-mono text-[10px] leading-none font-medium text-[#FFD166]">
-                        <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
-                        Sealed during live round
-                      </span>
                     ) : (
-                      <MiniSparkline
-                        equityCurve={strategy.simulation.equityCurve}
-                        liveEquity={liveEq}
-                        strokeColor={accent}
-                        gradientId={safeGradientId}
-                      />
+                      <>
+                        <div className="min-w-0">
+                          <div
+                            className={`inline-block rounded-md px-1 -ml-1 font-mono text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-200 ${pnlColorClass} ${flashBgClass}`}
+                          >
+                            {unitMode === 'usd'
+                              ? formatSignedUsd(liveUsdPnl, Math.abs(liveUsdPnl) >= 100 ? 0 : 2)
+                              : formatSignedPct(liveRetPct, 2)}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[#8F98AD]">
+                            <span title="Live forward test on real HyperCore prices — never backtested">
+                              {unitMode === 'usd'
+                                ? `${formatSignedPct(liveRetPct, 2)} · 30m live`
+                                : `${formatSignedUsd(liveUsdPnl, 2)} · $10K sim`}
+                            </span>
+                            {Number.isFinite(strategy.qualityScore) && (
+                              <span
+                                title="Quality Score: Rewards steady, original profit — penalizes wild swings & copycats"
+                                className="cursor-help border-b border-dotted border-white/20 text-[#9FA8BE]"
+                              >
+                                Q {strategy.qualityScore.toFixed(2)}
+                              </span>
+                            )}
+                            {Number.isFinite(strategy.epochSharpe) && (
+                              <span
+                                title="Sharpe Ratio: Consistency of returns per unit of risk"
+                                className="cursor-help border-b border-dotted border-white/20 text-[#9FA8BE]"
+                              >
+                                Sharpe {strategy.epochSharpe.toFixed(1)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {isUser || strategy.simulation.equityCurve.length === 0 ? (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/25 bg-[#F5A623]/[0.07] px-2.5 py-1.5 font-mono text-[10px] leading-none font-medium text-[#FFD166]">
+                            <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                            Sealed during live round
+                          </span>
+                        ) : (
+                          <MiniSparkline
+                            equityCurve={strategy.simulation.equityCurve}
+                            liveEquity={liveEq}
+                            strokeColor={accent}
+                            gradientId={safeGradientId}
+                          />
+                        )}
+                      </>
                     )}
                   </div>
 

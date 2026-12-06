@@ -40,7 +40,7 @@ import { buildFlexShareUrl, buildOgCardImagePath } from '@/lib/og/share-urls';
 import { buildLiveRaceNarration, computeMarketPulseSummary } from '@/lib/arena-clarity';
 import { playArenaSound } from '@/lib/audio-fx';
 import { ShareFlexModal } from '@/components/ShareFlexModal';
-import { TopPodium } from './TopPodium';
+import { isSealedLiveUserAgent, TopPodium } from './TopPodium';
 import { BroadcastTicker } from './BroadcastTicker';
 import { MarketPulseRadar } from './MarketPulseRadar';
 import { PickemStrip } from './PickemStrip';
@@ -378,6 +378,7 @@ export function ArenaView({
   ];
 
   const myActiveMetrics = myActiveAgent ? metricsById[myActiveAgent.item.genome.id] : undefined;
+  const myActiveIsSealed = myActiveAgent ? isSealedLiveUserAgent(myActiveAgent.item) : false;
   const myActiveReturnPct = myActiveMetrics
     ? myActiveMetrics.liveReturnPct
     : (myActiveAgent?.item.simulation.netReturnPct ?? 0);
@@ -603,22 +604,37 @@ export function ArenaView({
                         {myActiveAgent.item.genome.name}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-[#C5CCD9]">
-                        Rank #{myActiveAgent.rank} · {myActiveAgent.item.genome.asset}-PERP ·{' '}
-                        {myActiveAgent.item.passedGate ? 'Qualifying for HYPE Pool' : 'Below survival gate'}
+                        {myActiveIsSealed ? (
+                          <>
+                            {myActiveAgent.item.genome.asset}-PERP · Hidden during the 30m round to block copycats — PnL &amp; HYPE rewards unlock at settlement.
+                          </>
+                        ) : (
+                          <>
+                            Rank #{myActiveAgent.rank} · {myActiveAgent.item.genome.asset}-PERP ·{' '}
+                            {myActiveAgent.item.passedGate ? 'Qualifying for HYPE Pool' : 'Below survival gate'}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-4">
-                    <span
-                      className={`font-mono text-base font-semibold tabular-nums ${
-                        myActiveReturnPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
-                      }`}
-                    >
-                      {unitMode === 'usd'
-                        ? formatSignedUsd(myActiveDollarPnl, Math.abs(myActiveDollarPnl) >= 100 ? 0 : 2)
-                        : formatSignedPct(myActiveReturnPct, 2)}
-                    </span>
+                    {myActiveIsSealed ? (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2.5 py-1 font-mono text-[11px] leading-none font-semibold text-[#FFD166]">
+                        <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                        Sealed · Running Live
+                      </span>
+                    ) : (
+                      <span
+                        className={`font-mono text-base font-semibold tabular-nums ${
+                          myActiveReturnPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
+                        }`}
+                      >
+                        {unitMode === 'usd'
+                          ? formatSignedUsd(myActiveDollarPnl, Math.abs(myActiveDollarPnl) >= 100 ? 0 : 2)
+                          : formatSignedPct(myActiveReturnPct, 2)}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => onSelectGenome(myActiveAgent.item.genome.id)}
