@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useAccount } from 'wagmi';
@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Clock,
   Lock,
+  Radio,
   Sparkles,
   User,
 } from 'lucide-react';
@@ -36,9 +37,12 @@ import {
   truncateHash,
 } from '@/lib/format';
 import { buildFlexShareUrl, buildOgCardImagePath } from '@/lib/og/share-urls';
+import { buildLiveRaceNarration, computeMarketPulseSummary } from '@/lib/arena-clarity';
+import { playArenaSound } from '@/lib/audio-fx';
 import { ShareFlexModal } from '@/components/ShareFlexModal';
 import { TopPodium } from './TopPodium';
 import { BroadcastTicker } from './BroadcastTicker';
+import { MarketPulseRadar } from './MarketPulseRadar';
 import { PickemStrip } from './PickemStrip';
 import { EquityCurveChart } from './EquityCurveChart';
 import { LiveBattleRail } from './LiveBattleRail';
@@ -108,6 +112,9 @@ export function ArenaView({
   const [pinnedOverlayBotId, setPinnedOverlayBotId] = useState<string | null>(null);
   const [highlightedGenomeId, setHighlightedGenomeId] = useState<string | null>(null);
   const [focusAsset, setFocusAsset] = useState<AssetSymbol | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
+  const [replayBarIdx, setReplayBarIdx] = useState<number | null>(null);
+  const prevTopPublicLeaderRef = useRef<string | null>(null);
   const [shareAgent, setShareAgent] = useState<{
     id: string;
     name: string;
@@ -189,6 +196,96 @@ export function ArenaView({
   const userAgentCount = useMemo(
     () => scoredStrategies.filter((s) => s.genome.origin === 'user').length,
     [scoredStrategies],
+  );
+
+  // Reset replay scrubber cleanly whenever a new 30-minute round starts
+  useEffect(() => {
+    setReplayBarIdx(null);
+  }, [currentEpochId]);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      if (next) playArenaSound('tick', true);
+      return next;
+    });
+  }, []);
+
+  // Subtle chime on #1 public leader overtake (strictly muted unless soundEnabled === true)
+  const topPublicLeaderId = useMemo(() => {
+    const publicIds = new Set(
+      scoredStrategies.filter((s) => s.genome.origin !== 'user').map((s) => s.genome.id),
+    );
+    for (const id of liveRankedIds) {
+      if (publicIds.has(id)) return id;
+    }
+    return null;
+  }, [liveRankedIds, scoredStrategies]);
+
+  useEffect(() => {
+    const prev = prevTopPublicLeaderRef.current;
+    if (prev !== null && topPublicLeaderId !== null && prev !== topPublicLeaderId) {
+      playArenaSound('overtake', soundEnabled);
+    }
+    prevTopPublicLeaderRef.current = topPublicLeaderId;
+  }, [soundEnabled, topPublicLeaderId]);
+
+  const marketPulse = useMemo(
+    () =>
+      computeMarketPulseSummary({
+        strategies: scoredStrategies,
+        marketSnapshots,
+        mids,
+        liveAnchors,
+      }),
+    [liveAnchors, marketSnapshots, mids, scoredStrategies],
+  );
+
+  const replayTotalMinutes = useMemo(() => {
+    if (stageMode === 'candles') {
+      return recentCandles[activeAsset]?.length ?? 0;
+    }
+    const samplePublic = scoredStrategies.find(
+      (s) => s.genome.origin !== 'user' && s.simulation.equityCurve.length >= 2,
+    );
+    return samplePublic?.simulation.equityCurve.length ?? 0;
+  }, [activeAsset, recentCandles, scoredStrategies, stageMode]);
+
+  const isReplayModeActive = replayBarIdx !== null && replayTotalMinutes >= 2;
+
+  useEffect(() => {
+    if (replayBarIdx !== null && replayTotalMinutes < 2) {
+      setReplayBarIdx(null);
+    }
+  }, [replayBarIdx, replayTotalMinutes]);
+
+  const raceNarration = useMemo(
+    () =>
+      buildLiveRaceNarration({
+        activeAsset,
+        marketPulse,
+        strategies: scoredStrategies,
+        metricsById,
+        liveRankedIds,
+        liveAnchors,
+        remainingMs: mounted && epochEndMs !== null ? Math.max(0, epochEndMs - nowMs) : null,
+        replayMinute: isReplayModeActive && replayBarIdx !== null ? replayBarIdx + 1 : null,
+        replayTotalMinutes,
+      }),
+    [
+      activeAsset,
+      epochEndMs,
+      isReplayModeActive,
+      liveAnchors,
+      liveRankedIds,
+      marketPulse,
+      metricsById,
+      mounted,
+      nowMs,
+      replayBarIdx,
+      replayTotalMinutes,
+      scoredStrategies,
+    ],
   );
 
   // Connected wallet's active or queued agent for pinned "Your Agent" banner
@@ -322,6 +419,36 @@ export function ArenaView({
           isLoading={isLoading}
         />
 
+        {/* Section 1.75: 4-Market AI Pulse Radar + Plain-English Race Narrator */}
+        <div className="flex flex-col gap-3">
+          <MarketPulseRadar
+            items={marketPulse}
+            activeAsset={activeAsset}
+            onSelectAsset={onSelectAsset}
+            isLoading={isLoading}
+          />
+
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-[#0B0D12]/90 px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(245,242,235,0.04)] sm:items-center"
+          >
+            <span
+              className={`mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase sm:mt-0 ${
+                isReplayModeActive
+                  ? 'border-[#F5A623]/45 bg-[#F5A623]/15 text-[#FFD166]'
+                  : 'border-[#2EE59D]/30 bg-[#2EE59D]/10 text-[#2EE59D]'
+              }`}
+            >
+              <Radio className="h-2.5 w-2.5" />
+              {isReplayModeActive ? 'REPLAY' : 'LIVE CALL'}
+            </span>
+            <p className="min-w-0 flex-1 text-xs leading-snug text-[#E6E3DC] sm:truncate">
+              {raceNarration}
+            </p>
+          </div>
+        </div>
+
         {/* Section 2: Hero 2-Column Main Stage (Duel Strip + 2-Mode Broadcast Stage + 3-Tab Battle Rail) */}
         <div ref={stageRef} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
@@ -353,6 +480,10 @@ export function ArenaView({
               pinnedOverlayBotId={pinnedOverlayBotId}
               onSelectOverlayBotId={setPinnedOverlayBotId}
               marketSnapshots={marketSnapshots}
+              replayBarIdx={replayBarIdx}
+              onReplayBarIdxChange={setReplayBarIdx}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
               isLoading={isLoading}
             />
           </div>
