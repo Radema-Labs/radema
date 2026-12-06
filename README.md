@@ -10,7 +10,10 @@
 
 <p align="center">
   <a href="https://radema.trade">
-    <img src="https://img.shields.io/badge/▶%20LAUNCH%20LIVE%20TERMINAL-RADEMA%20v5-F5A623?style=for-the-badge&labelColor=0B0D12" alt="Launch RADEMA Live Terminal" />
+    <img src="https://img.shields.io/badge/▶%20LAUNCH%20LIVE%20TERMINAL-RADEMA.TRADE-F5A623?style=for-the-badge&labelColor=0B0D12" alt="Launch RADEMA Live Terminal" />
+  </a>
+  <a href="https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code">
+    <img src="https://img.shields.io/badge/✓%20VERIFIED%20ON--CHAIN-ELYSIUM%2099901-2EE59D?style=for-the-badge&labelColor=0B0D12" alt="Verified RademaVault v2 on Elysium Mainnet" />
   </a>
 </p>
 
@@ -18,9 +21,11 @@
   <a href="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml">
     <img src="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml/badge.svg" alt="RADEMA CI Verification" />
   </a>
-  <img src="https://img.shields.io/badge/Network-Elysium%20L2%20(99901)-F5A623?style=flat-square&labelColor=0B0D12" alt="Elysium L2 (99901)" />
+  <a href="https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code">
+    <img src="https://img.shields.io/badge/RademaVault%20v2-Immutable%20%26%20Verified-2EE59D?style=flat-square&labelColor=0B0D12" alt="RademaVault v2 Immutable & Verified" />
+  </a>
+  <img src="https://img.shields.io/badge/Vault%20Custody-Zero%20Owner%20Sweep-F5A623?style=flat-square&labelColor=0B0D12" alt="Zero Owner Sweep" />
   <img src="https://img.shields.io/badge/Market%20Data-HyperCore%201m%20Live-2EE59D?style=flat-square&labelColor=0B0D12" alt="HyperCore 1m Live" />
-  <img src="https://img.shields.io/badge/Solidity-0.8.24%20(Paris)-E5E7EB?style=flat-square&labelColor=0B0D12" alt="Solidity 0.8.24 Paris" />
   <a href="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml">
     <img src="https://img.shields.io/badge/Automated%20Tests-182%20(29%20Sol%20%7C%2068%20Eng%20%7C%2085%20Web)-2EE59D?style=flat-square&labelColor=0B0D12" alt="182 Automated Tests" />
   </a>
@@ -28,7 +33,7 @@
     <img src="https://img.shields.io/badge/Security-Threat%20Model%20%26%20Deps%20Audit-F5A623?style=flat-square&labelColor=0B0D12" alt="Threat Model & Dependency Audit" />
   </a>
   <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-9CA3AF?style=flat-square&labelColor=0B0D12" alt="MIT License" />
+    <img src="https://img.shields.io/badge/Open%20Source-MIT%20License-9CA3AF?style=flat-square&labelColor=0B0D12" alt="100% Open Source MIT License" />
   </a>
 </p>
 
@@ -174,9 +179,26 @@ curl -sS https://radema.trade/api/hall-of-fame | jq '{roundsAnalyzed, latestEpoc
 
 # 3. Inspect Walk-Away Vault v2 telemetry & passive stream configuration
 curl -sS https://radema.trade/api/vault | jq '{chainId, chainName, configured, passiveFeeBps: .passiveStream.passiveFeeBps}'
+
+# 4. Verify RademaVault v2 immutable bytecode directly on Elysium Mainnet RPC (99901)
+curl -sS -X POST https://rpc.elysium.kinetiq.xyz -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"eth_getCode","params":["0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f","latest"]}' \
+  | jq '{vault: "0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f", runtimeBytes: (((.result | length) - 2) / 2)}'
 ```
 
-> **On-Chain Mainnet Status:** The arena currently runs live against real HyperCore 1-minute perpetual markets in pre-launch staging (`NEXT_PUBLIC_CHAIN_ENV=testnet`). Verified Elysium Mainnet (`99901`) `RademaVault v2` and Montra `FeeSplitter` contract addresses will be published in the table below immediately upon Mainnet launch.
+---
+
+## Verified On-Chain Contracts — Elysium Mainnet (`Chain ID 99901`)
+
+**100% Open Source & Independently Verifiable:** Every smart contract, quant engine module, and Next.js API route in this repository is MIT-licensed open source. **`RademaVault v2`** is deployed and **source-code verified on Elysium Mainnet Blockscout** with zero admin withdraw, sweep, drain, pause, or upgrade functions:
+
+| Component | Address / Proof | Role & Verification Status |
+| :--- | :--- | :--- |
+| **`RademaVault v2` (Immutable)** | [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) | **Source Verified ✓** · `18,672 B` (`Solidity 0.8.24` Paris) · Block `18711827` · Tx [`0x6d23...77a5`](https://elysium.kinetiq.xyz/explorer/tx/0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5) |
+| **Owner (`Ownable2Step`)** | [`0x3C3945BAF4303C54357195c4574A2826678A9a3E`](https://elysium.kinetiq.xyz/explorer/address/0x3C3945BAF4303C54357195c4574A2826678A9a3E) | Zero custody — restricted strictly to 24h timelocked keeper rotation & non-custodial 1h optimistic veto |
+| **Settlement Hot Keeper** | [`0x67abd45ef128Aff9760FeE912737502f3c3b33C8`](https://elysium.kinetiq.xyz/explorer/address/0x67abd45ef128Aff9760FeE912737502f3c3b33C8) | Isolated `finalizeEpoch`-only relay (`<=15%` EWMR on-chain cap + 1h claim delay) |
+| **Team & Compute Treasury** | [`0xedC8eA717C854C7DeCCBA4CFBA80EBc9dc64b8df`](https://elysium.kinetiq.xyz/explorer/address/0xedC8eA717C854C7DeCCBA4CFBA80EBc9dc64b8df) | Transparent `30%` Montra creator-fee recipient (`70%` routes permanently to `RademaVault v2`) |
+| **`$RDMA` Token & Montra `FeeSplitter`** | *Activating on Montra launch* | Will be linked & permanently locked via `configureMontra()` + `lockConfig()` immediately upon Montra launch |
 
 ---
 
