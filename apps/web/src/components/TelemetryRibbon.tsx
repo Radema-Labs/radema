@@ -219,7 +219,7 @@ export function TelemetryRibbon({
                   )}
                   <span className="relative z-10">{item.label}</span>
                   <kbd
-                    className={`relative z-10 hidden rounded border px-1 py-0.2 font-mono text-[9px] sm:inline-block ${
+                    className={`relative z-10 hidden h-4 min-w-4 items-center justify-center rounded border px-1 font-mono text-[9px] leading-none sm:inline-flex ${
                       isActive
                         ? 'border-[#F5A623]/35 bg-[#050608]/55 text-[#FFD166]'
                         : 'border-white/[0.08] bg-white/[0.02] text-[#8F98AD]/75'
@@ -236,7 +236,7 @@ export function TelemetryRibbon({
         {/* Right: Live HYPE Price Chip + How It Works + Wallet */}
         <div className="order-2 flex items-center gap-2.5 lg:order-3">
           <div
-            className={`hidden items-center gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-200 sm:flex ${hypeChipFlash}`}
+            className={`hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-200 sm:flex ${hypeChipFlash}`}
           >
             <span className="font-semibold tracking-wide text-[#8F98AD]">HYPE</span>
             <span className="tabular-nums font-medium">
@@ -250,36 +250,36 @@ export function TelemetryRibbon({
           <button
             type="button"
             onClick={onOpenRoadmap}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
           >
-            <Compass className="h-3.5 w-3.5 text-[#F5A623]" />
-            <span className="hidden md:inline">Roadmap</span>
+            <Compass className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            <span className="hidden xl:inline">Roadmap</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenHowItWorks}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
           >
-            <HelpCircle className="h-3.5 w-3.5 text-[#F5A623]" />
-            <span className="hidden md:inline">How It Works</span>
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            <span className="hidden xl:inline">How It Works</span>
           </button>
 
           {!mounted ? (
-            <div className="radema-shimmer h-8 w-32 rounded-lg border border-white/[0.06]" />
+            <div className="radema-shimmer h-8 w-32 shrink-0 rounded-lg border border-white/[0.06]" />
           ) : wrongChain ? (
             <button
               type="button"
               onClick={handleSwitchChain}
               disabled={isSwitching}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1.5 font-display text-xs font-medium tracking-wide text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.22)] transition-all hover:bg-[#F5A623]/25 disabled:opacity-60"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1.5 font-display text-xs font-medium tracking-wide text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.22)] transition-all hover:bg-[#F5A623]/25 disabled:opacity-60"
             >
-              <ArrowRightLeft className="h-3.5 w-3.5" />
+              <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" />
               {isSwitching ? 'Switching…' : 'Switch to Elysium'}
             </button>
           ) : isConnected && address ? (
-            <div className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0B0D12]/90 px-2.5 py-1 shadow-[inset_0_1px_0_rgba(245,242,235,0.08)]">
-              <span className="inline-flex items-center gap-1 rounded bg-[#F5A623]/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#FFD166]">
+            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.09] bg-[#0B0D12]/90 px-2.5 py-1 shadow-[inset_0_1px_0_rgba(245,242,235,0.08)]">
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[#F5A623]/12 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-[#FFD166]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#2EE59D]" />
                 Elysium
               </span>
@@ -301,9 +301,9 @@ export function TelemetryRibbon({
               type="button"
               onClick={handleConnect}
               disabled={isConnecting}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#F5A623]/35 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-3.5 py-1.5 font-display text-xs font-medium tracking-wide text-[#F5F2EB] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)] transition-all hover:border-[#F5A623]/60 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-3.5 py-1.5 font-display text-xs font-medium tracking-wide text-[#F5F2EB] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)] transition-all hover:border-[#F5A623]/60 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
             >
-              <Wallet className="h-3.5 w-3.5 text-[#F5A623]" />
+              <Wallet className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
               {isConnecting ? 'Connecting…' : 'Connect Wallet'}
             </button>
           )}

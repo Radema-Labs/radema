@@ -633,9 +633,13 @@ export function TerminalShell({
             {/* Spacious 3-Column Luxury KPI Summary Strip */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               {/* KPI 1: Live HYPE Prize Pool */}
-              <div className="radema-card flex flex-col justify-between rounded-2xl p-5 sm:p-6">
-                <span className="text-xs font-medium text-[#8F98AD]">Live HYPE Prize Pool</span>
-                <div className="mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
+              <div className="radema-card flex flex-col rounded-2xl p-5 sm:p-6">
+                <div className="flex min-h-[20px] items-center justify-between gap-2">
+                  <span className="whitespace-nowrap text-xs font-medium text-[#8F98AD]">
+                    Live HYPE Prize Pool
+                  </span>
+                </div>
+                <div className="mt-2.5 font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
                   {vaultQuery.isLoading ? (
                     <span className="radema-shimmer inline-block h-7 w-36 rounded-md" />
                   ) : vault?.configured ? (
@@ -649,26 +653,28 @@ export function TerminalShell({
                     </span>
                   )}
                 </div>
-                <p className="mt-2 text-xs text-[#8F98AD]">70% of Montra trading fees</p>
+                <p className="mt-auto pt-3 text-xs text-[#8F98AD]">70% of Montra trading fees</p>
               </div>
 
-              {/* KPI 2: Top Agent (30m Live) */}
-              <div className="radema-card flex flex-col justify-between rounded-2xl p-5 sm:p-6">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#8F98AD]">Top Agent (30m Live)</span>
+              {/* KPI 2: Top Agent · 30m */}
+              <div className="radema-card flex flex-col rounded-2xl p-5 sm:p-6">
+                <div className="flex min-h-[20px] items-center justify-between gap-2">
+                  <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#8F98AD]">
+                    Top Agent · 30m
+                  </span>
                   {topAgent && (
-                    <span className="max-w-[160px] truncate font-mono text-[11px] text-[#9FA8BE]">
+                    <span className="min-w-0 truncate text-right font-mono text-[11px] text-[#9FA8BE]">
                       {topAgent.genome.name}
                     </span>
                   )}
                 </div>
                 <div
-                  className={`mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums ${
+                  className={`mt-2.5 font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums ${
                     topAgentLiveReturnPct === null
                       ? 'text-[#F5F2EB]'
                       : topAgentLiveReturnPct >= 0
                         ? 'text-[#2EE59D]'
-                        : 'text-[#F43F5E]'
+                        : 'text-[#FF4D6D]'
                   }`}
                 >
                   {arenaQuery.isLoading ? (
@@ -679,7 +685,7 @@ export function TerminalShell({
                     '—'
                   )}
                 </div>
-                <p className="mt-2 text-xs text-[#8F98AD]">
+                <p className="mt-auto pt-3 text-xs text-[#8F98AD]">
                   vs HYPE-PERP{' '}
                   <span className="font-mono tabular-nums text-[#C5CCD9]">
                     {formatSignedPct(hypeLiveChangePct, 2)}
@@ -688,21 +694,23 @@ export function TerminalShell({
               </div>
 
               {/* KPI 3: Next HYPE Payout + Primary CTAs */}
-              <div className="radema-card-amber flex flex-col justify-between rounded-2xl p-5 sm:p-6">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#FFD166]">Next HYPE Payout</span>
-                  <span className="font-mono text-[11px] tabular-nums text-[#9FA8BE]">
+              <div className="radema-card-amber flex flex-col rounded-2xl p-5 sm:p-6">
+                <div className="flex min-h-[20px] items-center justify-between gap-2">
+                  <span className="whitespace-nowrap text-xs font-medium text-[#FFD166]">
+                    Next HYPE Payout
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-[#9FA8BE]">
                     Round #{currentEpochId > 0 ? currentEpochId : '—'}
                   </span>
                 </div>
-                <div className="mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
+                <div className="mt-2.5 font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
                   {countdownLabel}
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-3">
+                <div className="mt-auto flex flex-wrap items-center gap-3 pt-3">
                   <button
                     type="button"
                     onClick={() => setActiveTab('forge')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
                   >
                     Enter Arena
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -710,9 +718,10 @@ export function TerminalShell({
                   <button
                     type="button"
                     onClick={() => setActiveTab('vault')}
-                    className="text-xs font-medium text-[#C5CCD9] transition-colors hover:text-[#FFD166]"
+                    className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[#C5CCD9] transition-colors hover:text-[#FFD166]"
                   >
-                    Earn HYPE →
+                    Earn HYPE
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -808,12 +817,12 @@ export function TerminalShell({
       {/* Minimal Transparent Protocol Footer */}
       <footer className="border-t border-white/[0.06] bg-[#050608]/80">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3 font-mono text-[11px] text-[#7D869B]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#7D869B]">
             <span className="font-semibold tracking-[0.16em] text-[#D8DCE6]">RADEMA</span>
             <span className="text-white/15">·</span>
             <span>Elysium L2 (99901)</span>
             <span className="text-white/15">·</span>
-            <span className="text-[#2EE59D]">v1.0.0</span>
+            <span className="text-[#2EE59D]">v1.6.0</span>
           </div>
           <div className="flex flex-wrap items-center gap-4 font-sans text-xs text-[#8F98AD]">
             <button

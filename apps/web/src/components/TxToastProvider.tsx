@@ -141,7 +141,7 @@ export function TxToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-label="Transaction notifications"
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-[380px] flex-col gap-2.5 sm:right-6 sm:bottom-6"
+        className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col gap-2.5 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-[380px]"
       >
         <AnimatePresence initial={false}>
           {toasts.map((toast) => {
