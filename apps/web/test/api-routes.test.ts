@@ -1537,7 +1537,9 @@ describe('Next.js 15 RADEMA API Routes', () => {
     });
 
     it('strictly seals ALL mid-epoch user strategies (dsl, positions, lastSignal, returns, equityCurve, liveAnchors, ensemble contributors) even for unlocked stakers until post-epoch proof', async () => {
-      const t0 = Date.now() - 60_000;
+      const nowMs = Date.now();
+      const epochStartMs = Math.floor(nowMs / (30 * 60_000)) * (30 * 60_000);
+      const t0 = Math.max(epochStartMs + 1_000, nowMs - 60_000);
       const boot = await runEngineTick({ repo, nowMs: t0 });
       const activeEpoch = boot.state.currentEpochId;
       const secretUserDsl = 'tanh(-0.77 * zscore(12))';
@@ -1559,7 +1561,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       const userStratId: string = commitData.strategy.id;
 
       // Re-run tick inside same live epoch so user strategy enters scoredStrategies
-      await runEngineTick({ repo, nowMs: Date.now() });
+      await runEngineTick({ repo, nowMs: Math.max(Date.now(), t0 + 1_000) });
 
       // Non-staker view: strips lastSignal & positions AND fully seals user strategy vectors
       const lockedRes = await getArena(
@@ -1717,7 +1719,9 @@ describe('Next.js 15 RADEMA API Routes', () => {
     });
 
     it('returns redacted queuedStrategies for currentEpochId + 1 in GET /api/arena with zero plaintext DSL or salt leakage', async () => {
-      const t0 = Date.now() - 30_000;
+      const nowMs = Date.now();
+      const epochStartMs = Math.floor(nowMs / (30 * 60_000)) * (30 * 60_000);
+      const t0 = Math.max(epochStartMs + 1_000, nowMs - 30_000);
       const boot = await runEngineTick({ repo, nowMs: t0 });
       const nextEpochId = boot.state.currentEpochId + 1;
       const secretQueuedDsl = 'tanh(-0.91 * funding_z(24) + 0.44 * pressure(6))';
@@ -1767,7 +1771,9 @@ describe('Next.js 15 RADEMA API Routes', () => {
     });
 
     it('returns protocol-only liveAnchors (never user anchors even when unlocked), benchmarkAnchor, and zero-leak battleEvents in GET /api/arena', async () => {
-      const t0 = Date.now() - 45_000;
+      const nowMs = Date.now();
+      const epochStartMs = Math.floor(nowMs / (30 * 60_000)) * (30 * 60_000);
+      const t0 = Math.max(epochStartMs + 1_000, nowMs - 45_000);
       const boot = await runEngineTick({ repo, nowMs: t0, forceMutation: true });
       const activeEpoch = boot.state.currentEpochId;
       const nextEpoch = activeEpoch + 1;
@@ -1819,7 +1825,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       });
 
       // Re-evaluate live epoch so active user agent is scored alongside protocol agents
-      const liveTick = await runEngineTick({ repo, nowMs: Date.now() });
+      const liveTick = await runEngineTick({ repo, nowMs: Math.max(Date.now(), t0 + 1_000) });
 
       // 1) Non-staker (locked) response
       const lockedRes = await getArena(
