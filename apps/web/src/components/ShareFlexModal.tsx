@@ -48,7 +48,7 @@ export function ShareFlexModal({
   const [imageNonce, setImageNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
-  const [origin, setOrigin] = useState('https://radema.xyz');
+  const [origin, setOrigin] = useState('https://radema.trade');
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.origin) {

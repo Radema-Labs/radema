@@ -26,7 +26,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL?.trim() || 'https://radema.xyz'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL?.trim() || 'https://radema.trade'),
   title: 'RADEMA — Autonomous Agent Arena',
   description: 'Where backtests die and out-of-sample alpha survives.',
   applicationName: 'RADEMA',
