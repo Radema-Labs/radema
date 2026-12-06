@@ -27,7 +27,14 @@ import {
   synthesizePlainThought,
 } from '@/lib/runtime/agent-brain';
 import { formatSignedPct, formatSignedUsd } from '@/lib/format';
-import type { LiveAnchor, RecentCandle } from '@/lib/repo/types';
+import {
+  buildLiveRaceNarration,
+  classifyMarketMood,
+  computeMarketPulseSummary,
+} from '@/lib/arena-clarity';
+import { playArenaSound } from '@/lib/audio-fx';
+import type { LiveAnchor, MarketSnapshotSummary, RecentCandle } from '@/lib/repo/types';
+import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 
 describe('computeLiveAgentMetrics (Real-Time Tick-by-Tick MtM)', () => {
   it('computes positive live MtM delta, unrealized PnL, and stop buffer for an active LONG position', () => {
@@ -564,5 +571,274 @@ describe('extractAgentBrain (Real AST Feature Extraction & X-Ray Telemetry)', ()
     };
     const [scoredUser] = scoreEpochStrategies([{ genome: userGenome, simulation: sim }]);
     expect(extractAgentBrain({ item: scoredUser!, bundle })).toBeNull();
+  });
+});
+
+function makePublicTestStrategy(params: {
+  id: string;
+  name: string;
+  asset: AssetSymbol;
+  origin: 'genesis' | 'symbolic' | 'llm' | 'user';
+  netReturnPct: number;
+  positions?: number[];
+  equityCurve?: number[];
+}): PublicScoredStrategy {
+  const curve = params.equityCurve ?? [1.0, 1 + params.netReturnPct / 100];
+  return {
+    genome: {
+      id: params.id,
+      name: params.name,
+      description: 'Test strategy',
+      asset: params.asset,
+      origin: params.origin,
+      generation: params.origin === 'symbolic' || params.origin === 'llm' ? 3 : 0,
+      dsl: params.origin === 'user' ? '/* SEALED */' : 'ema(6)',
+      stopLossBps: 200,
+      cooldownBars: 2,
+      parentIds: [],
+      createdAtMs: 1_700_000_000_000,
+    },
+    simulation: {
+      equityCurve: curve,
+      returns: curve.map(() => 0),
+      positions: params.positions,
+      timestamps: curve.map((_, idx) => 1_700_000_000_000 + idx * 60_000),
+      netReturnPct: params.netReturnPct,
+      grossReturnPct: params.netReturnPct,
+      feeDragPct: 0,
+      fundingPnlPct: 0,
+      maxDrawdown: 0.01,
+      activeBars: 15,
+      totalTurnover: 2,
+      realizedVol: 0.01,
+      stopLossTriggers: 0,
+    },
+    epochSharpe: 1.8,
+    annualizedSharpe: 4.5,
+    tStat: 2.1,
+    epochMmc: 0.5,
+    annualizedMmc: 1.2,
+    subWinPos: 3,
+    subWindowPosRatio: 0.75,
+    maxDrawdown: 0.01,
+    returnStd: 0.005,
+    passedMaxDrawdown: true,
+    passedSubWindows: true,
+    passedTStat: true,
+    passedGate: true,
+    uniqueness: 0.8,
+    qualityScore: 2.0,
+    pureSkillWeight: 0.1,
+    stakeBackedWeight: 0.1,
+    projectedPayoutWei: '0',
+  };
+}
+
+describe('Arena Clarity Helpers (4-Market AI Pulse Radar, Narrator & Audio FX)', () => {
+  it('classifies all 4 MarketMood volatility bands cleanly', () => {
+    expect(classifyMarketMood(0.42)).toBe('Calm');
+    expect(classifyMarketMood(0.84)).toBe('Calm');
+    expect(classifyMarketMood(0.85)).toBe('Active');
+    expect(classifyMarketMood(1.24)).toBe('Active');
+    expect(classifyMarketMood(1.25)).toBe('Volatile');
+    expect(classifyMarketMood(1.74)).toBe('Volatile');
+    expect(classifyMarketMood(1.75)).toBe('Turbulent');
+    expect(classifyMarketMood(3.1)).toBe('Turbulent');
+    expect(classifyMarketMood(Number.NaN)).toBe('Calm');
+  });
+
+  it('computes 4-market consensus percentages summing to 100 and strictly excludes origin === user strategies', () => {
+    const strategies: PublicScoredStrategy[] = [
+      // HYPE: 2 UP, 1 DOWN, 0 FLAT (public) => 67% UP, 33% DOWN, 0% FLAT
+      makePublicTestStrategy({ id: 'PUB-H1', name: 'HYPE Alpha', asset: 'HYPE', origin: 'genesis', netReturnPct: 1.2 }),
+      makePublicTestStrategy({ id: 'PUB-H2', name: 'HYPE Beta', asset: 'HYPE', origin: 'symbolic', netReturnPct: 0.7, positions: [0.4] }),
+      makePublicTestStrategy({ id: 'PUB-H3', name: 'HYPE Gamma', asset: 'HYPE', origin: 'llm', netReturnPct: -0.3 }),
+      // BTC: 1 DOWN, 2 FLAT (public) => flat dominates => Waiting for setup
+      makePublicTestStrategy({ id: 'PUB-B1', name: 'BTC Short', asset: 'BTC', origin: 'genesis', netReturnPct: 0.4 }),
+      makePublicTestStrategy({ id: 'PUB-B2', name: 'BTC Flat 1', asset: 'BTC', origin: 'symbolic', netReturnPct: 0.0, positions: [0.01] }),
+      makePublicTestStrategy({ id: 'PUB-B3', name: 'BTC Flat 2', asset: 'BTC', origin: 'symbolic', netReturnPct: 0.0, positions: [0] }),
+      // ETH: 2 DOWN, 1 UP (public) => 67% DOWN
+      makePublicTestStrategy({ id: 'PUB-E1', name: 'ETH Short 1', asset: 'ETH', origin: 'genesis', netReturnPct: 0.8 }),
+      makePublicTestStrategy({ id: 'PUB-E2', name: 'ETH Short 2', asset: 'ETH', origin: 'symbolic', netReturnPct: 0.5, positions: [-0.8] }),
+      makePublicTestStrategy({ id: 'PUB-E3', name: 'ETH Long 1', asset: 'ETH', origin: 'llm', netReturnPct: -0.2 }),
+      // SOL: 0 public bots => all 0%, Waiting for setup
+      // Sealed USER strategies that MUST be 100% excluded even if anchors/positions were somehow passed
+      makePublicTestStrategy({ id: 'USR-SECRET-1', name: 'Secret HYPE Whale', asset: 'HYPE', origin: 'user', netReturnPct: 5.5, positions: [-1] }),
+      makePublicTestStrategy({ id: 'USR-SECRET-2', name: 'Secret SOL Whale', asset: 'SOL', origin: 'user', netReturnPct: 4.2, positions: [1] }),
+    ];
+
+    const liveAnchors: Record<string, LiveAnchor> = {
+      'PUB-H1': { strategyId: 'PUB-H1', asset: 'HYPE', lastClosePx: 25, livePosition: 1, positionWeight: 0.9, entryPx: 24.8, stopLossBps: 200, barsHeld: 3 },
+      'PUB-H3': { strategyId: 'PUB-H3', asset: 'HYPE', lastClosePx: 25, livePosition: -1, positionWeight: -0.8, entryPx: 25.1, stopLossBps: 200, barsHeld: 2 },
+      'PUB-B1': { strategyId: 'PUB-B1', asset: 'BTC', lastClosePx: 90_000, livePosition: -1, positionWeight: -0.7, entryPx: 90_200, stopLossBps: 200, barsHeld: 4 },
+      'PUB-E1': { strategyId: 'PUB-E1', asset: 'ETH', lastClosePx: 3_200, livePosition: -1, positionWeight: -1, entryPx: 3_220, stopLossBps: 200, barsHeld: 5 },
+      'PUB-E3': { strategyId: 'PUB-E3', asset: 'ETH', lastClosePx: 3_200, livePosition: 1, positionWeight: 0.6, entryPx: 3_190, stopLossBps: 200, barsHeld: 1 },
+      'USR-SECRET-1': { strategyId: 'USR-SECRET-1', asset: 'HYPE', lastClosePx: 25, livePosition: -1, positionWeight: -1, entryPx: 25, stopLossBps: 200, barsHeld: 1 },
+      'USR-SECRET-2': { strategyId: 'USR-SECRET-2', asset: 'SOL', lastClosePx: 180, livePosition: 1, positionWeight: 1, entryPx: 180, stopLossBps: 200, barsHeld: 1 },
+    };
+
+    const marketSnapshots: MarketSnapshotSummary[] = [
+      { asset: 'HYPE', lastPrice: 25.2, windowStartPrice: 25.0, change30mPct: 0.8, hourlyFundingRate: 0.0001, volRatio: 1.45, barTimestampMs: 1_700_000_000_000 },
+      { asset: 'BTC', lastPrice: 90_000, windowStartPrice: 90_050, change30mPct: -0.06, hourlyFundingRate: 0.0001, volRatio: 0.72, barTimestampMs: 1_700_000_000_000 },
+      { asset: 'ETH', lastPrice: 3_180, windowStartPrice: 3_200, change30mPct: -0.63, hourlyFundingRate: 0.0001, volRatio: 1.05, barTimestampMs: 1_700_000_000_000 },
+      { asset: 'SOL', lastPrice: 182, windowStartPrice: 180, change30mPct: 1.11, hourlyFundingRate: 0.0001, volRatio: 2.1, barTimestampMs: 1_700_000_000_000 },
+    ];
+
+    const pulse = computeMarketPulseSummary({
+      strategies,
+      marketSnapshots,
+      mids: {
+        HYPE: {
+          asset: 'HYPE',
+          price: 25.25,
+          openPrice: 25.0,
+          deltaPct: 1.0,
+          flash: 'up',
+          updatedAtMs: 1_700_000_010_000,
+        },
+      },
+      liveAnchors,
+    });
+
+    expect(pulse).toHaveLength(4);
+    const byAsset = Object.fromEntries(pulse.map((p) => [p.asset, p])) as Record<AssetSymbol, (typeof pulse)[number]>;
+
+    // HYPE: live mid 25.25 vs windowStartPrice 25.0 => +1.00%; 3 public bots (user excluded!)
+    expect(byAsset.HYPE.price).toBe(25.25);
+    expect(byAsset.HYPE.change30mPct).toBeCloseTo(1.0, 5);
+    expect(byAsset.HYPE.mood).toBe('Volatile');
+    expect(byAsset.HYPE.totalBots).toBe(3);
+    expect(byAsset.HYPE.upCount).toBe(2);
+    expect(byAsset.HYPE.downCount).toBe(1);
+    expect(byAsset.HYPE.flatCount).toBe(0);
+    expect(byAsset.HYPE.upPct + byAsset.HYPE.downPct + byAsset.HYPE.flatPct).toBe(100);
+    expect(byAsset.HYPE.dominantDirection).toBe('UP');
+    expect(byAsset.HYPE.consensusLabel).toBe('67% Betting UP ↑');
+
+    // BTC: Calm mood, flat dominates => Waiting for setup
+    expect(byAsset.BTC.mood).toBe('Calm');
+    expect(byAsset.BTC.totalBots).toBe(3);
+    expect(byAsset.BTC.upPct + byAsset.BTC.downPct + byAsset.BTC.flatPct).toBe(100);
+    expect(byAsset.BTC.dominantDirection).toBe('FLAT');
+    expect(byAsset.BTC.consensusLabel).toBe('Waiting for setup');
+
+    // ETH: Active mood, 2 DOWN vs 1 UP => 67% Betting DOWN ↓
+    expect(byAsset.ETH.mood).toBe('Active');
+    expect(byAsset.ETH.dominantDirection).toBe('DOWN');
+    expect(byAsset.ETH.consensusLabel).toBe('67% Betting DOWN ↓');
+
+    // SOL: Turbulent mood, 0 public bots (user bot strictly ignored!)
+    expect(byAsset.SOL.mood).toBe('Turbulent');
+    expect(byAsset.SOL.totalBots).toBe(0);
+    expect(byAsset.SOL.upPct).toBe(0);
+    expect(byAsset.SOL.downPct).toBe(0);
+    expect(byAsset.SOL.flatPct).toBe(0);
+    expect(byAsset.SOL.consensusLabel).toBe('Waiting for setup');
+  });
+
+  it('builds deterministic plain-English narration for live lead, flat market, replay mode, and excludes user strategies', () => {
+    const curveLeader = Array.from({ length: 30 }, (_, i) => 1 + (i / 29) * 0.0142);
+    const curveSecond = Array.from({ length: 30 }, (_, i) => 1 + (i / 29) * 0.0104);
+
+    const strategies: PublicScoredStrategy[] = [
+      makePublicTestStrategy({
+        id: 'USR-TOP-SECRET',
+        name: 'Private User Rocket',
+        asset: 'HYPE',
+        origin: 'user',
+        netReturnPct: 9.5,
+        equityCurve: Array.from({ length: 30 }, () => 1.095),
+      }),
+      makePublicTestStrategy({
+        id: 'PUB-1',
+        name: 'HYPE Crossover G3',
+        asset: 'HYPE',
+        origin: 'symbolic',
+        netReturnPct: 1.42,
+        equityCurve: curveLeader,
+      }),
+      makePublicTestStrategy({
+        id: 'PUB-2',
+        name: 'BTC Momentum G1',
+        asset: 'BTC',
+        origin: 'genesis',
+        netReturnPct: 1.04,
+        equityCurve: curveSecond,
+      }),
+    ];
+
+    const liveAnchors: Record<string, LiveAnchor> = {
+      'PUB-1': { strategyId: 'PUB-1', asset: 'HYPE', lastClosePx: 25, livePosition: 1, positionWeight: 1, entryPx: 24.7, stopLossBps: 200, barsHeld: 8 },
+      'PUB-2': { strategyId: 'PUB-2', asset: 'BTC', lastClosePx: 90_000, livePosition: 0, positionWeight: 0, entryPx: 0, stopLossBps: 200, barsHeld: 0 },
+      'USR-TOP-SECRET': { strategyId: 'USR-TOP-SECRET', asset: 'HYPE', lastClosePx: 25, livePosition: 1, positionWeight: 1, entryPx: 24, stopLossBps: 200, barsHeld: 5 },
+    };
+
+    const metricsById = {
+      'USR-TOP-SECRET': computeLiveAgentMetrics({ strategyId: 'USR-TOP-SECRET', baseEquity: 1.095, liveAnchor: null, midPx: 25.2 }),
+      'PUB-1': computeLiveAgentMetrics({ strategyId: 'PUB-1', baseEquity: 1.0142, liveAnchor: liveAnchors['PUB-1'], midPx: 25 }),
+      'PUB-2': computeLiveAgentMetrics({ strategyId: 'PUB-2', baseEquity: 1.0104, liveAnchor: liveAnchors['PUB-2'], midPx: 90_000 }),
+    };
+
+    const pulse = computeMarketPulseSummary({
+      strategies,
+      marketSnapshots: [
+        { asset: 'HYPE', lastPrice: 25.21, windowStartPrice: 25.0, change30mPct: 0.84, hourlyFundingRate: 0.0001, volRatio: 1.1, barTimestampMs: 1_700_000_000_000 },
+        { asset: 'BTC', lastPrice: 90_000, windowStartPrice: 90_020, change30mPct: -0.02, hourlyFundingRate: 0.0001, volRatio: 0.7, barTimestampMs: 1_700_000_000_000 },
+      ],
+      liveAnchors,
+    });
+
+    // Live active lead narration: MUST skip USR-TOP-SECRET even though it is first in liveRankedIds
+    const liveCall = buildLiveRaceNarration({
+      activeAsset: 'HYPE',
+      marketPulse: pulse,
+      strategies,
+      metricsById,
+      liveRankedIds: ['USR-TOP-SECRET', 'PUB-1', 'PUB-2'],
+      liveAnchors,
+      remainingMs: 11 * 60_000,
+    });
+    expect(liveCall).not.toContain('Private User Rocket');
+    expect(liveCall).toContain('HYPE is climbing +0.84% (30m)');
+    expect(liveCall).toContain('#1 HYPE Crossover G3 is betting UP');
+    expect(liveCall).toContain('+$142 on $10K');
+    expect(liveCall).toContain('leading #2 by +$38.00');
+    expect(liveCall).toContain('with 11m left');
+
+    // Flat market narration when BTC is flat and bots on BTC are waiting
+    const flatCall = buildLiveRaceNarration({
+      activeAsset: 'BTC',
+      marketPulse: pulse,
+      strategies,
+      metricsById,
+      liveRankedIds: ['PUB-1', 'PUB-2'],
+      liveAnchors,
+      remainingMs: 6 * 60_000,
+    });
+    expect(flatCall).toContain('BTC is trading flat');
+    expect(flatCall).toContain('Most AI bots are waiting in cash');
+    expect(flatCall).toContain('with 6m left');
+
+    // Replay minute narration: strictly public bots only
+    const replayCall = buildLiveRaceNarration({
+      activeAsset: 'HYPE',
+      marketPulse: pulse,
+      strategies,
+      metricsById,
+      liveRankedIds: ['USR-TOP-SECRET', 'PUB-1', 'PUB-2'],
+      replayMinute: 14,
+      replayTotalMinutes: 30,
+    });
+    expect(replayCall).not.toContain('Private User Rocket');
+    expect(replayCall).toContain('Replaying Minute 14 of 30');
+    expect(replayCall).toContain('#1 HYPE Crossover G3');
+  });
+
+  it('safely no-ops playArenaSound in SSR/Node environments', () => {
+    expect(() => playArenaSound('overtake', false)).not.toThrow();
+    expect(() => playArenaSound('overtake', true)).not.toThrow();
+    expect(() => playArenaSound('replayStart', true)).not.toThrow();
+    expect(() => playArenaSound('replayEnd', true)).not.toThrow();
+    expect(() => playArenaSound('tick', true)).not.toThrow();
   });
 });
