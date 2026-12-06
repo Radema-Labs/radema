@@ -1,0 +1,57 @@
+name: RADEMA CI Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radema-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: OPSEC, 182 Tests, Typecheck & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Run OPSEC & secret hygiene scan
+        run: pnpm opsec
+
+      - name: Compile & test Solidity contracts (29 Hardhat tests)
+        run: pnpm test:contracts
+
+      - name: Test quant engine & DSL v2 (68 Vitest tests)
+        run: pnpm test:engine
+
+      - name: Test web API, auth & arena UI (85 Vitest tests)
+        run: pnpm test:web
+
+      - name: Typecheck all workspaces
+        run: |
+          pnpm --filter @radema/contracts typecheck
+          pnpm --filter @radema/engine typecheck
+          pnpm --filter @radema/web typecheck
+
+      - name: Build production Next.js terminal
+        run: pnpm build
