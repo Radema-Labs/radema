@@ -2,7 +2,18 @@
 
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, ChevronRight, Crown, ShieldCheck, ShieldX, Sparkles, User } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronRight,
+  Crown,
+  Minus,
+  ShieldCheck,
+  ShieldX,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+  User,
+} from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
 import type { ArenaUnitMode } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
@@ -10,7 +21,7 @@ import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { ROW_VARIANTS } from '@/lib/motion';
 import { formatSignedPct, formatSignedUsd } from '@/lib/format';
 import { AgentSigil } from './AgentSigil';
-import { formatAgentCreator, formatMarketSide } from './TopPodium';
+import { formatAgentCreator } from './TopPodium';
 
 export interface LeaderboardTableProps {
   strategies: readonly PublicScoredStrategy[];
@@ -27,6 +38,76 @@ export interface LeaderboardTableProps {
 }
 
 type AssetFilter = 'ALL' | AssetSymbol;
+
+function getMarketSideDisplay(
+  item: PublicScoredStrategy,
+  liveMetrics?: LiveAgentMetrics,
+): {
+  direction: 'long' | 'short' | 'flat' | 'perp';
+  label: string;
+  tone: string;
+  tooltip: string;
+} {
+  const asset = item.genome.asset;
+
+  if (liveMetrics?.hasLiveAnchor) {
+    if (liveMetrics.livePosition > 0) {
+      return {
+        direction: 'long',
+        label: `LONG ${asset}`,
+        tone: 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]',
+        tooltip: 'Betting price goes UP',
+      };
+    }
+    if (liveMetrics.livePosition < 0) {
+      return {
+        direction: 'short',
+        label: `SHORT ${asset}`,
+        tone: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
+        tooltip: 'Betting price goes DOWN',
+      };
+    }
+    return {
+      direction: 'flat',
+      label: `FLAT ${asset}`,
+      tone: 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]',
+      tooltip: 'Waiting in cash',
+    };
+  }
+
+  const sig = item.simulation.lastSignal;
+  if (typeof sig === 'number') {
+    if (sig > 0.05) {
+      return {
+        direction: 'long',
+        label: `LONG ${asset}`,
+        tone: 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]',
+        tooltip: 'Betting price goes UP',
+      };
+    }
+    if (sig < -0.05) {
+      return {
+        direction: 'short',
+        label: `SHORT ${asset}`,
+        tone: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
+        tooltip: 'Betting price goes DOWN',
+      };
+    }
+    return {
+      direction: 'flat',
+      label: `FLAT ${asset}`,
+      tone: 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]',
+      tooltip: 'Waiting in cash',
+    };
+  }
+
+  return {
+    direction: 'perp',
+    label: `${asset}-PERP`,
+    tone: 'border-white/[0.1] bg-white/[0.04] text-[#C5CCD9]',
+    tooltip: `Competing on ${asset} perpetual`,
+  };
+}
 
 export function LeaderboardTable({
   strategies,
@@ -127,7 +208,7 @@ export function LeaderboardTable({
               key={item}
               type="button"
               onClick={() => setAssetFilter(item)}
-              className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] transition-colors ${
+              className={`whitespace-nowrap rounded-lg border px-2.5 py-1 font-mono text-[10px] transition-colors ${
                 assetFilter === item
                   ? 'border-[#F5A623]/40 bg-[#F5A623]/15 text-[#FFD166]'
                   : 'border-white/[0.06] bg-white/[0.02] text-[#8F98AD] hover:border-white/[0.14] hover:text-[#F5F2EB]'
@@ -155,12 +236,12 @@ export function LeaderboardTable({
           <table className="w-full min-w-[660px] border-collapse text-left">
             <thead>
               <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.1em] text-[#8F98AD] uppercase">
-                <th className="py-3 pr-2 pl-4 font-medium">Rank</th>
-                <th className="px-3 py-3 font-medium">Agent &amp; Creator</th>
-                <th className="px-3 py-3 font-medium">Market &amp; Side</th>
-                <th className="px-3 py-3 text-right font-medium">30m Live PnL</th>
-                <th className="px-3 py-3 font-medium">Status</th>
-                <th className="py-3 pr-4 pl-3 text-right font-medium">Inspect</th>
+                <th className="whitespace-nowrap py-3 pr-2 pl-4 font-medium">Rank</th>
+                <th className="whitespace-nowrap px-3 py-3 font-medium">Agent &amp; Creator</th>
+                <th className="whitespace-nowrap px-3 py-3 font-medium">Market &amp; Side</th>
+                <th className="whitespace-nowrap px-3 py-3 text-right font-medium">30m Live PnL</th>
+                <th className="whitespace-nowrap px-3 py-3 font-medium">Status</th>
+                <th className="whitespace-nowrap py-3 pr-4 pl-3 text-right font-medium">Inspect</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.045] text-xs">
@@ -170,7 +251,7 @@ export function LeaderboardTable({
                 const isHighlighted = highlightedGenomeId === item.genome.id;
                 const isUser = item.genome.origin === 'user';
                 const live = metricsById[item.genome.id];
-                const side = formatMarketSide(item, live);
+                const side = getMarketSideDisplay(item, live);
                 const creator = formatAgentCreator(item);
                 const isLeading = item.passedGate && rank <= 3;
                 const pnlPct = live ? live.liveReturnPct : item.simulation.netReturnPct;
@@ -195,7 +276,7 @@ export function LeaderboardTable({
                     }`}
                   >
                     {/* Rank */}
-                    <td className="py-3.5 pr-2 pl-4 font-mono tabular-nums">
+                    <td className="whitespace-nowrap py-3.5 pr-2 pl-4 font-mono tabular-nums">
                       <span
                         className={`inline-flex items-center gap-1 font-semibold ${
                           rank === 1 ? 'text-[#FFD166]' : 'text-[#9FA8BE]'
@@ -207,29 +288,29 @@ export function LeaderboardTable({
 
                     {/* Agent & Creator */}
                     <td className="px-3 py-3.5">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
                         <AgentSigil strategyId={item.genome.id} index={idx} size={30} />
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex min-w-0 flex-nowrap items-center gap-2">
                             <span className="max-w-[220px] truncate font-display text-[13px] font-medium text-[#F5F2EB] transition-colors group-hover:text-[#FFD166]">
                               {item.genome.name}
                             </span>
                             <span
-                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-medium ${
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[9.5px] leading-none font-medium ${
                                 isUser
                                   ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
                                   : 'border-white/[0.09] bg-white/[0.03] text-[#9FA8BE]'
                               }`}
                             >
                               {isUser ? (
-                                <User className="h-2.5 w-2.5 text-[#F5A623]" />
+                                <User className="h-2.5 w-2.5 shrink-0 text-[#F5A623]" />
                               ) : (
-                                <Sparkles className="h-2.5 w-2.5 text-[#8F98AD]" />
+                                <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#8F98AD]" />
                               )}
                               {isUser ? 'User Agent' : 'Protocol AI'}
                             </span>
                           </div>
-                          <div className="mt-0.5 font-mono text-[11px] text-[#8F98AD]">
+                          <div className="mt-0.5 truncate font-mono text-[11px] text-[#8F98AD]">
                             {creator}
                           </div>
                         </div>
@@ -237,19 +318,28 @@ export function LeaderboardTable({
                     </td>
 
                     {/* Market & Side */}
-                    <td className="px-3 py-3.5">
+                    <td className="whitespace-nowrap px-3 py-3.5">
                       <span
                         title={side.tooltip}
-                        className={`inline-flex rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold tracking-wide ${side.tone}`}
+                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10.5px] leading-none font-semibold tracking-wide ${side.tone}`}
                       >
+                        {side.direction === 'long' ? (
+                          <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                        ) : side.direction === 'short' ? (
+                          <TrendingDown className="h-2.5 w-2.5 shrink-0" />
+                        ) : side.direction === 'flat' ? (
+                          <Minus className="h-2.5 w-2.5 shrink-0" />
+                        ) : (
+                          <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#8F98AD]" />
+                        )}
                         {side.label}
                       </span>
                     </td>
 
                     {/* 30m Live PnL */}
                     <td
-                      className={`px-3 py-3.5 text-right font-mono text-[13px] font-semibold tabular-nums ${
-                        pnlPct >= 0 ? 'text-[#2EE59D]' : 'text-[#F43F5E]'
+                      className={`whitespace-nowrap px-3 py-3.5 text-right font-mono text-[13px] font-semibold tabular-nums ${
+                        pnlPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
                       }`}
                     >
                       {unitMode === 'usd'
@@ -258,30 +348,30 @@ export function LeaderboardTable({
                     </td>
 
                     {/* Status */}
-                    <td className="px-3 py-3.5">
+                    <td className="whitespace-nowrap px-3 py-3.5">
                       {isLeading ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#FFD166]">
-                          <Crown className="h-3 w-3 text-[#F5A623]" />
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#FFD166]">
+                          <Crown className="h-3 w-3 shrink-0 text-[#F5A623]" />
                           Leading
                         </span>
                       ) : item.passedGate ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#2EE59D]">
-                          <ShieldCheck className="h-3 w-3" />
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#2EE59D]">
+                          <ShieldCheck className="h-3 w-3 shrink-0" />
                           Qualifying
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#8F98AD]">
-                          <ShieldX className="h-3 w-3 text-[#FF4D6D]/80" />
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#8F98AD]">
+                          <ShieldX className="h-3 w-3 shrink-0 text-[#FF4D6D]/80" />
                           Eliminated
                         </span>
                       )}
                     </td>
 
                     {/* Inspect */}
-                    <td className="py-3.5 pr-4 pl-3 text-right">
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8F98AD] transition-colors group-hover:text-[#FFD166]">
+                    <td className="whitespace-nowrap py-3.5 pr-4 pl-3 text-right">
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[11px] text-[#8F98AD] transition-colors group-hover:text-[#FFD166]">
                         Inspect
-                        <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
                       </span>
                     </td>
                   </motion.tr>

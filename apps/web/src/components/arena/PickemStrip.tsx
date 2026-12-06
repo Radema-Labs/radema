@@ -78,15 +78,13 @@ export function PickemStrip({
   const isLockedAwaitingRollover = !window.isOpen || (mounted && lockRemainingMs <= 0);
   const countdownText = mounted ? formatShortCountdown(lockRemainingMs) : '--:--';
   const lockLabel = isLockedAwaitingRollover
-    ? 'Awaiting Rollover'
-    : window.isNextRound
-      ? `Round #${window.targetEpochId} Open · Locks in ${countdownText}`
-      : `Locks in ${countdownText}`;
+    ? 'Locked'
+    : `Locks in ${countdownText}`;
 
   const crowdLabel =
     targetCrowd.totalPicks > 0
       ? `${targetCrowd.totalPicks} ${targetCrowd.totalPicks === 1 ? 'pick' : 'picks'}`
-      : `Be first to call Round #${window.targetEpochId}`;
+      : 'Be first to pick';
 
   const activeLiveRank = activeRoundPick
     ? (publicLiveRankMap.get(activeRoundPick.strategyId) ?? activeRoundPick.liveRank)
@@ -105,18 +103,18 @@ export function PickemStrip({
     >
       {/* Left: Round Pill + Lock Countdown + Real Crowd Count */}
       <div className="flex flex-wrap items-center gap-2.5">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/40 bg-[#F5A623]/14 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-[#FFD166]">
-          <Target className="h-3 w-3 text-[#F5A623]" />
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/40 bg-[#F5A623]/14 px-2.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-wider text-[#FFD166]">
+          <Target className="h-3 w-3 shrink-0 text-[#F5A623]" />
           ROUND #{window.targetEpochId} PICK&apos;EM · ZERO GAS
         </span>
 
-        <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#050608]/80 px-2.5 py-1 font-mono text-[11px] tabular-nums text-[#D8DCE6]">
-          <Clock className="h-3 w-3 text-[#F5A623]" />
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#050608]/80 px-2.5 py-1 font-mono text-[11px] leading-none tabular-nums text-[#D8DCE6]">
+          <Clock className="h-3 w-3 shrink-0 text-[#F5A623]" />
           {lockLabel}
         </span>
 
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#8F98AD]">
-          <Users className="h-3 w-3 text-[#8F98AD]" />
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11px] leading-none text-[#8F98AD]">
+          <Users className="h-3 w-3 shrink-0 text-[#8F98AD]" />
           {crowdLabel}
         </span>
       </div>
@@ -129,7 +127,7 @@ export function PickemStrip({
             onClick={() => onInspectStrategy(activeRoundPick.strategyId)}
             className="inline-flex max-w-full items-center gap-2 rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/10 px-3 py-1 text-left transition-colors hover:border-[#F5A623]/70 hover:bg-[#F5A623]/18"
           >
-            <span className="font-mono text-[10px] font-semibold text-[#FFD166]">
+            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] leading-none font-semibold text-[#FFD166]">
               ACTIVE R#{activeRoundPick.epochId}
             </span>
             <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
@@ -137,7 +135,7 @@ export function PickemStrip({
             </span>
             {activeLiveRank !== null && (
               <span
-                className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
                   activeLiveRank === 1
                     ? 'bg-[#F5A623]/25 text-[#FFD166]'
                     : activeLiveRank <= 3
@@ -158,7 +156,7 @@ export function PickemStrip({
             className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1 text-left transition-colors hover:border-[#F5A623]/45 hover:bg-[#F5A623]/10"
           >
             <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
-            <span className="font-mono text-[10px] text-[#9FA8BE]">
+            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] leading-none text-[#9FA8BE]">
               Locked for R#{targetRoundPick.epochId}:
             </span>
             <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
@@ -177,22 +175,22 @@ export function PickemStrip({
       {/* Right: Verified Streak + Last Graded Result + 1-Click Share My Pick */}
       <div className="flex flex-wrap items-center gap-2">
         {stats.totalGraded > 0 && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[10.5px] font-semibold tabular-nums text-[#FFD166]">
-            <Flame className="h-3.5 w-3.5 text-[#F5A623]" />
+          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[10.5px] leading-none font-semibold tabular-nums text-[#FFD166]">
+            <Flame className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
             {stats.currentStreak} Streak · {stats.accuracyPct}% Top-3 · {stats.points} pts
           </span>
         )}
 
         {lastGraded && lastGraded.status === 'BULLSEYE' && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#FFD166]">
-            <Trophy className="h-3 w-3 text-[#F5A623]" />
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2.5 py-1 font-mono text-[10px] leading-none font-semibold text-[#FFD166]">
+            <Trophy className="h-3 w-3 shrink-0 text-[#F5A623]" />
             R#{lastGraded.epochId}: BULLSEYE #1
           </span>
         )}
 
         {lastGraded && lastGraded.status === 'TOP3' && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-[#10B981]/35 bg-[#10B981]/14 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#2EE59D]">
-            <CheckCircle2 className="h-3 w-3 text-[#2EE59D]" />
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#10B981]/35 bg-[#10B981]/14 px-2.5 py-1 font-mono text-[10px] leading-none font-semibold text-[#2EE59D]">
+            <CheckCircle2 className="h-3 w-3 shrink-0 text-[#2EE59D]" />
             R#{lastGraded.epochId}: TOP-3 HIT
           </span>
         )}
@@ -201,7 +199,7 @@ export function PickemStrip({
           <button
             type="button"
             onClick={onOpenForge}
-            className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-[#9FA8BE] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] leading-none text-[#9FA8BE] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
           >
             R#{lastGraded.epochId}: Missed · Beat #1 in Forge
           </button>
@@ -211,9 +209,9 @@ export function PickemStrip({
           <button
             type="button"
             onClick={() => onSharePick(shareablePick)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/75 hover:bg-[#F5A623]/24"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1.5 font-display text-xs leading-none font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/75 hover:bg-[#F5A623]/24"
           >
-            <Share2 className="h-3.5 w-3.5" />
+            <Share2 className="h-3.5 w-3.5 shrink-0" />
             Share My Pick
           </button>
         )}

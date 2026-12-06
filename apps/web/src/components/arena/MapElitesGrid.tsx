@@ -15,8 +15,8 @@ export interface MapElitesGridProps {
   embedded?: boolean;
 }
 
-const TURNOVER_LABELS = ['<0.05', '0.05–.15', '0.15–.35', '≥0.35'] as const;
-const VOL_LABELS = ['<10bp', '10–25', '25–50', '≥50bp'] as const;
+const TURNOVER_LABELS = ['<0.05', '0.05–0.15', '0.15–0.35', '≥0.35'] as const;
+const VOL_LABELS = ['<10bp', '10–25bp', '25–50bp', '≥50bp'] as const;
 
 export function MapElitesGrid({
   archive,
@@ -58,7 +58,7 @@ export function MapElitesGrid({
           </p>
         </div>
 
-        <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-[#F5F2EB]">
+        <span className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-[#F5F2EB]">
           {stats.occupied}/{stats.total} Filled
         </span>
       </div>
@@ -68,10 +68,10 @@ export function MapElitesGrid({
       ) : (
         <div className="mt-4">
           {/* Column Axis Header */}
-          <div className="mb-1.5 grid grid-cols-[48px_repeat(4,minmax(0,1fr))] gap-1.5 text-center font-mono text-[9px] tracking-wide text-[#8F98AD]">
-            <span className="text-left text-[8px] uppercase">T \ VOL</span>
+          <div className="mb-1.5 grid grid-cols-[56px_repeat(4,minmax(0,1fr))] gap-1.5 text-center font-mono text-[9px] tracking-wide text-[#8F98AD]">
+            <span className="whitespace-nowrap text-left text-[8px] uppercase">T \ VOL</span>
             {VOL_LABELS.map((label) => (
-              <span key={label}>{label}</span>
+              <span key={label} className="whitespace-nowrap">{label}</span>
             ))}
           </div>
 
@@ -80,9 +80,9 @@ export function MapElitesGrid({
             {[3, 2, 1, 0].map((tBin) => (
               <div
                 key={tBin}
-                className="grid grid-cols-[48px_repeat(4,minmax(0,1fr))] items-center gap-1.5"
+                className="grid grid-cols-[56px_repeat(4,minmax(0,1fr))] items-center gap-1.5"
               >
-                <span className="font-mono text-[9px] tabular-nums text-[#8F98AD]">
+                <span className="whitespace-nowrap font-mono text-[9px] tabular-nums text-[#8F98AD]">
                   {TURNOVER_LABELS[tBin]}
                 </span>
 
@@ -172,7 +172,7 @@ export function MapElitesGrid({
             ) : (
               <div className="flex h-[36px] items-center justify-between text-[10px] text-[#8F98AD]">
                 <span>Hover a cell to inspect niche elite</span>
-                <span className="text-[#F5A623]">BRIGHTER = HIGHER FITNESS</span>
+                <span className="shrink-0 whitespace-nowrap text-[#F5A623]">Brighter = Higher Fitness</span>
               </div>
             )}
           </div>

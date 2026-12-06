@@ -153,7 +153,7 @@ export function AgentBrainVisualizer({
           aria-hidden="true"
           viewBox="0 0 600 180"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 z-20 hidden h-full w-full md:block"
+          className="pointer-events-none absolute inset-0 z-0 hidden h-full w-full md:block"
         >
           <path
             d="M 192 64 C 200 64, 200 90, 208 90"
@@ -292,7 +292,7 @@ export function AgentBrainVisualizer({
               <circle cx="68" cy="70" r="5" fill="#0B0D12" stroke={convColor} strokeWidth="2.2" />
             </svg>
 
-            <div className="-mt-1 flex w-full items-center justify-between px-1 font-mono text-[9px] text-[#8F98AD]">
+            <div className="mx-auto -mt-1 flex w-[136px] items-center justify-between px-1 font-mono text-[9px] text-[#8F98AD]">
               <span className="text-[#FF4D6D]">-100%</span>
               <span>FLAT</span>
               <span className="text-[#2EE59D]">+100%</span>
@@ -313,7 +313,7 @@ export function AgentBrainVisualizer({
           </div>
 
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold ${
               passedGate
                 ? 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]'
                 : 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]'
@@ -425,11 +425,11 @@ export function AgentBrainVisualizer({
           <button
             type="button"
             onClick={() => onViewLiveCandles(asset, strategyId)}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 py-2 font-display text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-[#F5A623]/50 hover:bg-[#F5A623]/12 hover:text-[#FFD166]"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 py-2 font-display text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-[#F5A623]/50 hover:bg-[#F5A623]/12 hover:text-[#FFD166]"
           >
-            <CandlestickChart className="h-3.5 w-3.5 text-[#F5A623]" />
-            View Trades on Live Candles
-            <ArrowRight className="h-3.5 w-3.5" />
+            <CandlestickChart className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            View Live Candles
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
           </button>
         )}
 
@@ -446,10 +446,10 @@ export function AgentBrainVisualizer({
               })
             }
             style={{ borderColor: `${accent}66` }}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border bg-[#F5A623]/15 px-3.5 py-2 font-display text-xs font-semibold text-[#FFD166] transition-all hover:bg-[#F5A623]/25"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border bg-[#F5A623]/15 px-3.5 py-2 font-display text-xs font-semibold text-[#FFD166] transition-all hover:bg-[#F5A623]/25"
           >
             Clone &amp; Beat
-            <ArrowRight className="h-3.5 w-3.5" />
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
           </button>
         )}
       </div>

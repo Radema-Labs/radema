@@ -41,28 +41,28 @@ function formatOriginLabel(origin: HallOfFameAgentEntry['origin']): string {
 function renderRankBadge(rank: number) {
   if (rank === 1) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#FFD166]">
-        <Crown className="h-3 w-3 text-[#F5A623]" />
+      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2 py-0.5 font-mono text-[11px] leading-none font-semibold tabular-nums text-[#FFD166]">
+        <Crown className="h-3 w-3 shrink-0 text-[#F5A623]" />
         #1
       </span>
     );
   }
   if (rank === 2) {
     return (
-      <span className="inline-flex items-center rounded-full border border-white/20 bg-white/[0.08] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#F5F2EB]">
+      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-white/20 bg-white/[0.08] px-2 py-0.5 font-mono text-[11px] leading-none font-semibold tabular-nums text-[#F5F2EB]">
         #2
       </span>
     );
   }
   if (rank === 3) {
     return (
-      <span className="inline-flex items-center rounded-full border border-[#F5A623]/25 bg-[#F5A623]/[0.08] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#D99B3E]">
+      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#F5A623]/25 bg-[#F5A623]/[0.08] px-2 py-0.5 font-mono text-[11px] leading-none font-semibold tabular-nums text-[#D99B3E]">
         #3
       </span>
     );
   }
   return (
-    <span className="font-mono text-xs font-medium tabular-nums text-[#8F98AD]">
+    <span className="whitespace-nowrap font-mono text-xs font-medium tabular-nums text-[#8F98AD]">
       #{rank}
     </span>
   );
@@ -97,16 +97,16 @@ export function HallOfFamePanel({
             role="tab"
             aria-selected={view === 'agents'}
             onClick={() => setView('agents')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 font-display text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-semibold transition-colors ${
               view === 'agents'
                 ? 'border border-[#F5A623]/40 bg-[#F5A623]/18 text-[#FFD166]'
                 : 'border border-transparent text-[#8F98AD] hover:text-[#F5F2EB]'
             }`}
           >
-            <Trophy className="h-3.5 w-3.5" />
+            <Trophy className="h-3.5 w-3.5 shrink-0" />
             <span>Champion Agents</span>
             <span
-              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                 view === 'agents'
                   ? 'bg-[#F5A623]/25 text-[#FFD166]'
                   : 'bg-white/[0.06] text-[#9FA8BE]'
@@ -121,16 +121,16 @@ export function HallOfFamePanel({
             role="tab"
             aria-selected={view === 'predictors'}
             onClick={() => setView('predictors')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 font-display text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-semibold transition-colors ${
               view === 'predictors'
                 ? 'border border-[#F5A623]/40 bg-[#F5A623]/18 text-[#FFD166]'
                 : 'border border-transparent text-[#8F98AD] hover:text-[#F5F2EB]'
             }`}
           >
-            <Target className="h-3.5 w-3.5" />
+            <Target className="h-3.5 w-3.5 shrink-0" />
             <span>Top Predictors</span>
             <span
-              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                 view === 'predictors'
                   ? 'bg-[#F5A623]/25 text-[#FFD166]'
                   : 'bg-white/[0.06] text-[#9FA8BE]'
@@ -219,11 +219,11 @@ export function HallOfFamePanel({
                               {agent.name}
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C5CCD9]">
+                              <span className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-[#C5CCD9]">
                                 {agent.asset}-PERP
                               </span>
                               <span
-                                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                className={`shrink-0 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold ${
                                   agent.origin === 'user'
                                     ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
                                     : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD]'
@@ -239,8 +239,14 @@ export function HallOfFamePanel({
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#8F98AD]">
                         <span>{agent.id}</span>
-                        {agent.wallet && <span>· {agent.wallet}</span>}
-                        <span>· Latest R#{agent.latestEpochId}</span>
+                        {agent.wallet && (
+                          <>
+                            <span aria-hidden="true" className="text-white/20">·</span>
+                            <span>{agent.wallet}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="whitespace-nowrap">Latest R#{agent.latestEpochId}</span>
                       </div>
 
                       <div className="mt-3 grid grid-cols-2 gap-2">
@@ -309,10 +315,10 @@ export function HallOfFamePanel({
                               autoPreview: true,
                             })
                           }
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-3 py-2 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-3 py-2 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
                         >
                           Clone &amp; Beat
-                          <ArrowRight className="h-3.5 w-3.5" />
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
                         </button>
 
                         <button
@@ -320,9 +326,9 @@ export function HallOfFamePanel({
                           aria-label={`Share ${agent.name} flex card`}
                           title="Share Obsidian Flex Card"
                           onClick={() => onShareChampion(agent)}
-                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
                         >
-                          <Share2 className="h-3.5 w-3.5" />
+                          <Share2 className="h-3.5 w-3.5 shrink-0" />
                           <span>Share</span>
                         </button>
                       </div>
@@ -336,13 +342,13 @@ export function HallOfFamePanel({
                 <table className="w-full min-w-[760px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
-                      <th className="px-4 py-3 font-medium">Rank</th>
-                      <th className="px-4 py-3 font-medium">Agent</th>
-                      <th className="px-4 py-3 text-right font-medium">#1 Wins / Top-3 / Rounds</th>
-                      <th className="px-4 py-3 text-right font-medium">Compounded OOS</th>
-                      <th className="px-4 py-3 text-right font-medium">Best Round</th>
-                      <th className="px-4 py-3 text-right font-medium">Avg Quality</th>
-                      <th className="px-4 py-3 text-right font-medium">Actions</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-medium">Rank</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-medium">Agent</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Wins / Top-3 / Rnds</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Compounded</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Best Round</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Avg Quality</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
@@ -355,7 +361,7 @@ export function HallOfFamePanel({
                             agent.rank === 1 ? 'bg-[#F5A623]/[0.04]' : ''
                           }`}
                         >
-                          <td className="px-4 py-3.5 align-middle">
+                          <td className="whitespace-nowrap px-4 py-3.5 align-middle">
                             {renderRankBadge(agent.rank)}
                           </td>
 
@@ -370,11 +376,11 @@ export function HallOfFamePanel({
                                   <span className="truncate font-display text-sm font-semibold text-[#F5F2EB]">
                                     {agent.name}
                                   </span>
-                                  <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C5CCD9]">
+                                  <span className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-[#C5CCD9]">
                                     {agent.asset}-PERP
                                   </span>
                                   <span
-                                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                    className={`shrink-0 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold ${
                                       agent.origin === 'user'
                                         ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
                                         : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD]'
@@ -383,16 +389,22 @@ export function HallOfFamePanel({
                                     {formatOriginLabel(agent.origin)}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-[#8F98AD]">
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#8F98AD]">
                                   <span>{agent.id}</span>
-                                  {agent.wallet && <span>· {agent.wallet}</span>}
-                                  <span>· Latest R#{agent.latestEpochId}</span>
+                                  {agent.wallet && (
+                                    <>
+                                      <span aria-hidden="true" className="text-white/20">·</span>
+                                      <span>{agent.wallet}</span>
+                                    </>
+                                  )}
+                                  <span aria-hidden="true" className="text-white/20">·</span>
+                                  <span className="whitespace-nowrap">Latest R#{agent.latestEpochId}</span>
                                 </div>
                               </div>
                             </div>
                           </td>
 
-                          <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
                             <span className="font-semibold text-[#FFD166]">{agent.wins}</span>
                             <span className="text-[#647089]"> / </span>
                             <span className="text-[#F5F2EB]">{agent.podiums}</span>
@@ -401,7 +413,7 @@ export function HallOfFamePanel({
                           </td>
 
                           <td
-                            className={`px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums ${
+                            className={`whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums ${
                               agent.cumulativeReturnPct >= 0
                                 ? 'text-[#2EE59D]'
                                 : 'text-[#FF4D6D]'
@@ -411,18 +423,18 @@ export function HallOfFamePanel({
                           </td>
 
                           <td
-                            className={`px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums ${
+                            className={`whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums ${
                               agent.bestRoundPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
                             }`}
                           >
                             {formatSignedPct(agent.bestRoundPct, 2)}
                           </td>
 
-                          <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
                             {agent.avgQualityScore.toFixed(2)}
                           </td>
 
-                          <td className="px-4 py-3.5 text-right align-middle">
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle">
                             <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
@@ -437,10 +449,10 @@ export function HallOfFamePanel({
                                     autoPreview: true,
                                   })
                                 }
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22 disabled:opacity-40"
                               >
                                 Clone &amp; Beat
-                                <ArrowRight className="h-3 w-3" />
+                                <ArrowRight className="h-3 w-3 shrink-0" />
                               </button>
 
                               <button
@@ -509,11 +521,11 @@ export function HallOfFamePanel({
                         <span className="truncate font-mono text-xs font-semibold text-[#F5F2EB]">
                           {predictor.displayName}
                         </span>
-                        <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#8F98AD] uppercase">
+                        <span className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#8F98AD] uppercase">
                           {predictor.identityKind === 'wallet' ? 'Wallet' : 'Spectator'}
                         </span>
                         {predictor.isYou && (
-                          <span className="rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#FFD166]">
+                          <span className="shrink-0 whitespace-nowrap rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] leading-none font-bold tracking-wider text-[#FFD166]">
                             YOU
                           </span>
                         )}
@@ -573,12 +585,12 @@ export function HallOfFamePanel({
                 <table className="w-full min-w-[640px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-white/[0.07] font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
-                      <th className="px-4 py-3 font-medium">Rank</th>
-                      <th className="px-4 py-3 font-medium">Predictor</th>
-                      <th className="px-4 py-3 text-right font-medium">Points</th>
-                      <th className="px-4 py-3 text-right font-medium">Current / Best Streak</th>
-                      <th className="px-4 py-3 text-right font-medium">Bullseyes (#1)</th>
-                      <th className="px-4 py-3 text-right font-medium">Top-3 Accuracy</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-medium">Rank</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-medium">Predictor</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Points</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Streak</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Bullseyes</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Top-3 Acc</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
@@ -593,7 +605,7 @@ export function HallOfFamePanel({
                               : ''
                         }`}
                       >
-                        <td className="px-4 py-3.5 align-middle">
+                        <td className="whitespace-nowrap px-4 py-3.5 align-middle">
                           {renderRankBadge(predictor.rank)}
                         </td>
 
@@ -602,25 +614,25 @@ export function HallOfFamePanel({
                             <span className="font-mono text-xs font-semibold text-[#F5F2EB]">
                               {predictor.displayName}
                             </span>
-                            <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#8F98AD] uppercase">
+                            <span className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#8F98AD] uppercase">
                               {predictor.identityKind === 'wallet' ? 'Wallet' : 'Spectator'}
                             </span>
                             {predictor.isYou && (
-                              <span className="rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#FFD166]">
+                              <span className="shrink-0 whitespace-nowrap rounded-full border border-[#F5A623]/55 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] leading-none font-bold tracking-wider text-[#FFD166]">
                                 YOU
                               </span>
                             )}
                           </div>
                         </td>
 
-                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums text-[#FFD166]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs font-semibold tabular-nums text-[#FFD166]">
                           {predictor.points} pts
                         </td>
 
-                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
                           <span className="inline-flex items-center justify-end gap-1">
                             {predictor.currentStreak > 0 && (
-                              <Flame className="h-3.5 w-3.5 text-[#F5A623]" />
+                              <Flame className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
                             )}
                             <span className="font-semibold text-[#F5F2EB]">
                               {predictor.currentStreak}
@@ -630,11 +642,11 @@ export function HallOfFamePanel({
                           </span>
                         </td>
 
-                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums text-[#F5F2EB]">
                           {predictor.bullseyeHits}
                         </td>
 
-                        <td className="px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-mono text-xs tabular-nums">
                           <span
                             className={`font-semibold ${
                               predictor.accuracyPct >= 50 ? 'text-[#2EE59D]' : 'text-[#F5F2EB]'

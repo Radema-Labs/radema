@@ -42,7 +42,7 @@ interface PositionedNode {
 const NODE_COL_W = 168;
 const NODE_ROW_H = 54;
 const PAD_X = 68;
-const PAD_Y = 34;
+const PAD_Y = 44;
 
 export function PhyloTreePanel({
   nodes,
@@ -166,17 +166,17 @@ export function PhyloTreePanel({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[10px]">
-          <span className="inline-flex items-center gap-1.5 text-[#FFD166]">
-            <span className="h-2 w-2 rounded-full bg-[#F5A623]" />
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[10px]">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#FFD166]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#F5A623]" />
             ELITE
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[#2EE59D]">
-            <span className="h-2 w-2 rounded-full bg-[#2EE59D]" />
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#2EE59D]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#2EE59D]" />
             SURVIVED ({survivorCount})
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[#FF4D6D]">
-            <span className="h-2 w-2 rounded-full bg-[#FF4D6D]/80" />
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#FF4D6D]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF4D6D]/80" />
             CULLED ({Math.max(0, nodes.length - survivorCount)})
           </span>
         </div>
@@ -215,15 +215,16 @@ export function PhyloTreePanel({
                     <line
                       x1={x}
                       x2={x}
-                      y1={16}
+                      y1={26}
                       y2={layout.svgHeight - 12}
                       stroke="rgba(245, 242, 235, 0.04)"
                       strokeDasharray="2 4"
                     />
                     <text
                       x={x}
-                      y={16}
+                      y={18}
                       textAnchor="middle"
+                      dominantBaseline="central"
                       className="fill-[#8F98AD] font-mono text-[9px] tracking-[0.14em]"
                     >
                       {gen === 0 ? 'GENESIS · G0' : `GEN ${gen}`}
@@ -531,17 +532,17 @@ export function GenomeInspectorDrawer({
                   <button
                     type="button"
                     onClick={() => handleCopy(inspected.dsl, 'dsl')}
-                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#8F98AD] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#8F98AD] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
                   >
                     {copiedField === 'dsl' ? (
                       <>
                         <Check className="h-3 w-3 text-[#2EE59D]" />
-                        COPIED
+                        Copied
                       </>
                     ) : (
                       <>
                         <Copy className="h-3 w-3" />
-                        COPY DSL
+                        Copy DSL
                       </>
                     )}
                   </button>
@@ -712,17 +713,17 @@ export function GenomeInspectorDrawer({
                   <button
                     type="button"
                     onClick={() => handleCopy(inspected.commitmentHash ?? inspected.id, 'hash')}
-                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#8F98AD] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#8F98AD] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
                   >
                     {copiedField === 'hash' ? (
                       <>
                         <Check className="h-3 w-3 text-[#2EE59D]" />
-                        COPIED
+                        Copied
                       </>
                     ) : (
                       <>
                         <Copy className="h-3 w-3" />
-                        COPY
+                        Copy
                       </>
                     )}
                   </button>
