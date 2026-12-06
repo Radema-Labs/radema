@@ -83,10 +83,10 @@ interface CompileApiResponse {
 }
 
 const ROBUSTNESS_CHECK_LABELS: Record<RobustnessCheckId, string> = {
-  lookback_down: '-15% Params',
-  lookback_up: '+15% Params',
-  fee_stress_1_5x: '1.5× Fees',
-  delay_plus_1: '+1 Bar Lag',
+  lookback_down: '-15% Win',
+  lookback_up: '+15% Win',
+  fee_stress_1_5x: '1.5× Fee',
+  delay_plus_1: '+1 Lag',
 };
 
 interface CommitReceiptState {
@@ -288,7 +288,7 @@ const REFERENCE_CHIPS: readonly ReferenceChip[] = [
 
 const CHART_W = 540;
 const CHART_H = 216;
-const PAD_L = 48;
+const PAD_L = 56;
 const PAD_R = 18;
 const PAD_T = 16;
 const PAD_B = 26;
@@ -542,8 +542,9 @@ function DiagnosticEquitySvg({
               />
               <text
                 x={PAD_L - 8}
-                y={y + 3.5}
+                y={y}
                 textAnchor="end"
+                dominantBaseline="central"
                 className="fill-[#8F98AD] font-mono text-[9.5px] tabular-nums"
               >
                 {formatSignedPct(tick, 2)}
@@ -1659,17 +1660,17 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                     key={genome.id}
                     type="button"
                     onClick={() => handleLoadPreset(genome.id)}
-                    className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]/70 ${
+                    className={`group flex h-full flex-col items-start rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]/70 ${
                       selected
                         ? 'border-[#F5A623]/50 bg-[#F5A623]/12 shadow-[inset_0_1px_0_rgba(255,209,102,0.2)]'
                         : 'border-white/[0.07] bg-[#050608]/70 hover:border-[#F5A623]/30 hover:bg-white/[0.03]'
                     }`}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
-                      <span className="font-display text-xs font-semibold text-[#F5F2EB]">
+                      <span className="min-w-0 truncate font-display text-xs font-semibold text-[#F5F2EB]">
                         {copy.title}
                       </span>
-                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#FFD166]">
+                      <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#FFD166]">
                         {genome.asset}
                       </span>
                     </div>
@@ -1966,7 +1967,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                         setStopLossBps(bps);
                         setStopLossPctInput(formatPctInputFromBps(bps));
                       }}
-                      className="w-20 rounded-lg border border-white/[0.08] bg-[#0B0D12] py-1 pr-5 pl-2 text-right font-mono text-xs tabular-nums text-[#F5F2EB] focus:border-[#F5A623]/50 focus:outline-none"
+                      className="no-spinner w-20 rounded-lg border border-white/[0.08] bg-[#0B0D12] py-1 pr-5 pl-2 text-right font-mono text-xs tabular-nums text-[#F5F2EB] focus:border-[#F5A623]/50 focus:outline-none"
                     />
                     <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[10px] text-[#8F98AD]">
                       %
@@ -2025,7 +2026,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                         setCooldownBars(clampedMins);
                         setCooldownMinInput(String(clampedMins));
                       }}
-                      className="w-20 rounded-lg border border-white/[0.08] bg-[#0B0D12] py-1 pr-7 pl-2 text-right font-mono text-xs tabular-nums text-[#F5F2EB] focus:border-[#F5A623]/50 focus:outline-none"
+                      className="no-spinner w-20 rounded-lg border border-white/[0.08] bg-[#0B0D12] py-1 pr-7 pl-2 text-right font-mono text-xs tabular-nums text-[#F5F2EB] focus:border-[#F5A623]/50 focus:outline-none"
                     />
                     <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-[10px] text-[#8F98AD]">
                       m
@@ -2043,15 +2044,15 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 type="button"
                 disabled={!liveParse.valid || isPreviewing || isCompiling}
                 onClick={() => void handleRunPreview()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 font-display text-xs font-semibold text-[#F5F2EB] transition-all hover:border-[#F5A623]/45 hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 font-display text-xs font-semibold text-[#F5F2EB] transition-all hover:border-[#F5A623]/45 hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.08] font-mono text-[10px] text-[#FFD166]">
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.08] font-mono text-[10px] text-[#FFD166]">
                   2
                 </span>
                 {isPreviewing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F5A623]" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#F5A623]" />
                 ) : (
-                  <Play className="h-3.5 w-3.5 text-[#F5A623]" />
+                  <Play className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
                 )}
                 Run 6h Test
               </button>
@@ -2060,19 +2061,19 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 type="button"
                 disabled={!vaultConfigured || !liveParse.valid || isCommitting}
                 onClick={() => void handleCommitToNextEpoch()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-3 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-3 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
               >
-                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/15 font-mono text-[10px]">
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/15 font-mono text-[10px]">
                   3
                 </span>
                 {isCommitting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 ) : (
-                  <Lock className="h-3.5 w-3.5" />
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
                 )}
                 {wrongChain
-                  ? `Switch & Commit to Round #${nextEpochId}`
-                  : `Commit to Round #${nextEpochId}`}
+                  ? 'Switch & Commit'
+                  : `Commit Round #${nextEpochId}`}
               </button>
             </div>
 
@@ -2228,8 +2229,8 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 Simulated on live Hyperliquid {asset} 1m prices with fees &amp; funding.
               </p>
             </div>
-            <span className="inline-flex items-center rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166]">
-              6H DIAGNOSTIC PREVIEW · NON-SCORING
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166]">
+              6H PREVIEW · NON-SCORING
             </span>
           </div>
 
@@ -2400,56 +2401,58 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                   );
 
                   return (
-                    <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
+                    <div className="flex flex-col rounded-xl border border-white/[0.07] bg-[#050608]/75 p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-[#C5CCD9]">
                           12×30m Rolling Rounds
                         </span>
-                        <span className="font-mono text-[10.5px] font-semibold tabular-nums text-[#F5F2EB]">
+                        <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-semibold tabular-nums text-[#F5F2EB]">
                           {rr.positiveRounds} / {rr.totalRounds} Positive
                         </span>
                       </div>
 
-                      <div className="mt-2.5 flex h-10 items-end gap-1">
-                        {rr.rounds.map((round) => {
-                          const heightPct = Math.max(
-                            18,
-                            Math.min(100, Math.round((Math.abs(round.netReturnPct) / maxAbsRound) * 100)),
-                          );
-                          return (
-                            <div
-                              key={round.index}
-                              title={`Round ${round.index + 1}: ${formatSignedPct(round.netReturnPct, 2)}`}
-                              className="flex h-full flex-1 items-end"
-                            >
+                      <div className="mt-auto pt-2.5">
+                        <div className="flex h-10 items-end gap-1">
+                          {rr.rounds.map((round) => {
+                            const heightPct = Math.max(
+                              18,
+                              Math.min(100, Math.round((Math.abs(round.netReturnPct) / maxAbsRound) * 100)),
+                            );
+                            return (
                               <div
-                                style={{ height: `${heightPct}%` }}
-                                className={`w-full rounded-sm transition-opacity hover:opacity-100 ${
-                                  round.passedPositive
-                                    ? 'bg-[#2EE59D]/85'
-                                    : 'bg-[#FF4D6D]/80'
-                                }`}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
+                                key={round.index}
+                                title={`Round ${round.index + 1}: ${formatSignedPct(round.netReturnPct, 2)}`}
+                                className="flex h-full flex-1 items-end"
+                              >
+                                <div
+                                  style={{ height: `${heightPct}%` }}
+                                  className={`w-full rounded-sm transition-opacity hover:opacity-100 ${
+                                    round.passedPositive
+                                      ? 'bg-[#2EE59D]/85'
+                                      : 'bg-[#FF4D6D]/80'
+                                  }`}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
 
-                      <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8F98AD]">
-                        <span>
-                          Win Rate:{' '}
-                          <strong
-                            className={
-                              rr.winRatePct >= 50 ? 'text-[#2EE59D]' : 'text-[#FFD166]'
-                            }
-                          >
-                            {rr.winRatePct.toFixed(0)}%
-                          </strong>
-                        </span>
-                        <span>
-                          {formatSignedPct(rr.worstRoundPct, 2)} /{' '}
-                          {formatSignedPct(rr.bestRoundPct, 2)}
-                        </span>
+                        <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                          <span>
+                            Win Rate:{' '}
+                            <strong
+                              className={
+                                rr.winRatePct >= 50 ? 'text-[#2EE59D]' : 'text-[#FFD166]'
+                              }
+                            >
+                              {rr.winRatePct.toFixed(0)}%
+                            </strong>
+                          </span>
+                          <span>
+                            {formatSignedPct(rr.worstRoundPct, 2)} /{' '}
+                            {formatSignedPct(rr.bestRoundPct, 2)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );
@@ -2529,9 +2532,9 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                           Overfit Stress
                         </span>
                         <span
-                          className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums ${gradeTone}`}
+                          className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums ${gradeTone}`}
                         >
-                          {rob.grade} · {rob.passedCount}/{rob.totalChecks} Passed
+                          {rob.grade} {rob.passedCount}/{rob.totalChecks}
                         </span>
                       </div>
 
@@ -2545,7 +2548,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                                 : 'border-[#FF4D6D]/25 bg-[#FF4D6D]/[0.07] text-[#C5CCD9]'
                             }`}
                           >
-                            <span className="inline-flex items-center gap-1 truncate">
+                            <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
                               {check.passed ? (
                                 <CheckCircle2 className="h-2.5 w-2.5 shrink-0 text-[#2EE59D]" />
                               ) : (
@@ -2556,9 +2559,9 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                               </span>
                             </span>
                             <span
-                              className={
+                              className={`shrink-0 whitespace-nowrap ${
                                 check.passed ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
-                              }
+                              }`}
                             >
                               {formatSignedPct(check.netReturnPct, 1)}
                             </span>

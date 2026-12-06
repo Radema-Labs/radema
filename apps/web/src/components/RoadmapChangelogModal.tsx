@@ -249,8 +249,8 @@ export function RoadmapChangelogModal({
             className="radema-glass relative z-10 flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] shadow-[0_32px_96px_-20px_rgba(0,0,0,0.95)]"
           >
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] px-6 py-5">
-              <div>
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 border-b border-white/[0.07] px-5 py-4 sm:flex-nowrap sm:items-center sm:px-6 sm:py-5">
+              <div className="min-w-0 flex-1">
                 <span className="font-mono text-[10px] tracking-[0.16em] text-[#FFD166] uppercase">
                   OPEN PROTOCOL TRAJECTORY
                 </span>
@@ -259,42 +259,42 @@ export function RoadmapChangelogModal({
                 </h2>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#07090D] p-1">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Roadmap and Changelog"
+                className="order-2 shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-[#8F98AD] transition-colors hover:border-white/20 hover:text-[#F5F2EB] sm:order-3"
+              >
+                <X className="h-4 w-4" />
+              </button>
+
+              <div className="order-3 flex w-full items-center sm:order-2 sm:w-auto">
+                <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#07090D] p-1">
                   <button
                     type="button"
                     onClick={() => setTab('roadmap')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors ${
                       tab === 'roadmap'
-                        ? 'bg-[#F5A623]/18 text-[#FFD166] border border-[#F5A623]/35'
-                        : 'text-[#8F98AD] hover:text-[#F5F2EB] border border-transparent'
+                        ? 'border border-[#F5A623]/35 bg-[#F5A623]/18 text-[#FFD166]'
+                        : 'border border-transparent text-[#8F98AD] hover:text-[#F5F2EB]'
                     }`}
                   >
-                    <Compass className="h-3.5 w-3.5" />
+                    <Compass className="h-3.5 w-3.5 shrink-0" />
                     Roadmap
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab('changelog')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors ${
                       tab === 'changelog'
-                        ? 'bg-[#F5A623]/18 text-[#FFD166] border border-[#F5A623]/35'
-                        : 'text-[#8F98AD] hover:text-[#F5F2EB] border border-transparent'
+                        ? 'border border-[#F5A623]/35 bg-[#F5A623]/18 text-[#FFD166]'
+                        : 'border border-transparent text-[#8F98AD] hover:text-[#F5F2EB]'
                     }`}
                   >
-                    <GitCommitHorizontal className="h-3.5 w-3.5" />
+                    <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0" />
                     Changelog
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close Roadmap and Changelog"
-                  className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-[#8F98AD] transition-colors hover:border-white/20 hover:text-[#F5F2EB]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </div>
             </div>
 
@@ -307,17 +307,17 @@ export function RoadmapChangelogModal({
                       key={phase.phase}
                       className="rounded-xl border border-white/[0.08] bg-[#0B0D12]/90 p-5 shadow-[inset_0_1px_0_rgba(245,242,235,0.05)]"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-[#8F98AD]">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <span className="shrink-0 whitespace-nowrap pt-0.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#8F98AD]">
                             {phase.phase}
                           </span>
-                          <h3 className="font-display text-sm font-semibold text-[#F5F2EB]">
+                          <h3 className="font-display text-sm font-semibold leading-snug text-[#F5F2EB]">
                             {phase.title}
                           </h3>
                         </div>
                         <span
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${statusBadgeClasses(
+                          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${statusBadgeClasses(
                             phase.status,
                           )}`}
                         >
@@ -362,16 +362,16 @@ export function RoadmapChangelogModal({
                       key={entry.version}
                       className="rounded-xl border border-white/[0.08] bg-[#0B0D12]/90 p-5 shadow-[inset_0_1px_0_rgba(245,242,235,0.05)]"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="rounded-md border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FFD166]">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <span className="shrink-0 whitespace-nowrap rounded-md border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FFD166]">
                             {entry.version}
                           </span>
-                          <h3 className="font-display text-sm font-semibold text-[#F5F2EB]">
+                          <h3 className="font-display text-sm font-semibold leading-snug text-[#F5F2EB]">
                             {entry.title}
                           </h3>
                         </div>
-                        <span className="font-mono text-[10px] tracking-[0.14em] text-[#8F98AD] uppercase">
+                        <span className="shrink-0 whitespace-nowrap font-mono text-[10px] tracking-[0.14em] text-[#8F98AD] uppercase">
                           {entry.tag}
                         </span>
                       </div>
@@ -406,7 +406,7 @@ export function RoadmapChangelogModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 font-display text-xs font-medium text-[#F5F2EB] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
+                className="whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 font-display text-xs font-medium text-[#F5F2EB] transition-colors hover:border-[#F5A623]/40 hover:text-[#FFD166]"
               >
                 Close
               </button>

@@ -1060,40 +1060,43 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
           </div>
         ) : (
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+            <div className="flex h-full flex-col rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
               <div className="text-[11px] text-[#8F98AD]">Vault HYPE Balance</div>
-              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
+              <div className="mt-1 whitespace-nowrap font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
                 {vaultConfigured ? `${formatHypeWei(vault?.vaultBalanceWei, 3)} HYPE` : '—'}
               </div>
-              <div className="mt-0.5 text-[11px] text-[#8F98AD]">
-                Unclaimed: {vaultConfigured ? `${formatHypeWei(vault?.totalUnclaimedAllocatedWei, 3)} HYPE` : '—'}
+              <div className="mt-auto pt-1 text-[11px] text-[#8F98AD]">
+                Unclaimed:{' '}
+                <span className="whitespace-nowrap tabular-nums">
+                  {vaultConfigured ? `${formatHypeWei(vault?.totalUnclaimedAllocatedWei, 3)} HYPE` : '—'}
+                </span>
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#F5A623]/25 bg-[#F5A623]/[0.06] px-4 py-3.5">
+            <div className="flex h-full flex-col rounded-xl border border-[#F5A623]/25 bg-[#F5A623]/[0.06] px-4 py-3.5">
               <div className="text-[11px] text-[#FFD166]">Next Round Pool (10%)</div>
-              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
+              <div className="mt-1 whitespace-nowrap font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
                 {vaultConfigured ? `${formatHypeWei(ewmrReleasableWei.toString(), 3)} HYPE` : '—'}
               </div>
-              <div className="mt-0.5 text-[11px] text-[#9FA8BE]">
-                10% released per 30m round · 15% on-chain cap
+              <div className="mt-auto pt-1 text-[11px] text-[#9FA8BE]">
+                10% / round · 15% max cap
               </div>
             </div>
 
-            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+            <div className="flex h-full flex-col rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
               <div className="text-[11px] text-[#8F98AD]">Pending Montra Fees</div>
-              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#2EE59D]">
+              <div className="mt-1 whitespace-nowrap font-mono text-lg font-semibold tabular-nums text-[#2EE59D]">
                 {vaultConfigured ? `${formatHypeWei(vault?.pendingMontraFeesWei, 4)} HYPE` : '—'}
               </div>
-              <div className="mt-0.5 text-[11px] text-[#8F98AD]">Ready to stream into vault</div>
+              <div className="mt-auto pt-1 text-[11px] text-[#8F98AD]">Ready to stream into vault</div>
             </div>
 
-            <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+            <div className="flex h-full flex-col rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
               <div className="text-[11px] text-[#8F98AD]">Total Staked $RDMA</div>
-              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
+              <div className="mt-1 whitespace-nowrap font-mono text-lg font-semibold tabular-nums text-[#F5F2EB]">
                 {vaultConfigured ? `${formatTokenAmount(totalStakedWei.toString())} $RDMA` : '—'}
               </div>
-              <div className="mt-0.5 text-[11px] text-[#8F98AD]">Zero lockup · Unstake anytime</div>
+              <div className="mt-auto pt-1 text-[11px] text-[#8F98AD]">Zero lockup · Unstake anytime</div>
             </div>
           </div>
         )}
@@ -1104,7 +1107,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
         variants={PANEL_VARIANTS}
         className="radema-glass relative overflow-hidden rounded-2xl border border-[#2EE59D]/25 bg-gradient-to-br from-[#0B1015]/95 via-[#070A0F]/95 to-[#0D0B07]/95 p-5 sm:p-6 shadow-[0_24px_60px_-28px_rgba(46,229,157,0.35)]"
       >
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/35 bg-[#2EE59D]/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#2EE59D] uppercase">
@@ -1112,7 +1115,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 Autonomous Passive HYPE Stream
               </span>
               {isPassiveStreamActive && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-[#FFD166]">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-[#FFD166]">
                   <Clock className="h-3 w-3 text-[#F5A623]" />
                   {streamDurationHours}h Stream · {formatCountdown(streamRemainingMs)} left
                 </span>
@@ -1127,16 +1130,16 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             </p>
           </div>
 
-          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center lg:shrink-0">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center xl:shrink-0">
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl border border-[#2EE59D]/25 bg-[#050608]/85 px-4 py-3">
                 <div className="text-[10.5px] text-[#8F98AD]">Claimable Passive HYPE</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#2EE59D]">
+                <div className="mt-1 whitespace-nowrap font-mono text-lg font-semibold tabular-nums text-[#2EE59D]">
                   {mounted && isConnected && vaultConfigured
                     ? `${formatHypeWei(liveEarnedPassiveWei.toString(), 6)} HYPE`
                     : '—'}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                <div className="mt-0.5 whitespace-nowrap font-mono text-[10px] tabular-nums text-[#8F98AD]">
                   {mounted && isConnected && vaultConfigured && userPassivePerHourWei > 0n
                     ? `+${formatHypeWei(userPassivePerHourWei.toString(), 4)} HYPE/hr`
                     : 'Zero lockup · O(1) gas'}
@@ -1147,12 +1150,12 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 <div className="text-[10.5px] text-[#8F98AD]">
                   Active {streamDurationHours}h Stream Rate
                 </div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
+                <div className="mt-1 whitespace-nowrap font-mono text-lg font-semibold tabular-nums text-[#FFD166]">
                   {vaultConfigured
                     ? `${formatHypeWei(globalPassivePerHourWei.toString(), 4)} HYPE/hr`
                     : '—'}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                <div className="mt-0.5 whitespace-nowrap font-mono text-[10px] tabular-nums text-[#8F98AD]">
                   Pool: {vaultConfigured ? `${formatHypeWei(passivePoolReservedWei.toString(), 3)} HYPE` : '—'}
                 </div>
               </div>
@@ -1168,12 +1171,12 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 (!wrongChain && liveEarnedPassiveWei === 0n)
               }
               onClick={() => void handleClaimPassive()}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2EE59D]/55 bg-gradient-to-b from-[#2EE59D] to-[#19B97A] px-5 py-3.5 font-display text-xs font-semibold tracking-wide text-[#050608] shadow-[0_12px_28px_-12px_rgba(46,229,157,0.75)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+              className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#2EE59D]/55 bg-gradient-to-b from-[#2EE59D] to-[#19B97A] px-5 py-3.5 font-display text-xs font-semibold tracking-wide text-[#050608] shadow-[0_12px_28px_-12px_rgba(46,229,157,0.75)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
             >
               {isClaimingPassive ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
               ) : (
-                <Zap className="h-4 w-4" />
+                <Zap className="h-4 w-4 shrink-0" />
               )}
               {wrongChain ? `Switch to ${activeChain.name}` : 'Claim Passive HYPE'}
             </button>
@@ -1381,15 +1384,15 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             </p>
 
             {/* Live AI Signal Unlock Progress */}
-            <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-xs">
               <span className="text-[#8F98AD]">Live AI Signal Weights Unlock</span>
               {isUnlocked ? (
-                <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#2EE59D]">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono font-semibold text-[#2EE59D]">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   Unlocked (≥ 10,000 $RDMA)
                 </span>
               ) : (
-                <span className="font-mono tabular-nums text-[#FFD166]">
+                <span className="whitespace-nowrap font-mono tabular-nums text-[#FFD166]">
                   {formatTokenAmount(userStakedWei.toString(), 0)} / {UNLOCK_THRESHOLD_RDMA.toLocaleString()} $RDMA ({unlockProgressPct}%)
                 </span>
               )}
@@ -1426,7 +1429,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-[#F5A623]/25 bg-[#050608]/80 p-4">
                 <div className="text-xs text-[#8F98AD]">Est. Next Jackpot</div>
-                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#FFD166]">
+                <div className="mt-1 whitespace-nowrap font-mono text-xl font-semibold tabular-nums text-[#FFD166]">
                   {vaultConfigured ? `${formatHypeWei(jackpotEstimateWei.toString(), 4)} HYPE` : '—'}
                 </div>
                 <div className="mt-1 text-[11px] text-[#8F98AD]">
@@ -1522,7 +1525,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#050608]/75">
-                  <table className="w-full text-left font-mono text-xs">
+                  <table className="w-full min-w-[520px] text-left font-mono text-xs">
                     <thead>
                       <tr className="border-b border-white/[0.06] text-[10px] tracking-[0.08em] text-[#8F98AD] uppercase">
                         <th className="px-3.5 py-2.5">Round</th>
@@ -1576,38 +1579,38 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                             </td>
                             <td className="px-3.5 py-3 text-right">
                               {row.claimedOnChain ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[#2EE59D]/25 bg-[#2EE59D]/10 px-2.5 py-1 text-[10px] text-[#2EE59D]">
-                                  <CheckCircle2 className="h-3 w-3" />
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#2EE59D]/25 bg-[#2EE59D]/10 px-2.5 py-1 text-[10px] text-[#2EE59D]">
+                                  <CheckCircle2 className="h-3 w-3 shrink-0" />
                                   Claimed
                                 </span>
                               ) : row.claimStatusUnknown ? (
                                 <button
                                   type="button"
                                   onClick={() => void claimableQuery.refetch()}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/10 px-2.5 py-1 text-[10px] font-medium text-[#FFD166] transition-colors hover:bg-[#F5A623]/20"
+                                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/10 px-2.5 py-1 text-[10px] font-medium text-[#FFD166] transition-colors hover:bg-[#F5A623]/20"
                                 >
-                                  <AlertTriangle className="h-3 w-3" />
+                                  <AlertTriangle className="h-3 w-3 shrink-0" />
                                   Status Unverified · Retry
-                                  <RefreshCw className="h-2.5 w-2.5" />
+                                  <RefreshCw className="h-2.5 w-2.5 shrink-0" />
                                 </button>
                               ) : row.vetoedOnChain ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[#FF4D6D]/40 bg-[#FF4D6D]/12 px-2.5 py-1 text-[10px] font-medium text-[#FF4D6D]">
-                                  <AlertTriangle className="h-3 w-3" />
-                                  Vetoed · Returned to Reserve
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FF4D6D]/40 bg-[#FF4D6D]/12 px-2.5 py-1 text-[10px] font-medium text-[#FF4D6D]">
+                                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                                  Vetoed · Returned
                                 </span>
                               ) : inChallengeWindow ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/12 px-2.5 py-1 text-[10px] font-medium tabular-nums text-[#FFD166]">
-                                  <Clock className="h-3 w-3 text-[#F5A623]" />
-                                  Challenge Window · Claimable in {challengeMinsLeft}m
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/12 px-2.5 py-1 text-[10px] font-medium tabular-nums text-[#FFD166]">
+                                  <Clock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                                  Claimable in {challengeMinsLeft}m
                                 </span>
                               ) : (
                                 <button
                                   type="button"
                                   disabled={!mounted || !vaultConfigured || claimingEpochId !== null}
                                   onClick={() => void handleClaimSingle(row)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1 text-[11px] font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/25 disabled:opacity-45"
+                                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/45 bg-[#F5A623]/15 px-3 py-1 text-[11px] font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/25 disabled:opacity-45"
                                 >
-                                  {isRowClaiming && <Loader2 className="h-3 w-3 animate-spin" />}
+                                  {isRowClaiming && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
                                   Claim HYPE
                                 </button>
                               )}

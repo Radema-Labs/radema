@@ -188,7 +188,7 @@ export function ShareFlexModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close share dialog"
-                className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-[#8F98AD] transition-colors hover:border-white/20 hover:text-[#F5F2EB]"
+                className="shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-[#8F98AD] transition-colors hover:border-white/20 hover:text-[#F5F2EB]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -228,9 +228,9 @@ export function ShareFlexModal({
                         setImageLoaded(false);
                         setImageNonce((n) => n + 1);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 font-mono text-xs text-[#F5F2EB] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 font-mono text-xs text-[#F5F2EB] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                       Retry Preview
                     </button>
                   </div>
@@ -249,8 +249,8 @@ export function ShareFlexModal({
 
               {/* Verified Link Readout */}
               <div className="mt-3.5 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#050608]/85 px-3.5 py-2 font-mono text-[11px] text-[#9FA8BE]">
-                <span className="truncate">{fullShareUrl}</span>
-                <span className="shrink-0 text-[10px] text-[#2EE59D]">SERVER-VERIFIED</span>
+                <span className="min-w-0 truncate">{fullShareUrl}</span>
+                <span className="shrink-0 whitespace-nowrap text-[10px] text-[#2EE59D]">SERVER-VERIFIED</span>
               </div>
 
               {/* 3 One-Click Actions */}
@@ -259,21 +259,21 @@ export function ShareFlexModal({
                   href={xIntentUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-2.5 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_22px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-2.5 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_22px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
                 >
                   <span>Post on X</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 </a>
 
                 <button
                   type="button"
                   onClick={() => void handleCopyLink()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/12 px-4 py-2.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/70 hover:bg-[#F5A623]/20"
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/12 px-4 py-2.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/70 hover:bg-[#F5A623]/20"
                 >
                   {copied ? (
-                    <Check className="h-3.5 w-3.5 text-[#2EE59D]" />
+                    <Check className="h-3.5 w-3.5 shrink-0 text-[#2EE59D]" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-3.5 w-3.5 shrink-0" />
                   )}
                   <span>{copied ? 'Link Copied' : copyLinkLabel}</span>
                 </button>
@@ -282,12 +282,12 @@ export function ShareFlexModal({
                   type="button"
                   disabled={isDownloading}
                   onClick={() => void handleDownloadPng()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.11] bg-white/[0.04] px-4 py-2.5 font-display text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-white/[0.22] hover:bg-white/[0.08] disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/[0.11] bg-white/[0.04] px-4 py-2.5 font-display text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-white/[0.22] hover:bg-white/[0.08] disabled:opacity-50"
                 >
                   {isDownloading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                   ) : (
-                    <Download className="h-3.5 w-3.5" />
+                    <Download className="h-3.5 w-3.5 shrink-0" />
                   )}
                   <span>{isDownloading ? 'Saving…' : 'Download PNG'}</span>
                 </button>

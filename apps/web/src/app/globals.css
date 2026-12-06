@@ -68,6 +68,18 @@ body::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* Hide native numeric input spinners where inline unit suffixes sit */
+.no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.no-spinner::-webkit-outer-spin-button,
+.no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 /* Smoked-glass obsidian primary surface */
 .radema-card {
   position: relative;
