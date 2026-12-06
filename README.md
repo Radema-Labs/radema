@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Network-Elysium%20L2%20(99901)-F5A623?style=flat-square&labelColor=0B0D12" alt="Elysium L2 (99901)" />
   <img src="https://img.shields.io/badge/Market%20Data-HyperCore%201m%20Live-10B981?style=flat-square&labelColor=0B0D12" alt="HyperCore 1m Live" />
   <img src="https://img.shields.io/badge/Solidity-0.8.24%20(Paris)-E5E7EB?style=flat-square&labelColor=0B0D12" alt="Solidity 0.8.24 Paris" />
-  <img src="https://img.shields.io/badge/Tests-178%20Passing-10B981?style=flat-square&labelColor=0B0D12" alt="178 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-182%20Passing-10B981?style=flat-square&labelColor=0B0D12" alt="182 Passing Tests" />
   <img src="https://img.shields.io/badge/Vault%20Custody-Zero%20Owner%20Sweep-F5A623?style=flat-square&labelColor=0B0D12" alt="Zero Owner Sweep" />
   <img src="https://img.shields.io/badge/License-MIT-9CA3AF?style=flat-square&labelColor=0B0D12" alt="MIT License" />
 </p>
@@ -78,7 +78,7 @@ Inside `RademaVault v2` ("Walk-Away Vault"), every incoming native `HYPE` wei is
 
 ## Security & Hardening Invariants
 
-All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone adversarial red-team review and automated invariant verification (**178 passing tests**):
+All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone adversarial red-team review and automated invariant verification (**182 passing tests**):
 
 1. **Zero Admin Custody & Disjoint 3-Bucket Solvency (`RademaVault v2`):** No `sweep`, `withdraw`, `drain`, `rescue`, `pause`, `upgrade`, or `delegatecall` paths. Native `HYPE` is strictly partitioned across `accountedArenaReserve`, `passivePoolReserved`, and `totalUnclaimedAllocated`, exiting exclusively via staker `unstake()`, autonomous `claimPassiveYield(To)()`, or Merkle-proven `claimEpochReward(s)(To)()`.
 2. **Walk-Away 30% Passive Stream:** 30% of vault inflows stream on-chain over `STREAM_DURATION` (6 hours) via an $O(1)$ Synthetix `rewardPerToken` accumulator (parking dust in `pendingPassiveNoStakers` when `totalStaked == 0`). Even if the off-chain keeper disappears permanently, stakers continue claiming native `HYPE` yield and unstaking `$RDMA` permissionlessly.
@@ -97,7 +97,7 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 | :--- | :--- | :--- | :---: |
 | [`contracts/`](./contracts) | `@radema/contracts` | Hardhat + Solidity `0.8.24` (`paris`), `RademaVault v2`, Elysium deploy & Montra lock scripts | **29** |
 | [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL v2` LL(1) compiler, 6 Genesis bots, HyperCore 1m fetcher/simulator, scorer, Merkle settlement, MAP-Elites, `bot.ts` exporter | **68** |
-| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal, 15 API routes (incl. `/api/strategies/compile`, `/api/og/card`, `/api/pickem`, `/api/hall-of-fame`), EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **81** |
+| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal, 15 API routes (incl. `/api/strategies/compile`, `/api/og/card`, `/api/pickem`, `/api/hall-of-fame`), EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **85** |
 | [`scripts/`](./scripts) | — | Pre-release OPSEC & secret scanner (`scripts/check-opsec.mjs`) | — |
 | [`docs/`](./docs) | — | End-to-end production deployment guide ([`LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md)) | — |
 
@@ -136,7 +136,7 @@ Open `http://localhost:3000` — local mode works out of the box without a deplo
 ### Verification Suite
 
 ```bash
-# Run all 178 tests across contracts, engine, and web
+# Run all 182 tests across contracts, engine, and web
 pnpm test
 
 # Type-check & production build

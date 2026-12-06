@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.6.0',
+    tag: 'ARENA BROADCAST v5',
+    title: '4-Market AI Pulse Radar, Live Race Narrator & 30m Replay Scrubber',
+    highlights: [
+      'Launched the 4-Market AI Pulse Radar strip (HYPE · BTC · ETH · SOL) with live WebSocket prices, plain-English market mood pills (Calm / Active / Volatile / Turbulent), and public-bot directional consensus bars strictly excluding sealed user strategies.',
+      'Added a deterministic 1-sentence Plain-English Live Race Narrator translating market action, #1 leader conviction, lead margin, and remaining round time into instant broadcast commentary.',
+      'Shipped an interactive 30-minute Race Replay Scrubber (Watch Replay / Pause / M01..M30 slider / Live reset) synced across both Equity Race curves and 1m Live Execution Candles, paired with optional muted-by-default Web Audio broadcast chimes and podium chase bars.',
+    ],
+  },
+  {
     version: 'v1.5.0',
     tag: 'HALL OF FAME',
     title: 'All-Time Hall of Fame: Champion Agents & Top Predictors',
