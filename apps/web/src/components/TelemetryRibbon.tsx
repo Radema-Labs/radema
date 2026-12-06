@@ -1,11 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
+import {
+  useAccount,
+  useChainId,
+  useConnect,
+  useDisconnect,
+  useSwitchChain,
+  type Connector,
+} from 'wagmi';
 import {
   ArrowRightLeft,
   ArrowUpRight,
+  ChevronDown,
   Compass,
   HelpCircle,
   LogOut,
@@ -69,6 +77,8 @@ export function TelemetryRibbon({
   montraBuyUrl,
 }: TelemetryRibbonProps) {
   const [mounted, setMounted] = useState(false);
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+  const walletMenuRef = useRef<HTMLDivElement | null>(null);
 
   const activeChain = useMemo(() => getActiveChain(), []);
   const { address, isConnected } = useAccount();
@@ -82,6 +92,29 @@ export function TelemetryRibbon({
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (!walletMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (walletMenuRef.current && !walletMenuRef.current.contains(event.target as Node)) {
+        setWalletMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setWalletMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [walletMenuOpen]);
+
+  const availableConnectors = useMemo(() => {
+    const eip6963 = connectors.filter((c) => c.id !== 'injected');
+    return eip6963.length > 0 ? eip6963 : connectors;
+  }, [connectors]);
+
   const hypeSnapshot = useMemo(
     () => marketSnapshots.find((s) => s.asset === ('HYPE' as AssetSymbol)) ?? null,
     [marketSnapshots],
@@ -92,18 +125,10 @@ export function TelemetryRibbon({
 
   const wrongChain = mounted && isConnected && chainId !== activeChain.id;
 
-  const handleConnect = () => {
-    const injectedConnector = connectors[0];
-    if (!injectedConnector) {
-      pushToast({
-        status: 'error',
-        title: 'No EVM Wallet Detected',
-        description: 'Install Rabby, MetaMask, or another injected wallet to connect on Elysium.',
-      });
-      return;
-    }
+  const connectWith = (connector: Connector) => {
+    setWalletMenuOpen(false);
     connect(
-      { connector: injectedConnector, chainId: activeChain.id },
+      { connector, chainId: activeChain.id },
       {
         onError: (err) => {
           pushToast({
@@ -114,6 +139,23 @@ export function TelemetryRibbon({
         },
       },
     );
+  };
+
+  const handleConnect = () => {
+    const firstConnector = availableConnectors[0];
+    if (!firstConnector) {
+      pushToast({
+        status: 'error',
+        title: 'No EVM Wallet Detected',
+        description: 'Install Rabby, MetaMask, or another injected wallet to connect on Elysium.',
+      });
+      return;
+    }
+    if (availableConnectors.length > 1) {
+      setWalletMenuOpen((prev) => !prev);
+      return;
+    }
+    connectWith(firstConnector);
   };
 
   const handleSwitchChain = () => {
@@ -322,15 +364,57 @@ export function TelemetryRibbon({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={handleConnect}
-              disabled={isConnecting}
-              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-3.5 py-1.5 font-display text-xs font-medium tracking-wide text-[#F5F2EB] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)] transition-all hover:border-[#F5A623]/60 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
-            >
-              <Wallet className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
-              {isConnecting ? 'Connecting…' : 'Connect Wallet'}
-            </button>
+            <div ref={walletMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={handleConnect}
+                disabled={isConnecting}
+                aria-expanded={availableConnectors.length > 1 ? walletMenuOpen : undefined}
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-3.5 py-1.5 font-display text-xs font-medium tracking-wide text-[#F5F2EB] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)] transition-all hover:border-[#F5A623]/60 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
+              >
+                <Wallet className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                {isConnecting ? 'Connecting…' : 'Connect Wallet'}
+                {availableConnectors.length > 1 && (
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 text-[#FFD166] transition-transform ${walletMenuOpen ? 'rotate-180' : ''}`}
+                  />
+                )}
+              </button>
+
+              {walletMenuOpen && availableConnectors.length > 1 && (
+                <div
+                  role="menu"
+                  aria-label="Choose EVM wallet"
+                  className="radema-glass absolute right-0 z-50 mt-2 w-56 rounded-xl border border-white/[0.1] bg-[#0B0D12]/95 p-1.5 shadow-[0_18px_48px_-12px_rgba(0,0,0,0.95)]"
+                >
+                  <p className="px-2.5 py-1.5 font-mono text-[10px] tracking-[0.1em] text-[#8F98AD] uppercase">
+                    Select EVM Wallet
+                  </p>
+                  <div className="flex flex-col gap-0.5">
+                    {availableConnectors.map((connector) => (
+                      <button
+                        key={connector.uid}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => connectWith(connector)}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-sans text-xs font-medium text-[#F5F2EB] transition-colors hover:bg-[#F5A623]/15 hover:text-[#FFD166]"
+                      >
+                        {connector.icon ? (
+                          <img
+                            src={connector.icon}
+                            alt=""
+                            className="h-4 w-4 shrink-0 rounded-sm object-contain"
+                          />
+                        ) : (
+                          <Wallet className="h-4 w-4 shrink-0 text-[#F5A623]" />
+                        )}
+                        <span className="min-w-0 truncate">{connector.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

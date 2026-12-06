@@ -14,6 +14,7 @@ const activeRpcUrl = getRpcUrl();
 export const wagmiConfig = createConfig({
   chains: [elysiumMainnet, elysiumTestnet],
   connectors: [injected()],
+  multiInjectedProviderDiscovery: true,
   transports: {
     [elysiumMainnet.id]: http(
       activeChain.id === elysiumMainnet.id ? activeRpcUrl : ELYSIUM_MAINNET_RPC,
