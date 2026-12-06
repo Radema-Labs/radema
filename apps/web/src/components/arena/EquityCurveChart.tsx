@@ -1,9 +1,23 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Activity, CandlestickChart, ChevronDown, ChevronUp, Layers, LineChart, Share2, X } from 'lucide-react';
+import {
+  Activity,
+  CandlestickChart,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  LineChart,
+  Pause,
+  Play,
+  Share2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
+import { playArenaSound } from '@/lib/audio-fx';
 import { REDACTED_USER_DSL, type ArenaStageMode, type ArenaUnitMode } from '@/lib/api-types';
 import type {
   AgentBrainSnapshot,
@@ -63,6 +77,10 @@ export interface EquityCurveChartProps {
   pinnedOverlayBotId?: string | null;
   onSelectOverlayBotId?: (botId: string | null) => void;
   marketSnapshots: readonly MarketSnapshotSummary[];
+  replayBarIdx?: number | null;
+  onReplayBarIdxChange?: (barIdx: number | null) => void;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
   isLoading: boolean;
 }
 
@@ -245,55 +263,38 @@ export function EquityCurveChart({
   pinnedOverlayBotId = null,
   onSelectOverlayBotId,
   marketSnapshots,
+  replayBarIdx: controlledReplayBarIdx,
+  onReplayBarIdxChange,
+  soundEnabled: controlledSoundEnabled,
+  onToggleSound,
   isLoading,
 }: EquityCurveChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [showOrderbook, setShowOrderbook] = useState<boolean>(false);
   const [localStageMode, setLocalStageMode] = useState<ArenaStageMode>('equity');
+  const [localReplayBarIdx, setLocalReplayBarIdx] = useState<number | null>(null);
+  const [localSoundEnabled, setLocalSoundEnabled] = useState<boolean>(false);
+  const [isReplaying, setIsReplaying] = useState<boolean>(false);
   const prefersReducedMotion = useReducedMotion();
 
   const stageMode = controlledStageMode ?? localStageMode;
   const setStageMode = onChangeStageMode ?? setLocalStageMode;
-
-  const duelContenders = useMemo(() => {
-    const byId = new Map(strategies.map((s) => [s.genome.id, s]));
-    const topTwo: PublicScoredStrategy[] = [];
-    for (const id of liveRankedIds) {
-      const s = byId.get(id);
-      if (s) topTwo.push(s);
-      if (topTwo.length >= 2) break;
+  const replayBarIdx =
+    controlledReplayBarIdx !== undefined ? controlledReplayBarIdx : localReplayBarIdx;
+  const setReplayBarIdx = onReplayBarIdxChange ?? setLocalReplayBarIdx;
+  const soundEnabled = controlledSoundEnabled ?? localSoundEnabled;
+  const toggleSound = useCallback(() => {
+    if (onToggleSound) {
+      onToggleSound();
+      return;
     }
-    if (topTwo.length < 2) return null;
-    const first = topTwo[0]!;
-    const second = topTwo[1]!;
-    const m1 = metricsById[first.genome.id];
-    const m2 = metricsById[second.genome.id];
-    const ret1 = m1 ? m1.liveReturnPct : first.simulation.netReturnPct;
-    const ret2 = m2 ? m2.liveReturnPct : second.simulation.netReturnPct;
-    const usd1 = m1 ? m1.liveDollarPnl : pctToUsdDelta(ret1);
-    const usd2 = m2 ? m2.liveDollarPnl : pctToUsdDelta(ret2);
-    const spreadUsd = usd1 - usd2;
-    const spreadPct = ret1 - ret2;
-    const absSpreadPct = Math.abs(spreadPct);
-    const isNeckAndNeck = Math.abs(spreadUsd) < 0.5 && absSpreadPct < 0.01;
-    // Tug-of-war share: 50% when tied, smoothly moves up to 88% as lead widens
-    const leadBias = Math.tanh(spreadPct / 0.8) * 38;
-    const leaderSharePct = Math.max(12, Math.min(88, 50 + leadBias));
-
-    return {
-      first,
-      second,
-      ret1,
-      ret2,
-      usd1,
-      usd2,
-      spreadUsd,
-      spreadPct,
-      isNeckAndNeck,
-      leaderSharePct,
-    };
-  }, [liveRankedIds, metricsById, strategies]);
+    setLocalSoundEnabled((prev) => {
+      const next = !prev;
+      if (next) playArenaSound('tick', true);
+      return next;
+    });
+  }, [onToggleSound]);
 
   const hypeSnapshot = useMemo(
     () => marketSnapshots.find((s) => s.asset === 'HYPE') ?? null,
@@ -421,6 +422,167 @@ export function EquityCurveChart({
     strategies,
   ]);
 
+  const closedCandleCount = recentCandles?.[activeAsset]?.length ?? 0;
+  const maxReplayBars =
+    stageMode === 'candles' ? closedCandleCount : (chartModel?.baseLen ?? 0);
+
+  const effectiveReplayIdx =
+    replayBarIdx !== null && maxReplayBars >= 2
+      ? Math.max(0, Math.min(maxReplayBars - 1, replayBarIdx))
+      : null;
+  const isReplayActive = effectiveReplayIdx !== null;
+  const displayReplayMinute =
+    effectiveReplayIdx !== null ? effectiveReplayIdx + 1 : Math.max(1, maxReplayBars);
+
+  // Stop active playback whenever caller resets to Live (epoch rollover) or replay bars drop below 2
+  useEffect(() => {
+    if (replayBarIdx === null || maxReplayBars < 2) {
+      setIsReplaying(false);
+    }
+  }, [maxReplayBars, replayBarIdx]);
+
+  // Ref to read latest replayBarIdx & soundEnabled inside playback interval without restarting it
+  const replayIdxRef = useRef<number | null>(effectiveReplayIdx);
+  replayIdxRef.current = effectiveReplayIdx;
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
+
+  useEffect(() => {
+    if (!isReplaying || maxReplayBars < 2) return;
+    const stepMs = prefersReducedMotion ? 380 : 240;
+    const timer = setInterval(() => {
+      const curr = replayIdxRef.current ?? 0;
+      const next = curr + 1;
+      if (next >= maxReplayBars - 1) {
+        setReplayBarIdx(maxReplayBars - 1);
+        setIsReplaying(false);
+        playArenaSound('replayEnd', soundEnabledRef.current);
+      } else {
+        setReplayBarIdx(next);
+        if (next === 9 || next === 19) {
+          playArenaSound('tick', soundEnabledRef.current);
+        }
+      }
+    }, stepMs);
+    return () => clearInterval(timer);
+  }, [isReplaying, maxReplayBars, prefersReducedMotion, setReplayBarIdx]);
+
+  const handleToggleReplayPlay = useCallback(() => {
+    if (maxReplayBars < 2) return;
+    if (isReplaying) {
+      setIsReplaying(false);
+      return;
+    }
+    const startIdx =
+      effectiveReplayIdx === null || effectiveReplayIdx >= maxReplayBars - 1
+        ? 0
+        : effectiveReplayIdx;
+    setReplayBarIdx(startIdx);
+    setHoverIdx(null);
+    setIsReplaying(true);
+    playArenaSound('replayStart', soundEnabled);
+  }, [effectiveReplayIdx, isReplaying, maxReplayBars, setReplayBarIdx, soundEnabled]);
+
+  const handleResetLive = useCallback(() => {
+    setIsReplaying(false);
+    setReplayBarIdx(null);
+    setHoverIdx(null);
+  }, [setReplayBarIdx]);
+
+  const duelContenders = useMemo(() => {
+    if (effectiveReplayIdx !== null) {
+      const publicWithCurve = strategies.filter(
+        (s) => s.genome.origin !== 'user' && s.simulation.equityCurve.length > 0,
+      );
+      if (publicWithCurve.length < 2) return null;
+
+      const rankedAtBar = publicWithCurve
+        .map((s) => {
+          const curve = s.simulation.equityCurve;
+          const idx = Math.min(effectiveReplayIdx, curve.length - 1);
+          const eq = curve[idx] ?? 1;
+          const retPct = (eq - 1) * 100;
+          return { strategy: s, retPct, usdPnl: pctToUsdDelta(retPct) };
+        })
+        .sort((a, b) => b.retPct - a.retPct);
+
+      const firstEntry = rankedAtBar[0]!;
+      const secondEntry = rankedAtBar[1]!;
+      const spreadUsd = firstEntry.usdPnl - secondEntry.usdPnl;
+      const spreadPct = firstEntry.retPct - secondEntry.retPct;
+      const isNeckAndNeck = Math.abs(spreadUsd) < 0.5 && Math.abs(spreadPct) < 0.01;
+      const leadBias = Math.tanh(spreadPct / 0.8) * 38;
+      const leaderSharePct = Math.max(12, Math.min(88, 50 + leadBias));
+
+      return {
+        first: firstEntry.strategy,
+        second: secondEntry.strategy,
+        ret1: firstEntry.retPct,
+        ret2: secondEntry.retPct,
+        usd1: firstEntry.usdPnl,
+        usd2: secondEntry.usdPnl,
+        spreadUsd,
+        spreadPct,
+        isNeckAndNeck,
+        leaderSharePct,
+      };
+    }
+
+    const byId = new Map(strategies.map((s) => [s.genome.id, s]));
+    const topTwo: PublicScoredStrategy[] = [];
+    for (const id of liveRankedIds) {
+      const s = byId.get(id);
+      if (s) topTwo.push(s);
+      if (topTwo.length >= 2) break;
+    }
+    if (topTwo.length < 2) return null;
+    const first = topTwo[0]!;
+    const second = topTwo[1]!;
+    const m1 = metricsById[first.genome.id];
+    const m2 = metricsById[second.genome.id];
+    const ret1 = m1 ? m1.liveReturnPct : first.simulation.netReturnPct;
+    const ret2 = m2 ? m2.liveReturnPct : second.simulation.netReturnPct;
+    const usd1 = m1 ? m1.liveDollarPnl : pctToUsdDelta(ret1);
+    const usd2 = m2 ? m2.liveDollarPnl : pctToUsdDelta(ret2);
+    const spreadUsd = usd1 - usd2;
+    const spreadPct = ret1 - ret2;
+    const absSpreadPct = Math.abs(spreadPct);
+    const isNeckAndNeck = Math.abs(spreadUsd) < 0.5 && absSpreadPct < 0.01;
+    // Tug-of-war share: 50% when tied, smoothly moves up to 88% as lead widens
+    const leadBias = Math.tanh(spreadPct / 0.8) * 38;
+    const leaderSharePct = Math.max(12, Math.min(88, 50 + leadBias));
+
+    return {
+      first,
+      second,
+      ret1,
+      ret2,
+      usd1,
+      usd2,
+      spreadUsd,
+      spreadPct,
+      isNeckAndNeck,
+      leaderSharePct,
+    };
+  }, [effectiveReplayIdx, liveRankedIds, metricsById, strategies]);
+
+  const activeCalloutYById = useMemo(() => {
+    if (!chartModel) return {};
+    if (effectiveReplayIdx === null) return chartModel.calloutYById;
+    const spanY = Math.max(0.2, chartModel.maxY - chartModel.minY);
+    const getYSync = (val: number) => PAD_T + ((chartModel.maxY - val) / spanY) * PLOT_H;
+    const targets = chartModel.agentSeries.map((s) => {
+      const pt = s.pctPoints[Math.min(effectiveReplayIdx, s.pctPoints.length - 1)] ?? s.livePct;
+      return { id: s.id, targetY: getYSync(pt) };
+    });
+    return resolveCalloutYPositions(
+      targets,
+      PAD_T + PILL_H / 2,
+      PAD_T + PLOT_H - PILL_H / 2,
+      PILL_MIN_GAP,
+    );
+  }, [chartModel, effectiveReplayIdx]);
+
   const handlePointerMove = useCallback(
     (clientX: number) => {
       if (!svgRef.current || !chartModel) return;
@@ -434,9 +596,11 @@ export function EquityCurveChart({
       }
       const clamped = Math.max(0, Math.min(1, ratio));
       const idx = Math.round(clamped * (chartModel.totalLen - 1));
-      setHoverIdx(idx);
+      const maxAllowed =
+        effectiveReplayIdx !== null ? effectiveReplayIdx : chartModel.totalLen - 1;
+      setHoverIdx(Math.min(idx, maxAllowed));
     },
-    [chartModel],
+    [chartModel, effectiveReplayIdx],
   );
 
   const yTicks = useMemo(() => {
@@ -518,13 +682,15 @@ export function EquityCurveChart({
             {/* Center Tug-of-War Bar + Spread Pill */}
             <div className="flex flex-1 flex-col items-center gap-1 sm:max-w-[240px]">
               <span className="rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166] tabular-nums">
-                {duelContenders.isNeckAndNeck
-                  ? 'NECK & NECK'
-                  : duelContenders.spreadUsd < 0
-                    ? '#1 ON QUALITY'
-                    : unitMode === 'usd'
-                      ? `${formatSignedUsd(duelContenders.spreadUsd, 2)} LEAD`
-                      : `${formatSignedPct(duelContenders.spreadPct, 2)} LEAD`}
+                {isReplayActive
+                  ? `REPLAY M${String(displayReplayMinute).padStart(2, '0')}/${maxReplayBars}`
+                  : duelContenders.isNeckAndNeck
+                    ? 'NECK & NECK'
+                    : duelContenders.spreadUsd < 0
+                      ? '#1 ON QUALITY'
+                      : unitMode === 'usd'
+                        ? `${formatSignedUsd(duelContenders.spreadUsd, 2)} LEAD`
+                        : `${formatSignedPct(duelContenders.spreadPct, 2)} LEAD`}
               </span>
               <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                 <div
@@ -573,9 +739,23 @@ export function EquityCurveChart({
               <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
                 {stageMode === 'equity' ? 'Live Arena Performance' : 'Live Execution Candles'}
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2EE59D]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#2EE59D]" />
-                {stageMode === 'equity' ? 'LIVE MtM' : '1M HYPERCORE'}
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                  isReplayActive
+                    ? 'border-[#F5A623]/40 bg-[#F5A623]/14 text-[#FFD166]'
+                    : 'border-[#10B981]/30 bg-[#10B981]/10 text-[#2EE59D]'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isReplayActive ? 'bg-[#F5A623]' : 'bg-[#2EE59D]'
+                  }`}
+                />
+                {isReplayActive
+                  ? `REPLAY M${String(displayReplayMinute).padStart(2, '0')}/${maxReplayBars}`
+                  : stageMode === 'equity'
+                    ? 'LIVE MtM'
+                    : '1M HYPERCORE'}
               </span>
               {focusAsset && stageMode === 'equity' && (
                 <button
@@ -679,6 +859,91 @@ export function EquityCurveChart({
           </div>
         </div>
 
+        {/* Interactive 30m Race Replay Scrubber + Optional Broadcast Sound FX */}
+        {!isLoading && maxReplayBars >= 2 && (
+          <div className="mt-3.5 flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.07] bg-[#050608]/80 px-3 py-2 sm:flex-nowrap sm:gap-3">
+            <button
+              type="button"
+              onClick={handleToggleReplayPlay}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 font-display text-[11px] font-semibold transition-colors ${
+                isReplaying
+                  ? 'border-[#F5A623]/60 bg-[#F5A623]/20 text-[#FFD166]'
+                  : 'border-white/[0.1] bg-white/[0.04] text-[#F5F2EB] hover:border-[#F5A623]/45 hover:bg-[#F5A623]/12 hover:text-[#FFD166]'
+              }`}
+            >
+              {isReplaying ? (
+                <>
+                  <Pause className="h-3 w-3" />
+                  Pause
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 fill-current" />
+                  Watch Replay
+                </>
+              )}
+            </button>
+
+            <div className="flex min-w-[140px] flex-1 items-center gap-2">
+              <input
+                type="range"
+                aria-label="Replay 30-minute race timeline"
+                min={1}
+                max={maxReplayBars}
+                value={displayReplayMinute}
+                onChange={(e) => {
+                  const minute = Number(e.target.value);
+                  setIsReplaying(false);
+                  setHoverIdx(null);
+                  setReplayBarIdx(Math.max(0, Math.min(maxReplayBars - 1, minute - 1)));
+                }}
+                className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/[0.1] accent-[#F5A623]"
+              />
+              <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-[#C5CCD9]">
+                M{String(displayReplayMinute).padStart(2, '0')} / {maxReplayBars}
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleResetLive}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition-colors ${
+                  isReplayActive
+                    ? 'border-[#F5A623]/55 bg-[#F5A623]/18 text-[#FFD166] hover:bg-[#F5A623]/28'
+                    : 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]'
+                }`}
+              >
+                Live
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isReplayActive ? 'bg-[#F5A623]' : 'bg-[#2EE59D]'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleSound}
+                aria-label={soundEnabled ? 'Mute broadcast chimes' : 'Enable broadcast chimes'}
+                aria-pressed={soundEnabled}
+                title="Broadcast chimes (muted by default)"
+                className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition-colors ${
+                  soundEnabled
+                    ? 'border-[#F5A623]/50 bg-[#F5A623]/16 text-[#FFD166]'
+                    : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD] hover:border-white/[0.18] hover:text-[#F5F2EB]'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Stage Content: Live Candles OR Interactive SVG Equity Plot */}
         {stageMode === 'candles' && mids ? (
           <LiveCandleExecutionChart
@@ -695,6 +960,7 @@ export function EquityCurveChart({
             onSelectOverlayBotId={(botId) => onSelectOverlayBotId?.(botId)}
             highlightedGenomeId={highlightedGenomeId}
             onInspectStrategy={onInspectStrategy}
+            replayBarIdx={effectiveReplayIdx}
             isLoading={isLoading}
           />
         ) : (
@@ -741,11 +1007,15 @@ export function EquityCurveChart({
                     </feMerge>
                   </filter>
                   {chartModel.agentSeries.map((series, idx) => {
-                    const tipY = getY(series.livePct);
-                    const pillCenterY = chartModel.calloutYById[series.id] ?? tipY;
+                    const displayPct =
+                      effectiveReplayIdx !== null
+                        ? (series.pctPoints[Math.min(effectiveReplayIdx, series.pctPoints.length - 1)] ?? series.livePct)
+                        : series.livePct;
+                    const tipY = getY(displayPct);
+                    const pillCenterY = activeCalloutYById[series.id] ?? tipY;
                     const pillX = PAD_L + PLOT_W + 22;
                     const pillY = pillCenterY - PILL_H / 2;
-                    const valueStr = formatPillValue(series.livePct, unitMode);
+                    const valueStr = formatPillValue(displayPct, unitMode);
                     const reservedValueWidth = Math.ceil(valueStr.length * 7.2) + 14;
                     const labelClipW = Math.max(36, PILL_W - 26 - reservedValueWidth);
                     return (
@@ -797,7 +1067,9 @@ export function EquityCurveChart({
                 {/* HYPE HOLD Muted Dashed Benchmark */}
                 <path
                   d={buildPolylinePath(
-                    chartModel.benchmarkPoints,
+                    effectiveReplayIdx !== null
+                      ? chartModel.benchmarkPoints.slice(0, effectiveReplayIdx + 1)
+                      : chartModel.benchmarkPoints,
                     chartModel.minY,
                     chartModel.maxY,
                     chartModel.totalLen,
@@ -813,12 +1085,28 @@ export function EquityCurveChart({
                 {leaderSeries && (
                   <path
                     d={buildAreaPath(
-                      leaderSeries.pctPoints,
+                      effectiveReplayIdx !== null
+                        ? leaderSeries.pctPoints.slice(0, effectiveReplayIdx + 1)
+                        : leaderSeries.pctPoints,
                       chartModel.minY,
                       chartModel.maxY,
                       chartModel.totalLen,
                     )}
                     fill="url(#radema-leader-fill)"
+                  />
+                )}
+
+                {/* Replay Vertical Playhead */}
+                {effectiveReplayIdx !== null && (
+                  <line
+                    x1={getX(effectiveReplayIdx)}
+                    x2={getX(effectiveReplayIdx)}
+                    y1={PAD_T}
+                    y2={PAD_T + PLOT_H}
+                    stroke="rgba(245, 166, 35, 0.5)"
+                    strokeWidth="1.25"
+                    strokeDasharray="3 3"
+                    pointerEvents="none"
                   />
                 )}
 
@@ -843,30 +1131,57 @@ export function EquityCurveChart({
                     strokeWidth = matchesFocus ? 2.2 : 1.1;
                   }
 
-                  const tipX = getX(chartModel.totalLen - 1);
-                  const tipY = getY(series.livePct);
-                  const shouldPulse = !prefersReducedMotion && (isHighlighted || (!hasHighlight && idx === 0));
+                  const visiblePoints =
+                    effectiveReplayIdx !== null
+                      ? series.pctPoints.slice(0, effectiveReplayIdx + 1)
+                      : series.pctPoints;
+                  const tipIdx =
+                    effectiveReplayIdx !== null
+                      ? Math.min(effectiveReplayIdx, series.pctPoints.length - 1)
+                      : chartModel.totalLen - 1;
+                  const displayPct = series.pctPoints[tipIdx] ?? series.livePct;
+                  const tipX = getX(tipIdx);
+                  const tipY = getY(displayPct);
+                  const shouldPulse =
+                    !prefersReducedMotion &&
+                    !isReplayActive &&
+                    (isHighlighted || (!hasHighlight && idx === 0));
+
+                  const pathD = buildPolylinePath(
+                    visiblePoints,
+                    chartModel.minY,
+                    chartModel.maxY,
+                    chartModel.totalLen,
+                  );
 
                   return (
                     <g key={series.id}>
-                      <motion.path
-                        d={buildPolylinePath(
-                          series.pctPoints,
-                          chartModel.minY,
-                          chartModel.maxY,
-                          chartModel.totalLen,
-                        )}
-                        fill="none"
-                        stroke={series.color}
-                        strokeOpacity={strokeOpacity}
-                        strokeWidth={strokeWidth}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        filter={isHighlighted || (!hasHighlight && idx === 0) ? 'url(#radema-line-glow)' : undefined}
-                        initial={prefersReducedMotion ? false : { pathLength: 0.2, opacity: 0.4 }}
-                        animate={{ pathLength: 1, opacity: 1 }}
-                        transition={{ duration: 0.55, ease: RADEMA_EASE }}
-                      />
+                      {isReplayActive ? (
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke={series.color}
+                          strokeOpacity={strokeOpacity}
+                          strokeWidth={strokeWidth}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          filter={isHighlighted || (!hasHighlight && idx === 0) ? 'url(#radema-line-glow)' : undefined}
+                        />
+                      ) : (
+                        <motion.path
+                          d={pathD}
+                          fill="none"
+                          stroke={series.color}
+                          strokeOpacity={strokeOpacity}
+                          strokeWidth={strokeWidth}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          filter={isHighlighted || (!hasHighlight && idx === 0) ? 'url(#radema-line-glow)' : undefined}
+                          initial={prefersReducedMotion ? false : { pathLength: 0.2, opacity: 0.4 }}
+                          animate={{ pathLength: 1, opacity: 1 }}
+                          transition={{ duration: 0.55, ease: RADEMA_EASE }}
+                        />
+                      )}
 
                       {/* Live Breathing Tip Node */}
                       {shouldPulse && (
@@ -890,16 +1205,21 @@ export function EquityCurveChart({
 
                 {/* Pinned Line-Tip Avatar Callout Pills with Anti-Collision */}
                 {chartModel.agentSeries.map((series, idx) => {
-                  const tipX = getX(chartModel.totalLen - 1);
-                  const tipY = getY(series.livePct);
-                  const pillCenterY = chartModel.calloutYById[series.id] ?? tipY;
+                  const tipIdx =
+                    effectiveReplayIdx !== null
+                      ? Math.min(effectiveReplayIdx, series.pctPoints.length - 1)
+                      : chartModel.totalLen - 1;
+                  const displayPct = series.pctPoints[tipIdx] ?? series.livePct;
+                  const tipX = getX(tipIdx);
+                  const tipY = getY(displayPct);
+                  const pillCenterY = activeCalloutYById[series.id] ?? tipY;
                   const pillX = PAD_L + PLOT_W + 22;
                   const pillY = pillCenterY - PILL_H / 2;
-                  const midElbowX = tipX + 10;
+                  const midElbowX = isReplayActive ? PAD_L + PLOT_W + 10 : tipX + 10;
                   const isHighlighted = hasHighlight && highlightedGenomeId === series.id;
                   const dimmed = hasHighlight && !isHighlighted;
-                  const valueStr = formatPillValue(series.livePct, unitMode);
-                  const valueColor = series.livePct >= 0 ? '#2EE59D' : '#FF4D6D';
+                  const valueStr = formatPillValue(displayPct, unitMode);
+                  const valueColor = displayPct >= 0 ? '#2EE59D' : '#FF4D6D';
 
                   return (
                     <g
@@ -915,7 +1235,8 @@ export function EquityCurveChart({
                         d={`M${(tipX + 4).toFixed(1)},${tipY.toFixed(1)} L${midElbowX.toFixed(1)},${tipY.toFixed(1)} L${(pillX - 2).toFixed(1)},${pillCenterY.toFixed(1)}`}
                         fill="none"
                         stroke={series.color}
-                        strokeOpacity={isHighlighted || idx === 0 ? 0.65 : 0.36}
+                        strokeOpacity={isHighlighted || idx === 0 ? (isReplayActive ? 0.42 : 0.65) : 0.28}
+                        strokeDasharray={isReplayActive ? '2 3' : undefined}
                         strokeWidth="1"
                       />
 
@@ -1085,6 +1406,10 @@ export function EquityCurveChart({
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
                 {chartModel.agentSeries.map((s) => {
                   const active = highlightedGenomeId === s.id;
+                  const shownPct =
+                    effectiveReplayIdx !== null
+                      ? (s.pctPoints[Math.min(effectiveReplayIdx, s.pctPoints.length - 1)] ?? s.livePct)
+                      : s.livePct;
                   return (
                     <button
                       key={s.id}
@@ -1105,17 +1430,24 @@ export function EquityCurveChart({
                       <span className="max-w-[120px] truncate">{s.label}</span>
                       <span
                         className={`tabular-nums font-semibold ${
-                          s.livePct >= 0 ? 'text-[#2EE59D]' : 'text-[#F43F5E]'
+                          shownPct >= 0 ? 'text-[#2EE59D]' : 'text-[#F43F5E]'
                         }`}
                       >
-                        {formatPillValue(s.livePct, unitMode)}
+                        {formatPillValue(shownPct, unitMode)}
                       </span>
                     </button>
                   );
                 })}
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.05] bg-transparent px-2 py-1 font-mono text-[10px] text-[#8F98AD]">
                   <span className="w-3 border-t border-dashed border-[#8F98AD]" />
-                  HYPE HOLD ({formatPillValue(chartModel.hypeLiveEnd, unitMode)})
+                  HYPE HOLD (
+                  {formatPillValue(
+                    effectiveReplayIdx !== null
+                      ? (chartModel.benchmarkPoints[effectiveReplayIdx] ?? chartModel.hypeLiveEnd)
+                      : chartModel.hypeLiveEnd,
+                    unitMode,
+                  )}
+                  )
                 </span>
               </div>
             </div>

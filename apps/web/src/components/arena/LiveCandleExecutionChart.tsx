@@ -101,6 +101,7 @@ export interface LiveCandleExecutionChartProps {
   onSelectOverlayBotId: (botId: string | null) => void;
   highlightedGenomeId: string | null;
   onInspectStrategy: (strategyId: string) => void;
+  replayBarIdx?: number | null;
   isLoading: boolean;
 }
 
@@ -136,6 +137,7 @@ export function LiveCandleExecutionChart({
   onSelectOverlayBotId,
   highlightedGenomeId,
   onInspectStrategy,
+  replayBarIdx = null,
   isLoading,
 }: LiveCandleExecutionChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -198,39 +200,54 @@ export function LiveCandleExecutionChart({
     }
   }, [activeAsset, formingResult.nextExtremes]);
 
+  const clampedReplayIdx =
+    replayBarIdx !== null && closedCandles.length > 0
+      ? Math.max(0, Math.min(closedCandles.length - 1, replayBarIdx))
+      : null;
+  const isReplayMode = clampedReplayIdx !== null;
+
   const allCandles = useMemo(() => {
+    if (clampedReplayIdx !== null) {
+      return closedCandles.slice(0, clampedReplayIdx + 1);
+    }
     if (!formingResult.candle) return closedCandles;
     return [...closedCandles, formingResult.candle];
-  }, [closedCandles, formingResult.candle]);
+  }, [clampedReplayIdx, closedCandles, formingResult.candle]);
+
+  const visibleTradeMarkers = useMemo(() => {
+    if (!activeBrain) return [];
+    if (clampedReplayIdx === null) return activeBrain.tradeMarkers;
+    return activeBrain.tradeMarkers.filter((m) => m.barIndex <= clampedReplayIdx);
+  }, [activeBrain, clampedReplayIdx]);
 
   const markersByBar = useMemo(() => {
     const map = new Map<number, AgentTradeMarker[]>();
-    if (!activeBrain) return map;
-    for (const m of activeBrain.tradeMarkers) {
+    for (const m of visibleTradeMarkers) {
       const list = map.get(m.barIndex) ?? [];
       list.push(m);
       map.set(m.barIndex, list);
     }
     return map;
-  }, [activeBrain]);
+  }, [visibleTradeMarkers]);
 
   const entryPx =
-    activeAnchor && activeAnchor.livePosition !== 0 && activeAnchor.entryPx > 0
+    !isReplayMode && activeAnchor && activeAnchor.livePosition !== 0 && activeAnchor.entryPx > 0
       ? activeAnchor.entryPx
       : null;
   const stopPx =
-    activeAnchor && activeAnchor.livePosition !== 0 && activeMetrics?.stopPrice
+    !isReplayMode && activeAnchor && activeAnchor.livePosition !== 0 && activeMetrics?.stopPrice
       ? activeMetrics.stopPrice
       : null;
 
   const chartGeom = useMemo(() => {
-    if (allCandles.length === 0) return null;
+    const scaleCandles = isReplayMode ? closedCandles : allCandles;
+    if (scaleCandles.length === 0) return null;
 
     let minP = Number.POSITIVE_INFINITY;
     let maxP = Number.NEGATIVE_INFINITY;
     let maxV = 0;
 
-    for (const c of allCandles) {
+    for (const c of scaleCandles) {
       if (c.l < minP) minP = c.l;
       if (c.h > maxP) maxP = c.h;
       if (c.v > maxV) maxV = c.v;
@@ -258,9 +275,9 @@ export function LiveCandleExecutionChart({
       maxY,
       spanY,
       maxV: Math.max(1, maxV),
-      count: allCandles.length,
+      count: scaleCandles.length,
     };
-  }, [allCandles, entryPx, stopPx]);
+  }, [allCandles, closedCandles, entryPx, isReplayMode, stopPx]);
 
   const getPriceY = useCallback(
     (price: number): number => {
@@ -291,9 +308,13 @@ export function LiveCandleExecutionChart({
         return;
       }
       const idx = Math.max(0, Math.min(chartGeom.count - 1, Math.floor(rel * chartGeom.count)));
+      if (idx >= allCandles.length) {
+        setHoverIdx(null);
+        return;
+      }
       setHoverIdx(idx);
     },
-    [chartGeom],
+    [allCandles.length, chartGeom],
   );
 
   const yTicks = useMemo(() => {
@@ -305,7 +326,10 @@ export function LiveCandleExecutionChart({
   const hoveredCandle = hoverIdx !== null ? allCandles[hoverIdx] ?? null : null;
   const hoveredMarkers = hoverIdx !== null ? markersByBar.get(hoverIdx) ?? [] : [];
   const isHoveredForming =
-    hoverIdx !== null && formingResult.candle !== null && hoverIdx === allCandles.length - 1;
+    !isReplayMode &&
+    hoverIdx !== null &&
+    formingResult.candle !== null &&
+    hoverIdx === allCandles.length - 1;
 
   const barStep = chartGeom ? PLOT_W / Math.max(1, chartGeom.count) : 20;
   const bodyWidth = Math.max(4, Math.min(14, barStep * 0.58));
@@ -553,7 +577,8 @@ export function LiveCandleExecutionChart({
 
               {/* Candlesticks + Bottom Volume Histogram */}
               {allCandles.map((bar, idx) => {
-                const isForming = formingResult.candle !== null && idx === allCandles.length - 1;
+                const isForming =
+                  !isReplayMode && formingResult.candle !== null && idx === allCandles.length - 1;
                 const cx = getBarCenterX(idx);
                 const bullish = bar.c >= bar.o;
                 const color = bullish ? '#10B981' : '#F43F5E';
@@ -627,8 +652,7 @@ export function LiveCandleExecutionChart({
               })}
 
               {/* Real Agent Trade Execution Pins (Zero-Lookahead Prior-Bar Close Alignment) */}
-              {activeBrain &&
-                activeBrain.tradeMarkers.map((marker, mIdx) => {
+              {visibleTradeMarkers.map((marker, mIdx) => {
                   const candle = allCandles[marker.barIndex];
                   if (!candle) return null;
                   const cx = getBarCenterX(marker.barIndex);
@@ -694,26 +718,44 @@ export function LiveCandleExecutionChart({
                 })}
 
               {/* X-Axis Timestamps */}
-              {Array.from(
-                new Set([0, Math.floor((allCandles.length - 1) / 2), allCandles.length - 1]),
-              ).map((idx) => {
-                const bar = allCandles[idx];
-                if (!bar) return null;
-                const isLive = formingResult.candle !== null && idx === allCandles.length - 1;
-                return (
-                  <text
-                    key={`x-${idx}`}
-                    x={getBarCenterX(idx)}
-                    y={CHART_H - 6}
-                    textAnchor={idx === 0 ? 'start' : isLive ? 'end' : 'middle'}
-                    className={`font-mono text-[10px] tabular-nums ${
-                      isLive ? 'fill-[#FFD166] font-semibold' : 'fill-[#8F98AD]'
-                    }`}
-                  >
-                    {isLive ? 'LIVE 1m' : formatUtcTime(bar.t)}
-                  </text>
-                );
-              })}
+              {(() => {
+                const axisCandles = isReplayMode ? closedCandles : allCandles;
+                return Array.from(
+                  new Set([0, Math.floor((axisCandles.length - 1) / 2), axisCandles.length - 1]),
+                ).map((idx) => {
+                  const bar = axisCandles[idx];
+                  if (!bar) return null;
+                  const isLive =
+                    !isReplayMode && formingResult.candle !== null && idx === axisCandles.length - 1;
+                  return (
+                    <text
+                      key={`x-${idx}`}
+                      x={getBarCenterX(idx)}
+                      y={CHART_H - 6}
+                      textAnchor={idx === 0 ? 'start' : idx === axisCandles.length - 1 ? 'end' : 'middle'}
+                      className={`font-mono text-[10px] tabular-nums ${
+                        isLive ? 'fill-[#FFD166] font-semibold' : 'fill-[#8F98AD]'
+                      }`}
+                    >
+                      {isLive ? 'LIVE 1m' : formatUtcTime(bar.t)}
+                    </text>
+                  );
+                });
+              })()}
+
+              {/* Replay Vertical Playhead */}
+              {clampedReplayIdx !== null && (
+                <line
+                  x1={getBarCenterX(clampedReplayIdx)}
+                  x2={getBarCenterX(clampedReplayIdx)}
+                  y1={PAD_T}
+                  y2={PAD_T + PLOT_H}
+                  stroke="rgba(245, 166, 35, 0.55)"
+                  strokeWidth="1.25"
+                  strokeDasharray="3 3"
+                  pointerEvents="none"
+                />
+              )}
 
               {/* Hover Crosshair */}
               {hoverIdx !== null && hoveredCandle && (
@@ -789,7 +831,11 @@ export function LiveCandleExecutionChart({
                                 : 'font-semibold text-[#F5F2EB]'
                           }
                         >
-                          {m.side === 'LONG' ? '▲ LONG' : m.side === 'SHORT' ? '▼ SHORT' : '✕ EXIT'}
+                          {m.side === 'LONG'
+                            ? '▲ BUY (Long)'
+                            : m.side === 'SHORT'
+                              ? '▼ SHORT'
+                              : '✕ EXIT'}
                         </span>
                         <span className="tabular-nums text-[#FFD166]">
                           @${formatAssetPrice(activeAsset, m.price)}
@@ -807,13 +853,22 @@ export function LiveCandleExecutionChart({
       {/* Execution Legend + Overlaid Bot Live Thought Shortcut */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
         <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-[#8F98AD]">
-          <span className="inline-flex items-center gap-1 text-[#2EE59D]">
-            <span>▲</span> LONG
+          <span
+            title="Bot opened a LONG position — betting price goes UP"
+            className="inline-flex cursor-help items-center gap-1 text-[#2EE59D]"
+          >
+            <span>▲</span> BUY
           </span>
-          <span className="inline-flex items-center gap-1 text-[#FF4D6D]">
+          <span
+            title="Bot opened a SHORT position — betting price goes DOWN"
+            className="inline-flex cursor-help items-center gap-1 text-[#FF4D6D]"
+          >
             <span>▼</span> SHORT
           </span>
-          <span className="inline-flex items-center gap-1 text-[#F5F2EB]">
+          <span
+            title="Bot exited its position back to cash"
+            className="inline-flex cursor-help items-center gap-1 text-[#F5F2EB]"
+          >
             <span>✕</span> EXIT
           </span>
           {activeBot && activeBrain && (
