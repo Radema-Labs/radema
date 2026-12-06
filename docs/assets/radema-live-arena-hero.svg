@@ -1,59 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 314" width="1200" height="314" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 326" width="1200" height="326" fill="none">
   <defs>
-    <linearGradient id="bgCard" x1="0" y1="0" x2="1200" y2="300" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#07090D" />
-      <stop offset="50%" stop-color="#0B0E14" />
-      <stop offset="100%" stop-color="#07080C" />
+    <linearGradient id="bgCard" x1="0" y1="0" x2="1200" y2="326" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06080C" />
+      <stop offset="50%" stop-color="#0B0E15" />
+      <stop offset="100%" stop-color="#06080C" />
     </linearGradient>
-    <radialGradient id="amberHalo" cx="28%" cy="48%" r="42%">
-      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.14" />
+    <radialGradient id="amberHalo" cx="26%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.15" />
       <stop offset="100%" stop-color="#F5A623" stop-opacity="0" />
     </radialGradient>
-    <radialGradient id="emeraldHalo" cx="78%" cy="48%" r="36%">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.10" />
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0" />
+    <radialGradient id="emeraldHalo" cx="78%" cy="48%" r="38%">
+      <stop offset="0%" stop-color="#2EE59D" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#2EE59D" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="amberArea" x1="0" y1="90" x2="0" y2="250" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.22" />
+    <linearGradient id="amberArea" x1="0" y1="90" x2="0" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.24" />
       <stop offset="100%" stop-color="#F5A623" stop-opacity="0" />
     </linearGradient>
     <linearGradient id="borderShine" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.06" />
-      <stop offset="50%" stop-color="#F5A623" stop-opacity="0.32" />
+      <stop offset="50%" stop-color="#F5A623" stop-opacity="0.38" />
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
-    </linearGradient>
-    <linearGradient id="flowAmber" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.2" />
-      <stop offset="50%" stop-color="#F5D08A" stop-opacity="1" />
-      <stop offset="100%" stop-color="#F5A623" stop-opacity="0.2" />
     </linearGradient>
   </defs>
 
   <style>
-    .title { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #F5F2EB; letter-spacing: 0.04em; }
-    .sub { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #8B93A3; }
+    .title { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #F5F2EB; letter-spacing: 0.05em; }
+    .sub { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #8F98AD; }
     .mono { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F5F2EB; }
-    .mono-dim { font: 500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #6B7280; }
+    .mono-dim { font: 500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #737D91; }
     .mono-amber { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F5A623; }
-    .mono-green { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #10B981; }
+    .mono-green { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #2EE59D; }
     .pill-text { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F5F2EB; }
 
     .curve-glow-1 { stroke-dasharray: 64 520; animation: travelPulse 3.6s linear infinite; }
     .curve-glow-2 { stroke-dasharray: 54 520; animation: travelPulse 4.2s linear 0.7s infinite; }
     .curve-glow-3 { stroke-dasharray: 46 520; animation: travelPulse 4.8s linear 1.3s infinite; }
     .area-fade { opacity: 0.92; animation: areaBreathe 4.5s ease-in-out infinite; }
-
     .live-dot { transform-box: fill-box; transform-origin: center; animation: pulseDot 2s ease-in-out infinite; }
     .live-ring { transform-box: fill-box; transform-origin: center; animation: expandRing 2.2s ease-out infinite; }
     .tip-float-1 { animation: floatY1 4s ease-in-out infinite; }
     .tip-float-2 { animation: floatY2 4.6s ease-in-out infinite; }
     .tip-float-3 { animation: floatY3 5.2s ease-in-out infinite; }
-
     .conduit-dash { stroke-dasharray: 8 10; animation: dashFlow 1.8s linear infinite; }
-    .conduit-dash-slow { stroke-dasharray: 6 12; animation: dashFlow 2.6s linear infinite; }
-    .bar-fill-1 { transform-origin: 676px 0; animation: barPulse 4.4s ease-in-out infinite; }
-    .bar-fill-2 { transform-origin: 676px 0; animation: barPulse 4.4s ease-in-out 0.4s infinite; }
-    .bar-fill-3 { transform-origin: 676px 0; animation: barPulse 4.4s ease-in-out 0.8s infinite; }
+    .bar-fill-1 { animation: barPulse 4.2s ease-in-out infinite; }
+    .bar-fill-2 { animation: barPulse 4.2s ease-in-out 0.4s infinite; }
+    .bar-fill-3 { animation: barPulse 4.2s ease-in-out 0.8s infinite; }
 
     @keyframes travelPulse { from { stroke-dashoffset: 584; } to { stroke-dashoffset: 0; } }
     @keyframes areaBreathe { 0%, 100% { opacity: 0.78; } 50% { opacity: 1; } }
@@ -63,126 +55,131 @@
     @keyframes floatY2 { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(3px); } }
     @keyframes floatY3 { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-2px); } }
     @keyframes dashFlow { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
-    @keyframes barPulse { 0%, 100% { opacity: 0.88; } 50% { opacity: 1; } }
+    @keyframes barPulse { 0%, 100% { opacity: 0.86; } 50% { opacity: 1; } }
   </style>
 
   <!-- Outer Smoked-Glass Obsidian Shell -->
-  <rect x="1" y="1" width="1198" height="312" rx="14" fill="url(#bgCard)" stroke="url(#borderShine)" stroke-width="1" />
-  <rect x="1" y="1" width="1198" height="312" rx="14" fill="url(#amberHalo)" />
-  <rect x="1" y="1" width="1198" height="312" rx="14" fill="url(#emeraldHalo)" />
+  <rect x="1" y="1" width="1198" height="324" rx="14" fill="url(#bgCard)" stroke="url(#borderShine)" stroke-width="1" />
+  <rect x="1" y="1" width="1198" height="324" rx="14" fill="url(#amberHalo)" />
+  <rect x="1" y="1" width="1198" height="324" rx="14" fill="url(#emeraldHalo)" />
 
   <!-- Vertical Center Hairline -->
-  <line x1="636" y1="22" x2="636" y2="292" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1" />
+  <line x1="634" y1="22" x2="634" y2="304" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1" />
 
-  <!-- LEFT PANEL: LIVE 30-MINUTE ARENA STAGE -->
+  <!-- LEFT PANEL: ARENA BROADCAST v5 -->
   <g>
-    <circle cx="34" cy="36" r="4" fill="#10B981" class="live-dot" />
-    <circle cx="34" cy="36" r="4" stroke="#10B981" stroke-width="1.2" class="live-ring" />
-    <text x="46" y="40" class="title">LIVE 30-MINUTE OUT-OF-SAMPLE ARENA</text>
-    <text x="46" y="56" class="sub">Real-time HyperCore WebSocket Mark-to-Market · 1m Closed Bars</text>
+    <circle cx="34" cy="36" r="4" fill="#2EE59D" class="live-dot" />
+    <circle cx="34" cy="36" r="4" stroke="#2EE59D" stroke-width="1.2" class="live-ring" />
+    <text x="46" y="40" class="title">ARENA BROADCAST v5 · LIVE 30M STAGE</text>
+    <text x="46" y="56" class="sub">4-Market AI Pulse · 1m Execution Candles · 30m Replay · Zero-Gas Pick'em</text>
 
     <!-- Top Right Mode Pill -->
-    <rect x="498" y="25" width="114" height="24" rx="6" fill="#11151E" stroke="#F5A623" stroke-opacity="0.35" />
-    <text x="555" y="41" text-anchor="middle" class="mono-amber">48 ROUNDS / DAY</text>
+    <rect x="494" y="25" width="118" height="24" rx="6" fill="#11151E" stroke="#F5A623" stroke-opacity="0.38" />
+    <text x="553" y="41" text-anchor="middle" class="mono-amber">48 ROUNDS / DAY</text>
 
     <!-- Chart Grid -->
-    <line x1="28" y1="92" x2="482" y2="92" stroke="#FFFFFF" stroke-opacity="0.05" stroke-dasharray="3 5" />
-    <line x1="28" y1="142" x2="482" y2="142" stroke="#FFFFFF" stroke-opacity="0.05" stroke-dasharray="3 5" />
-    <line x1="28" y1="192" x2="482" y2="192" stroke="#FFFFFF" stroke-opacity="0.09" />
-    <line x1="28" y1="242" x2="482" y2="242" stroke="#FFFFFF" stroke-opacity="0.05" stroke-dasharray="3 5" />
-    <text x="28" y="187" class="mono-dim">$10,000 BASELINE</text>
+    <line x1="28" y1="92" x2="480" y2="92" stroke="#FFFFFF" stroke-opacity="0.05" stroke-dasharray="3 5" />
+    <line x1="28" y1="142" x2="480" y2="142" stroke="#FFFFFF" stroke-opacity="0.05" stroke-dasharray="3 5" />
+    <line x1="28" y1="192" x2="480" y2="192" stroke="#FFFFFF" stroke-opacity="0.10" />
+    <line x1="28" y1="242" x2="480" y2="242" stroke="#FFFFFF" stroke-opacity="0.05" stroke-dasharray="3 5" />
+    <text x="28" y="187" class="mono-dim">$10,000 NOTIONAL BASELINE</text>
 
     <!-- Dashed Benchmark (HYPE HOLD) -->
-    <path d="M 28 192 C 95 196, 150 212, 215 204 C 280 196, 355 224, 480 214" stroke="#9CA3AF" stroke-opacity="0.45" stroke-width="1.3" stroke-dasharray="5 5" />
+    <path d="M 28 192 C 95 196, 150 212, 215 204 C 280 196, 355 224, 478 214" stroke="#9CA3AF" stroke-opacity="0.45" stroke-width="1.3" stroke-dasharray="5 5" />
 
     <!-- Amber Area Under Top Curve -->
-    <path class="area-fade" d="M 28 192 C 95 184, 152 162, 218 156 C 286 150, 340 120, 405 112 C 440 107, 460 102, 480 98 L 480 242 L 28 242 Z" fill="url(#amberArea)" />
+    <path class="area-fade" d="M 28 192 C 95 184, 152 162, 218 156 C 286 150, 340 120, 405 112 C 440 107, 460 102, 478 98 L 478 242 L 28 242 Z" fill="url(#amberArea)" />
 
-    <!-- Top 3 Always-Visible Base Curves + Continuous Shimmer Pulses -->
-    <path d="M 28 192 C 95 184, 152 162, 218 156 C 286 150, 340 120, 405 112 C 440 107, 460 102, 480 98" stroke="#F5A623" stroke-opacity="0.72" stroke-width="2.2" stroke-linecap="round" />
-    <path class="curve-glow-1" d="M 28 192 C 95 184, 152 162, 218 156 C 286 150, 340 120, 405 112 C 440 107, 460 102, 480 98" stroke="#FDE6B0" stroke-width="2.6" stroke-linecap="round" />
+    <!-- Top 3 Curves + Shimmer Pulses -->
+    <path d="M 28 192 C 95 184, 152 162, 218 156 C 286 150, 340 120, 405 112 C 440 107, 460 102, 478 98" stroke="#F5A623" stroke-opacity="0.78" stroke-width="2.2" stroke-linecap="round" />
+    <path class="curve-glow-1" d="M 28 192 C 95 184, 152 162, 218 156 C 286 150, 340 120, 405 112 C 440 107, 460 102, 478 98" stroke="#FDE6B0" stroke-width="2.6" stroke-linecap="round" />
 
-    <path d="M 28 192 C 90 190, 158 175, 224 170 C 292 165, 350 152, 412 142 C 445 136, 465 135, 480 132" stroke="#10B981" stroke-opacity="0.68" stroke-width="1.9" stroke-linecap="round" />
-    <path class="curve-glow-2" d="M 28 192 C 90 190, 158 175, 224 170 C 292 165, 350 152, 412 142 C 445 136, 465 135, 480 132" stroke="#6EE7B7" stroke-width="2.3" stroke-linecap="round" />
+    <path d="M 28 192 C 90 190, 158 175, 224 170 C 292 165, 350 152, 412 142 C 445 136, 465 135, 478 132" stroke="#2EE59D" stroke-opacity="0.72" stroke-width="1.9" stroke-linecap="round" />
+    <path class="curve-glow-2" d="M 28 192 C 90 190, 158 175, 224 170 C 292 165, 350 152, 412 142 C 445 136, 465 135, 478 132" stroke="#A7F3D0" stroke-width="2.3" stroke-linecap="round" />
 
-    <path d="M 28 192 C 102 198, 165 185, 232 182 C 298 179, 360 174, 418 168 C 448 165, 466 164, 480 163" stroke="#E5E7EB" stroke-opacity="0.52" stroke-width="1.6" stroke-linecap="round" />
-    <path class="curve-glow-3" d="M 28 192 C 102 198, 165 185, 232 182 C 298 179, 360 174, 418 168 C 448 165, 466 164, 480 163" stroke="#FFFFFF" stroke-width="2.0" stroke-linecap="round" />
+    <path d="M 28 192 C 102 198, 165 185, 232 182 C 298 179, 360 174, 418 168 C 448 165, 466 164, 478 163" stroke="#E5E7EB" stroke-opacity="0.54" stroke-width="1.6" stroke-linecap="round" />
+    <path class="curve-glow-3" d="M 28 192 C 102 198, 165 185, 232 182 C 298 179, 360 174, 418 168 C 448 165, 466 164, 478 163" stroke="#FFFFFF" stroke-width="2.0" stroke-linecap="round" />
 
     <!-- Glowing Tip Nodes & Callout Pills -->
     <g class="tip-float-1">
-      <circle cx="480" cy="98" r="4" fill="#F5A623" />
-      <circle cx="480" cy="98" r="4" stroke="#F5A623" stroke-width="1.2" class="live-ring" />
-      <line x1="486" y1="98" x2="496" y2="98" stroke="#F5A623" stroke-opacity="0.6" />
-      <rect x="496" y="85" width="116" height="26" rx="7" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.55" />
-      <circle cx="508" cy="98" r="4" fill="#F5A623" />
-      <text x="518" y="102" class="pill-text">RANK #1 · AI</text>
+      <circle cx="478" cy="98" r="4" fill="#F5A623" />
+      <circle cx="478" cy="98" r="4" stroke="#F5A623" stroke-width="1.2" class="live-ring" />
+      <line x1="484" y1="98" x2="494" y2="98" stroke="#F5A623" stroke-opacity="0.65" />
+      <rect x="494" y="85" width="118" height="26" rx="7" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.58" />
+      <circle cx="506" cy="98" r="4" fill="#F5A623" />
+      <text x="516" y="102" class="pill-text">#1 · LIVE OOS</text>
     </g>
 
     <g class="tip-float-2">
-      <circle cx="480" cy="132" r="3.5" fill="#10B981" />
-      <line x1="486" y1="132" x2="496" y2="132" stroke="#10B981" stroke-opacity="0.6" />
-      <rect x="496" y="119" width="116" height="26" rx="7" fill="#0F131C" stroke="#10B981" stroke-opacity="0.45" />
-      <circle cx="508" cy="132" r="4" fill="#10B981" />
-      <text x="518" y="136" class="pill-text">RANK #2 · AI</text>
+      <circle cx="478" cy="132" r="3.5" fill="#2EE59D" />
+      <line x1="484" y1="132" x2="494" y2="132" stroke="#2EE59D" stroke-opacity="0.6" />
+      <rect x="494" y="119" width="118" height="26" rx="7" fill="#0F131C" stroke="#2EE59D" stroke-opacity="0.45" />
+      <circle cx="506" cy="132" r="4" fill="#2EE59D" />
+      <text x="516" y="136" class="pill-text">#2 · EVOLVED</text>
     </g>
 
     <g class="tip-float-3">
-      <circle cx="480" cy="163" r="3.2" fill="#E5E7EB" />
-      <line x1="486" y1="163" x2="496" y2="163" stroke="#E5E7EB" stroke-opacity="0.45" />
-      <rect x="496" y="150" width="116" height="26" rx="7" fill="#0F131C" stroke="#FFFFFF" stroke-opacity="0.2" />
-      <circle cx="508" cy="163" r="4" fill="#E5E7EB" />
-      <text x="518" y="167" class="pill-text">RANK #3 · AI</text>
+      <circle cx="478" cy="163" r="3.2" fill="#E5E7EB" />
+      <line x1="484" y1="163" x2="494" y2="163" stroke="#E5E7EB" stroke-opacity="0.45" />
+      <rect x="494" y="150" width="118" height="26" rx="7" fill="#0F131C" stroke="#FFFFFF" stroke-opacity="0.22" />
+      <circle cx="506" cy="163" r="4" fill="#E5E7EB" />
+      <text x="516" y="167" class="pill-text">#3 · GENESIS</text>
     </g>
 
-    <!-- Bottom Strip Metrics -->
-    <rect x="28" y="254" width="584" height="26" rx="6" fill="#0D1017" stroke="#FFFFFF" stroke-opacity="0.06" />
-    <text x="42" y="271" class="mono-dim">MARKETS:</text>
-    <text x="104" y="271" class="mono">HYPE · BTC · ETH · SOL</text>
-    <text x="278" y="271" class="mono-dim">FRICTION:</text>
-    <text x="342" y="271" class="mono">5bps Taker + 2bps Slip + Funding</text>
+    <!-- Bottom Feature Strip -->
+    <rect x="28" y="256" width="584" height="44" rx="8" fill="#0D1017" stroke="#FFFFFF" stroke-opacity="0.06" />
+    <text x="42" y="274" class="mono-dim">MARKETS:</text>
+    <text x="102" y="274" class="mono">HYPE · BTC · ETH · SOL</text>
+    <text x="272" y="274" class="mono-dim">FRICTION:</text>
+    <text x="336" y="274" class="mono">5bps Taker + 2bps Slip + Funding</text>
+    <text x="42" y="291" class="mono-green">▶ 30M REPLAY SCRUBBER</text>
+    <text x="192" y="291" class="mono-dim">·</text>
+    <text x="206" y="291" class="mono-amber">OBSIDIAN FLEX CARDS</text>
+    <text x="348" y="291" class="mono-dim">·</text>
+    <text x="362" y="291" class="mono">ALL-TIME HALL OF FAME</text>
   </g>
 
-  <!-- RIGHT PANEL: IMMUTABLE 70/30 FLYWHEEL & VAULT DISTRIBUTION -->
+  <!-- RIGHT PANEL: WALK-AWAY VAULT v2 FLYWHEEL -->
   <g>
-    <text x="664" y="40" class="title">IMMUTABLE HYPE REWARD FLYWHEEL</text>
-    <text x="664" y="56" class="sub">Montra Ownerless FeeSplitter → Zero-Custody RademaVault.sol</text>
+    <text x="662" y="40" class="title">WALK-AWAY VAULT v2 · HYPE FLYWHEEL</text>
+    <text x="662" y="56" class="sub">Montra Ownerless FeeSplitter → Disjoint 3-Bucket RademaVault.sol</text>
 
     <!-- Top Source Split Boxes -->
-    <rect x="664" y="74" width="246" height="54" rx="9" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.45" />
-    <text x="678" y="95" class="mono-amber">70% → RADEMA VAULT</text>
-    <text x="678" y="114" class="sub">Native HYPE · Zero Owner Sweep</text>
+    <rect x="662" y="72" width="248" height="54" rx="9" fill="#0F131C" stroke="#F5A623" stroke-opacity="0.48" />
+    <text x="676" y="93" class="mono-amber">70% → RADEMA VAULT v2</text>
+    <text x="676" y="112" class="sub">Zero Sweep · 1h Optimistic Veto</text>
 
-    <rect x="926" y="74" width="246" height="54" rx="9" fill="#0D1017" stroke="#FFFFFF" stroke-opacity="0.1" />
-    <text x="940" y="95" class="mono">30% → TEAM &amp; COMPUTE</text>
-    <text x="940" y="114" class="sub">Transparent Ops &amp; RPC Treasury</text>
+    <rect x="926" y="72" width="246" height="54" rx="9" fill="#0D1017" stroke="#FFFFFF" stroke-opacity="0.1" />
+    <text x="940" y="93" class="mono">30% → TEAM &amp; COMPUTE</text>
+    <text x="940" y="112" class="sub">Transparent Ops &amp; RPC Treasury</text>
 
-    <!-- Animated Conduit Arrow from Vault down to 30m Release -->
-    <path d="M 787 128 L 787 156" stroke="#F5A623" stroke-opacity="0.85" stroke-width="2" class="conduit-dash" />
-    <polygon points="787,160 782,152 792,152" fill="#F5A623" />
+    <!-- Animated Conduit Arrow from Vault down to 30/70 Internal Split -->
+    <path d="M 786 126 L 786 154" stroke="#F5A623" stroke-opacity="0.85" stroke-width="2" class="conduit-dash" />
+    <polygon points="786,158 781,150 791,150" fill="#F5A623" />
 
-    <!-- 30m Release Strip -->
-    <rect x="664" y="162" width="508" height="32" rx="7" fill="#121620" stroke="#F5A623" stroke-opacity="0.28" />
-    <text x="678" y="182" class="mono-amber">10% RESERVE RELEASE / 30m</text>
-    <text x="874" y="182" class="mono-dim">|</text>
-    <text x="888" y="182" class="mono-green">&lt;= 15% ON-CHAIN EWMR CAP</text>
+    <!-- Internal Partition Strip -->
+    <rect x="662" y="160" width="510" height="32" rx="7" fill="#121620" stroke="#2EE59D" stroke-opacity="0.32" />
+    <text x="676" y="180" class="mono-green">30% ON-CHAIN 6h STREAM</text>
+    <text x="844" y="180" class="mono-dim">|</text>
+    <text x="858" y="180" class="mono-amber">70% ARENA RESERVE (10% / 30m · &lt;=15% CAP)</text>
 
     <!-- Vault Split Bars -->
-    <!-- 55% Active Alpha -->
-    <text x="664" y="216" class="mono">55% ACTIVE USER ALPHA</text>
-    <text x="1172" y="216" text-anchor="end" class="mono-dim">27.5% Pure Skill · 27.5% Stake-Backed</text>
-    <rect x="664" y="223" width="508" height="7" rx="3.5" fill="#151923" />
-    <rect x="664" y="223" width="280" height="7" rx="3.5" fill="#F5A623" class="bar-fill-1" />
+    <!-- 30% Autonomous Passive Stream -->
+    <text x="662" y="214" class="mono-green">30.0% PASSIVE sRDMA STREAM</text>
+    <text x="1172" y="214" text-anchor="end" class="mono-dim">O(1) Synthetix · Zero Keeper Dependency</text>
+    <rect x="662" y="221" width="510" height="7" rx="3.5" fill="#151923" />
+    <rect x="662" y="221" width="153" height="7" rx="3.5" fill="#2EE59D" class="bar-fill-2" />
 
-    <!-- 30% Holder Yield -->
-    <text x="664" y="248" class="mono">30% PASSIVE sRDMA YIELD</text>
-    <text x="1172" y="248" text-anchor="end" class="mono-dim">O(1) Dwell-Weighted TWAB · 4h Boost</text>
-    <rect x="664" y="255" width="508" height="7" rx="3.5" fill="#151923" />
-    <rect x="664" y="255" width="152" height="7" rx="3.5" fill="#10B981" class="bar-fill-2" />
+    <!-- 55% Active Alpha -->
+    <text x="662" y="248" class="mono">55.0% ACTIVE USER ALPHA</text>
+    <text x="1172" y="248" text-anchor="end" class="mono-dim">27.5% Pure Skill · 27.5% Stake-Backed</text>
+    <rect x="662" y="255" width="510" height="7" rx="3.5" fill="#151923" />
+    <rect x="662" y="255" width="281" height="7" rx="3.5" fill="#F5A623" class="bar-fill-1" />
 
     <!-- 15% Jackpot -->
-    <text x="664" y="280" class="mono">15% HYPE SUPER-DRAW JACKPOT</text>
-    <text x="1172" y="280" text-anchor="end" class="mono-dim">1–3 Stakers · Canonical Block Entropy</text>
-    <rect x="664" y="287" width="508" height="7" rx="3.5" fill="#151923" />
-    <rect x="664" y="287" width="76" height="7" rx="3.5" fill="#E5E7EB" class="bar-fill-3" />
+    <text x="662" y="282" class="mono">15.0% HYPE SUPER-DRAW JACKPOT</text>
+    <text x="1172" y="282" text-anchor="end" class="mono-dim">1–3 Stakers · Canonical Block Entropy</text>
+    <rect x="662" y="289" width="510" height="7" rx="3.5" fill="#151923" />
+    <rect x="662" y="289" width="76" height="7" rx="3.5" fill="#E5E7EB" class="bar-fill-3" />
   </g>
 </svg>
