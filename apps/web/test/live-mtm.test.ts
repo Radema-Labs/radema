@@ -713,19 +713,19 @@ describe('Arena Clarity Helpers (4-Market AI Pulse Radar, Narrator & Audio FX)',
     expect(byAsset.HYPE.flatCount).toBe(0);
     expect(byAsset.HYPE.upPct + byAsset.HYPE.downPct + byAsset.HYPE.flatPct).toBe(100);
     expect(byAsset.HYPE.dominantDirection).toBe('UP');
-    expect(byAsset.HYPE.consensusLabel).toBe('67% Betting UP ↑');
+    expect(byAsset.HYPE.consensusLabel).toBe('67% UP ↑');
 
-    // BTC: Calm mood, flat dominates => Waiting for setup
+    // BTC: Calm mood, flat dominates => Waiting
     expect(byAsset.BTC.mood).toBe('Calm');
     expect(byAsset.BTC.totalBots).toBe(3);
     expect(byAsset.BTC.upPct + byAsset.BTC.downPct + byAsset.BTC.flatPct).toBe(100);
     expect(byAsset.BTC.dominantDirection).toBe('FLAT');
-    expect(byAsset.BTC.consensusLabel).toBe('Waiting for setup');
+    expect(byAsset.BTC.consensusLabel).toBe('Waiting');
 
-    // ETH: Active mood, 2 DOWN vs 1 UP => 67% Betting DOWN ↓
+    // ETH: Active mood, 2 DOWN vs 1 UP => 67% DOWN ↓
     expect(byAsset.ETH.mood).toBe('Active');
     expect(byAsset.ETH.dominantDirection).toBe('DOWN');
-    expect(byAsset.ETH.consensusLabel).toBe('67% Betting DOWN ↓');
+    expect(byAsset.ETH.consensusLabel).toBe('67% DOWN ↓');
 
     // SOL: Turbulent mood, 0 public bots (user bot strictly ignored!)
     expect(byAsset.SOL.mood).toBe('Turbulent');
@@ -733,7 +733,7 @@ describe('Arena Clarity Helpers (4-Market AI Pulse Radar, Narrator & Audio FX)',
     expect(byAsset.SOL.upPct).toBe(0);
     expect(byAsset.SOL.downPct).toBe(0);
     expect(byAsset.SOL.flatPct).toBe(0);
-    expect(byAsset.SOL.consensusLabel).toBe('Waiting for setup');
+    expect(byAsset.SOL.consensusLabel).toBe('Waiting');
   });
 
   it('builds deterministic plain-English narration for live lead, flat market, replay mode, and excludes user strategies', () => {
@@ -818,6 +818,19 @@ describe('Arena Clarity Helpers (4-Market AI Pulse Radar, Narrator & Audio FX)',
     expect(flatCall).toContain('BTC is trading flat');
     expect(flatCall).toContain('Most AI bots are waiting in cash');
     expect(flatCall).toContain('with 6m left');
+
+    // Deduplicate "waiting in cash" when both crowd and #1 leader are flat
+    const flatLeaderCall = buildLiveRaceNarration({
+      activeAsset: 'BTC',
+      marketPulse: pulse,
+      strategies,
+      metricsById,
+      liveRankedIds: ['PUB-2', 'PUB-1'],
+      liveAnchors,
+      remainingMs: 6 * 60_000,
+    });
+    expect(flatLeaderCall.match(/waiting in cash/g)?.length).toBe(1);
+    expect(flatLeaderCall).toContain('holding flat');
 
     // Replay minute narration: strictly public bots only
     const replayCall = buildLiveRaceNarration({

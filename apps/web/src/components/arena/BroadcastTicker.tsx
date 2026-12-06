@@ -53,12 +53,12 @@ function getTickerBadge(type: BattleEventType): {
     case 'OPEN_SHORT':
       return {
         label: 'SHORT',
-        className: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        className: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
       };
     case 'FLIP_SHORT':
       return {
         label: 'FLIP SHORT',
-        className: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        className: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
       };
     case 'CLOSE':
       return {
@@ -200,8 +200,8 @@ export function BroadcastTicker({
           }}
           className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left sm:gap-2.5"
         >
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#F5A623]/60 bg-[#F5A623]/20 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#FFD166]">
-            <Crown className="h-3 w-3 text-[#FFD166]" />
+          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[#F5A623]/60 bg-[#F5A623]/20 px-2 py-1 font-mono text-[10px] leading-none font-semibold tracking-wider text-[#FFD166]">
+            <Crown className="h-3 w-3 shrink-0 text-[#FFD166]" />
             LEAD CHANGE
           </span>
           <AgentSigil strategyId={overtakeAlert.strategyId} size={22} />
@@ -237,11 +237,14 @@ export function BroadcastTicker({
       className="radema-card flex min-h-[44px] items-center justify-between gap-2 overflow-hidden rounded-xl px-2.5 py-2 sm:gap-3 sm:px-3.5"
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden sm:gap-2.5">
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.09] bg-[#050608]/85 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166] sm:gap-1.5 sm:px-2 sm:text-[10px]">
+        <span
+          aria-label="Play-by-play"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-white/[0.09] bg-[#050608]/85 px-1.5 py-1 font-mono text-[9.5px] leading-none font-semibold tracking-wider text-[#FFD166] sm:gap-1.5 sm:px-2 sm:text-[10px]"
+        >
           <Radio
-            className={`h-3 w-3 text-[#F5A623] ${prefersReducedMotion ? '' : 'animate-pulse'}`}
+            className={`h-3 w-3 shrink-0 text-[#F5A623] ${prefersReducedMotion ? '' : 'animate-pulse'}`}
           />
-          PLAY-BY-PLAY
+          <span className="hidden sm:inline">PLAY-BY-PLAY</span>
         </span>
 
         {activeEvent ? (
@@ -267,17 +270,20 @@ export function BroadcastTicker({
               </span>
             )}
             <span
-              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide sm:text-[9.5px] ${
+              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1.5 py-1 font-mono text-[9px] leading-none font-semibold tracking-wide sm:text-[9.5px] ${
                 getTickerBadge(activeEvent.type).className
               }`}
             >
               {getTickerBadge(activeEvent.type).label}
             </span>
-            <span className="min-w-0 flex-1 truncate">
-              <span className="font-display text-xs font-semibold text-[#F5F2EB]">
+            <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+              <span className="max-w-[140px] shrink-0 truncate font-display text-xs leading-snug font-semibold text-[#F5F2EB] sm:max-w-none">
                 {activeEvent.strategyName}
-              </span>{' '}
-              <span className="font-mono text-[11px] text-[#9FA8BE]">
+              </span>
+              <span aria-hidden="true" className="shrink-0 text-xs leading-snug text-white/25">
+                ·
+              </span>
+              <span className="min-w-0 truncate font-mono text-[11px] leading-snug text-[#9FA8BE]">
                 {activeEvent.detail}
               </span>
             </span>

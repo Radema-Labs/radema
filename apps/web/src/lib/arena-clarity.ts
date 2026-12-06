@@ -173,21 +173,21 @@ export function computeMarketPulseSummary({
     const { upPct, downPct, flatPct } = allocatePercentages(upCount, downCount, flatCount);
 
     let dominantDirection: 'UP' | 'DOWN' | 'FLAT' = 'FLAT';
-    let consensusLabel = 'Waiting for setup';
+    let consensusLabel = 'Waiting';
 
     if (totalBots > 0) {
       if (upCount > downCount && upCount >= flatCount) {
         dominantDirection = 'UP';
-        consensusLabel = `${upPct}% Betting UP ↑`;
+        consensusLabel = `${upPct}% UP ↑`;
       } else if (downCount > upCount && downCount >= flatCount) {
         dominantDirection = 'DOWN';
-        consensusLabel = `${downPct}% Betting DOWN ↓`;
+        consensusLabel = `${downPct}% DOWN ↓`;
       } else if (upCount === downCount && upCount > flatCount) {
         dominantDirection = 'FLAT';
-        consensusLabel = `Split ${upPct}% UP / ${downPct}% DOWN`;
+        consensusLabel = `${upPct}/${downPct} Split`;
       } else {
         dominantDirection = 'FLAT';
-        consensusLabel = 'Waiting for setup';
+        consensusLabel = 'Waiting';
       }
     }
 
@@ -356,6 +356,9 @@ export function buildLiveRaceNarration({
     activePulse.flatCount >= activePulse.downCount;
 
   if (isFlatMarket && mostlyWaiting) {
+    if (leaderDir === 0) {
+      return `${marketPhrase} · Most AI bots are waiting in cash, with #1 ${leader.genome.name} holding flat (${leaderUsdLabel} on $10K)${leadPhrase}${timePhrase}.`;
+    }
     return `${marketPhrase} · Most AI bots are waiting in cash while #1 ${leader.genome.name} is ${dirPhrase} (${leaderUsdLabel} on $10K)${leadPhrase}${timePhrase}.`;
   }
 

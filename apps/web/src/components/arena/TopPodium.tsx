@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Crown, Sparkles, User } from 'lucide-react';
+import { ArrowRight, Crown, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
 import type { ArenaUnitMode } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
@@ -26,6 +26,7 @@ export function formatMarketSide(
   liveMetrics?: LiveAgentMetrics,
 ): {
   label: string;
+  direction: 'long' | 'short' | 'flat' | 'perp';
   tone: string;
   tooltip: string;
 } {
@@ -34,20 +35,23 @@ export function formatMarketSide(
   if (liveMetrics?.hasLiveAnchor) {
     if (liveMetrics.livePosition > 0) {
       return {
-        label: `▲ LONG ${asset}`,
+        label: `LONG ${asset}`,
+        direction: 'long',
         tone: 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]',
         tooltip: 'Betting price goes UP',
       };
     }
     if (liveMetrics.livePosition < 0) {
       return {
-        label: `▼ SHORT ${asset}`,
-        tone: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        label: `SHORT ${asset}`,
+        direction: 'short',
+        tone: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
         tooltip: 'Betting price goes DOWN',
       };
     }
     return {
-      label: `● FLAT ${asset}`,
+      label: `FLAT ${asset}`,
+      direction: 'flat',
       tone: 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]',
       tooltip: 'Waiting in cash',
     };
@@ -57,20 +61,23 @@ export function formatMarketSide(
   if (typeof sig === 'number') {
     if (sig > 0.05) {
       return {
-        label: `▲ LONG ${asset}`,
+        label: `LONG ${asset}`,
+        direction: 'long',
         tone: 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]',
         tooltip: 'Betting price goes UP',
       };
     }
     if (sig < -0.05) {
       return {
-        label: `▼ SHORT ${asset}`,
-        tone: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        label: `SHORT ${asset}`,
+        direction: 'short',
+        tone: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
         tooltip: 'Betting price goes DOWN',
       };
     }
     return {
-      label: `● FLAT ${asset}`,
+      label: `FLAT ${asset}`,
+      direction: 'flat',
       tone: 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]',
       tooltip: 'Waiting in cash',
     };
@@ -78,6 +85,7 @@ export function formatMarketSide(
 
   return {
     label: `${asset}-PERP`,
+    direction: 'perp',
     tone: 'border-white/[0.1] bg-white/[0.04] text-[#C5CCD9]',
     tooltip: `Competing on ${asset} perpetual`,
   };
@@ -235,7 +243,7 @@ export function TopPodium({
               onFocus={() => onHighlightGenome(item.genome.id)}
               onBlur={() => onHighlightGenome(null)}
               onClick={() => onInspectGenome(item.genome.id)}
-              className={`group flex flex-col justify-between rounded-2xl p-5 text-left transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623] ${
+              className={`group flex h-full flex-col rounded-2xl p-5 text-left transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623] ${
                 isFirst ? 'radema-card-amber' : 'radema-card'
               } ${
                 isHighlighted
@@ -244,30 +252,30 @@ export function TopPodium({
               }`}
             >
               {/* Top Row: Rank + Origin + Market/Side */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-nowrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
                   <span
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-0.5 font-mono text-xs leading-none font-semibold tabular-nums ${
                       isFirst
                         ? 'border-[#F5A623]/45 bg-[#F5A623]/18 text-[#FFD166]'
                         : 'border-white/[0.1] bg-white/[0.04] text-[#F5F2EB]'
                     }`}
                   >
-                    {isFirst && <Crown className="h-3 w-3 text-[#F5A623]" />}
+                    {isFirst && <Crown className="h-3 w-3 shrink-0 text-[#F5A623]" />}
                     #{rank}
                   </span>
 
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium ${
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px] leading-none font-medium ${
                       isUser
                         ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
                         : 'border-white/[0.1] bg-white/[0.04] text-[#C5CCD9]'
                     }`}
                   >
                     {isUser ? (
-                      <User className="h-2.5 w-2.5 text-[#F5A623]" />
+                      <User className="h-2.5 w-2.5 shrink-0 text-[#F5A623]" />
                     ) : (
-                      <Sparkles className="h-2.5 w-2.5 text-[#8F98AD]" />
+                      <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#8F98AD]" />
                     )}
                     {isUser ? 'User Agent' : 'Protocol AI'}
                   </span>
@@ -275,33 +283,36 @@ export function TopPodium({
 
                 <span
                   title={side.tooltip}
-                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wide ${side.tone}`}
+                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10px] leading-none font-semibold tracking-wide ${side.tone}`}
                 >
+                  {side.direction === 'long' && <TrendingUp className="h-2.5 w-2.5 shrink-0" />}
+                  {side.direction === 'short' && <TrendingDown className="h-2.5 w-2.5 shrink-0" />}
+                  {side.direction === 'flat' && <Minus className="h-2.5 w-2.5 shrink-0" />}
                   {side.label}
                 </span>
               </div>
 
               {/* Middle: Sigil + Name + Creator + Big Live PnL */}
-              <div className="mt-4">
+              <div className="mt-4 flex-1">
                 <div className="flex items-center gap-2.5">
                   <AgentSigil strategyId={item.genome.id} index={idx} size={34} />
                   <div className="min-w-0">
                     <div className="truncate font-display text-base font-semibold tracking-tight text-[#F5F2EB] transition-colors group-hover:text-[#FFD166]">
                       {item.genome.name}
                     </div>
-                    <div className="font-mono text-[11px] text-[#8F98AD]">{creator}</div>
+                    <div className="truncate font-mono text-[11px] text-[#8F98AD]">{creator}</div>
                   </div>
                 </div>
 
                 <div className="mt-4 flex items-baseline justify-between gap-2">
                   <span
-                    className={`font-mono text-3xl font-semibold tracking-tight tabular-nums transition-colors duration-200 ${pnlTone}`}
+                    className={`font-mono text-3xl leading-none font-semibold tracking-tight whitespace-nowrap tabular-nums transition-colors duration-200 ${pnlTone}`}
                   >
                     {unitMode === 'usd'
                       ? formatSignedUsd(pnlUsd, Math.abs(pnlUsd) >= 100 ? 0 : 2)
                       : formatSignedPct(pnlPct, 2)}
                   </span>
-                  <span className="font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                  <span className="shrink-0 font-mono text-[11px] leading-none whitespace-nowrap tabular-nums text-[#8F98AD]">
                     {unitMode === 'usd'
                       ? formatSignedPct(pnlPct, 2)
                       : formatSignedUsd(pnlUsd, 2)}
@@ -310,9 +321,15 @@ export function TopPodium({
 
                 {/* Visual Lead-Gap / Chase Progress Bar */}
                 <div className="mt-3 flex flex-col gap-1">
-                  <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8F98AD]">
-                    <span>{isFirst ? 'Round Pace' : 'Chase vs #1'}</span>
-                    <span className={isFirst ? 'text-[#FFD166]' : 'text-[#9FA8BE]'}>
+                  <div className="flex min-w-0 items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                    <span className="shrink-0 whitespace-nowrap">
+                      {isFirst ? 'Round Pace' : 'Chase vs #1'}
+                    </span>
+                    <span
+                      className={`min-w-0 truncate text-right ${
+                        isFirst ? 'text-[#FFD166]' : 'text-[#9FA8BE]'
+                      }`}
+                    >
                       {gapSummary}
                     </span>
                   </div>
@@ -334,13 +351,13 @@ export function TopPodium({
               {/* Footer: Prize Eligibility + Inspect */}
               <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px]">
                 <span
-                  className={
+                  className={`min-w-0 truncate ${
                     isUser
                       ? item.passedGate
                         ? 'font-medium text-[#FFD166]'
                         : 'text-[#8F98AD]'
                       : 'text-[#8F98AD]'
-                  }
+                  }`}
                 >
                   {isUser
                     ? item.passedGate
@@ -348,7 +365,7 @@ export function TopPodium({
                       : 'Below Survival Gate'
                     : 'Benchmark AI · 0% Prize Cut'}
                 </span>
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#9FA8BE] transition-colors group-hover:text-[#FFD166]">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[11px] text-[#9FA8BE] transition-colors group-hover:text-[#FFD166]">
                   Inspect
                   <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
                 </span>

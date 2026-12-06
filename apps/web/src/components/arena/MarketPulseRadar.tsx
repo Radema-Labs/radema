@@ -109,7 +109,7 @@ export function MarketPulseRadar({
                 </span>
                 <span
                   title={`${item.mood} (${item.volRatio.toFixed(2)}x volatility) — ${moodStyle.title}`}
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium leading-none ${moodStyle.badge}`}
+                  className={`shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-medium ${moodStyle.badge}`}
                 >
                   {item.mood}
                 </span>
@@ -117,11 +117,11 @@ export function MarketPulseRadar({
 
               {/* Middle Row: Live Price + 30m % Move */}
               <div className="mt-2 flex min-w-0 items-baseline justify-between gap-1.5">
-                <span className="truncate font-mono text-sm font-semibold tabular-nums text-[#F5F2EB] sm:text-base">
+                <span className="min-w-0 truncate font-mono text-[13px] font-semibold whitespace-nowrap tabular-nums text-[#F5F2EB] sm:text-base">
                   {item.price !== null ? `$${formatAssetPrice(item.asset, item.price)}` : '—'}
                 </span>
                 <span
-                  className={`shrink-0 font-mono text-[10.5px] font-semibold tabular-nums sm:text-[11px] ${
+                  className={`shrink-0 whitespace-nowrap font-mono text-[10.5px] font-semibold tabular-nums sm:text-[11px] ${
                     changePct === null
                       ? 'text-[#8F98AD]'
                       : isUpMove
@@ -172,11 +172,11 @@ export function MarketPulseRadar({
                 </div>
 
                 <div className="flex min-w-0 items-center justify-between gap-1 font-mono text-[10px]">
-                  <span className={`truncate font-medium ${consensusTextClass}`}>
+                  <span className={`truncate whitespace-nowrap font-medium ${consensusTextClass}`}>
                     {item.consensusLabel}
                   </span>
                   {item.totalBots > 0 && (
-                    <span className="hidden shrink-0 tabular-nums text-[#7D869B] sm:inline">
+                    <span className="hidden shrink-0 whitespace-nowrap tabular-nums text-[#7D869B] sm:inline">
                       {item.totalBots} AI
                     </span>
                   )}
