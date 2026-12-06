@@ -27,25 +27,29 @@ export function formatMarketSide(
 ): {
   label: string;
   tone: string;
+  tooltip: string;
 } {
   const asset = item.genome.asset;
 
   if (liveMetrics?.hasLiveAnchor) {
     if (liveMetrics.livePosition > 0) {
       return {
-        label: `LONG ${asset}`,
+        label: `▲ LONG ${asset}`,
         tone: 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]',
+        tooltip: 'Betting price goes UP',
       };
     }
     if (liveMetrics.livePosition < 0) {
       return {
-        label: `SHORT ${asset}`,
+        label: `▼ SHORT ${asset}`,
         tone: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        tooltip: 'Betting price goes DOWN',
       };
     }
     return {
-      label: `FLAT ${asset}`,
+      label: `● FLAT ${asset}`,
       tone: 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]',
+      tooltip: 'Waiting in cash',
     };
   }
 
@@ -53,25 +57,29 @@ export function formatMarketSide(
   if (typeof sig === 'number') {
     if (sig > 0.05) {
       return {
-        label: `LONG ${asset}`,
+        label: `▲ LONG ${asset}`,
         tone: 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]',
+        tooltip: 'Betting price goes UP',
       };
     }
     if (sig < -0.05) {
       return {
-        label: `SHORT ${asset}`,
+        label: `▼ SHORT ${asset}`,
         tone: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        tooltip: 'Betting price goes DOWN',
       };
     }
     return {
-      label: `FLAT ${asset}`,
+      label: `● FLAT ${asset}`,
       tone: 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]',
+      tooltip: 'Waiting in cash',
     };
   }
 
   return {
     label: `${asset}-PERP`,
     tone: 'border-white/[0.1] bg-white/[0.04] text-[#C5CCD9]',
+    tooltip: `Competing on ${asset} perpetual`,
   };
 }
 
@@ -147,7 +155,25 @@ export function TopPodium({
       </div>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        {podium.map((item, idx) => {
+        {(() => {
+          const leaderItem = podium[0]!;
+          const leaderLive = metricsById[leaderItem.genome.id];
+          const leaderPct = leaderLive ? leaderLive.liveReturnPct : leaderItem.simulation.netReturnPct;
+          const leaderUsd = leaderLive ? leaderLive.liveDollarPnl : (leaderPct / 100) * 10_000;
+          const runnerUpItem = podium[1];
+          const runnerUpLive = runnerUpItem ? metricsById[runnerUpItem.genome.id] : undefined;
+          const runnerUpPct = runnerUpItem
+            ? runnerUpLive
+              ? runnerUpLive.liveReturnPct
+              : runnerUpItem.simulation.netReturnPct
+            : leaderPct;
+          const runnerUpUsd = runnerUpItem
+            ? runnerUpLive
+              ? runnerUpLive.liveDollarPnl
+              : (runnerUpPct / 100) * 10_000
+            : leaderUsd;
+
+          return podium.map((item, idx) => {
           const rank = idx + 1;
           const isFirst = rank === 1;
           const isUser = item.genome.origin === 'user';
@@ -161,6 +187,42 @@ export function TopPodium({
 
           // Keep positive PnL strictly Surgical Emerald even on minor intra-tick pullbacks
           const pnlTone = isPositive ? 'text-[#2EE59D]' : 'text-[#FF4D6D]';
+
+          // Visual Lead-Gap / Chase Progress Bar relative to #1
+          const spreadFromLeaderPct = leaderPct - pnlPct;
+          const spreadFromLeaderUsd = leaderUsd - pnlUsd;
+          const chaseFillPct = isFirst
+            ? 100
+            : spreadFromLeaderPct <= 0
+              ? 98
+              : Math.max(12, Math.min(96, Math.round(100 * Math.exp(-spreadFromLeaderPct / 1.2))));
+
+          let gapSummary: string;
+          if (isFirst) {
+            const leadDeltaUsd = leaderUsd - runnerUpUsd;
+            const leadDeltaPct = leaderPct - runnerUpPct;
+            if (!runnerUpItem) {
+              gapSummary = 'Leading the round';
+            } else if (Math.abs(leadDeltaUsd) < 0.5 && Math.abs(leadDeltaPct) < 0.01) {
+              gapSummary = 'Neck & neck with #2';
+            } else if (leadDeltaPct < 0) {
+              gapSummary = 'Leading #2 on quality';
+            } else {
+              gapSummary =
+                unitMode === 'usd'
+                  ? `${formatSignedUsd(leadDeltaUsd, Math.abs(leadDeltaUsd) >= 100 ? 0 : 2)} ahead of #2`
+                  : `${formatSignedPct(leadDeltaPct, 2)} ahead of #2`;
+            }
+          } else if (Math.abs(spreadFromLeaderUsd) < 0.5 && Math.abs(spreadFromLeaderPct) < 0.01) {
+            gapSummary = 'Tied with #1';
+          } else if (spreadFromLeaderPct < 0) {
+            gapSummary = 'Ahead on PnL · trailing quality';
+          } else {
+            gapSummary =
+              unitMode === 'usd'
+                ? `${formatSignedUsd(-spreadFromLeaderUsd, Math.abs(spreadFromLeaderUsd) >= 100 ? 0 : 2)} behind #1`
+                : `${formatSignedPct(-spreadFromLeaderPct, 2)} behind #1`;
+          }
 
           return (
             <motion.button
@@ -212,6 +274,7 @@ export function TopPodium({
                 </div>
 
                 <span
+                  title={side.tooltip}
                   className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wide ${side.tone}`}
                 >
                   {side.label}
@@ -244,6 +307,28 @@ export function TopPodium({
                       : formatSignedUsd(pnlUsd, 2)}
                   </span>
                 </div>
+
+                {/* Visual Lead-Gap / Chase Progress Bar */}
+                <div className="mt-3 flex flex-col gap-1">
+                  <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                    <span>{isFirst ? 'Round Pace' : 'Chase vs #1'}</span>
+                    <span className={isFirst ? 'text-[#FFD166]' : 'text-[#9FA8BE]'}>
+                      {gapSummary}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      className={`h-full rounded-full ${
+                        prefersReducedMotion ? '' : 'transition-all duration-300'
+                      } ${
+                        isFirst
+                          ? 'bg-gradient-to-r from-[#F5A623] via-[#FFD166] to-[#2EE59D]'
+                          : 'bg-gradient-to-r from-[#8F98AD]/60 to-[#F5A623]/80'
+                      }`}
+                      style={{ width: `${chaseFillPct}%` }}
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Footer: Prize Eligibility + Inspect */}
@@ -270,7 +355,8 @@ export function TopPodium({
               </div>
             </motion.button>
           );
-        })}
+        });
+        })()}
       </div>
     </section>
   );

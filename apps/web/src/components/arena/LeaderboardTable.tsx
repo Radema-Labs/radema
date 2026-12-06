@@ -239,6 +239,7 @@ export function LeaderboardTable({
                     {/* Market & Side */}
                     <td className="px-3 py-3.5">
                       <span
+                        title={side.tooltip}
                         className={`inline-flex rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold tracking-wide ${side.tone}`}
                       >
                         {side.label}

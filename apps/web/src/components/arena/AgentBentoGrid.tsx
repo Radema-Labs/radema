@@ -201,20 +201,20 @@ export function AgentBentoGrid({
             const hasAnchor = Boolean(live?.hasLiveAnchor);
             const livePos = live?.livePosition ?? 0;
 
-            let statusLabel = 'FLAT';
-            let statusDotClass = 'bg-[#8F98AD]';
+            let statusLabel = `● FLAT`;
+            let statusTooltip = 'Waiting in cash';
             let statusPillClass = 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]';
             if (!hasAnchor && isUser) {
-              statusLabel = `${strategy.genome.asset}`;
-              statusDotClass = 'bg-[#F5A623]';
+              statusLabel = `● ${strategy.genome.asset}`;
+              statusTooltip = `Sealed position competing on ${strategy.genome.asset}`;
               statusPillClass = 'border-[#F5A623]/30 bg-[#F5A623]/10 text-[#FFD166]';
             } else if (livePos > 0) {
-              statusLabel = `LONG ${strategy.genome.asset}`;
-              statusDotClass = 'bg-[#2EE59D]';
+              statusLabel = `▲ LONG ${strategy.genome.asset}`;
+              statusTooltip = 'Betting price goes UP';
               statusPillClass = 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]';
             } else if (livePos < 0) {
-              statusLabel = `SHORT ${strategy.genome.asset}`;
-              statusDotClass = 'bg-[#F43F5E]';
+              statusLabel = `▼ SHORT ${strategy.genome.asset}`;
+              statusTooltip = 'Betting price goes DOWN';
               statusPillClass = 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]';
             }
 
@@ -293,16 +293,16 @@ export function AgentBentoGrid({
                   </div>
 
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wide ${statusPillClass}`}
+                    title={statusTooltip}
+                    className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wide ${statusPillClass}`}
                   >
-                    <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
                     {statusLabel}
                   </span>
                 </div>
 
                 {/* Element 2: Hero Live PnL + Mini Sparkline */}
                 <div className="flex items-end justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <div
                       className={`inline-block rounded-md px-1 -ml-1 font-mono text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-200 ${pnlColorClass} ${flashBgClass}`}
                     >
@@ -310,10 +310,28 @@ export function AgentBentoGrid({
                         ? formatSignedUsd(liveUsdPnl, Math.abs(liveUsdPnl) >= 100 ? 0 : 2)
                         : formatSignedPct(liveRetPct, 2)}
                     </div>
-                    <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#8F98AD]">
-                      {unitMode === 'usd'
-                        ? `${formatSignedPct(liveRetPct, 2)} · 30m Live`
-                        : `${formatSignedUsd(liveUsdPnl, 2)} · $10K sim`}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[#8F98AD]">
+                      <span title="Live forward test on real HyperCore prices — never backtested">
+                        {unitMode === 'usd'
+                          ? `${formatSignedPct(liveRetPct, 2)} · 30m OOS`
+                          : `${formatSignedUsd(liveUsdPnl, 2)} · $10K sim`}
+                      </span>
+                      {Number.isFinite(strategy.qualityScore) && (
+                        <span
+                          title="Quality Score: Rewards steady, original profit — penalizes wild swings & copycats"
+                          className="cursor-help border-b border-dotted border-white/20 text-[#9FA8BE]"
+                        >
+                          Q {strategy.qualityScore.toFixed(2)}
+                        </span>
+                      )}
+                      {Number.isFinite(strategy.epochSharpe) && (
+                        <span
+                          title="Sharpe Ratio: Consistency of returns per unit of risk"
+                          className="cursor-help border-b border-dotted border-white/20 text-[#9FA8BE]"
+                        >
+                          Sharpe {strategy.epochSharpe.toFixed(1)}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -341,9 +359,12 @@ export function AgentBentoGrid({
                     </span>
                   ) : live && livePos !== 0 ? (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate">
+                      <span
+                        className="truncate"
+                        title={livePos > 0 ? 'Betting price goes UP' : 'Betting price goes DOWN'}
+                      >
                         <strong className={livePos > 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'}>
-                          {livePos > 0 ? 'LONG' : 'SHORT'} {Math.round(Math.abs(live.positionWeight) * 100)}%{' '}
+                          {livePos > 0 ? '▲ LONG' : '▼ SHORT'} {Math.round(Math.abs(live.positionWeight) * 100)}%{' '}
                           {strategy.genome.asset}
                         </strong>{' '}
                         · ${formatAssetPrice(strategy.genome.asset, live.markPx)}
@@ -359,7 +380,7 @@ export function AgentBentoGrid({
                       </span>
                     </div>
                   ) : (
-                    <span>FLAT · Scanning {strategy.genome.asset} 1m bars</span>
+                    <span title="Waiting in cash">● FLAT · Scanning {strategy.genome.asset} 1m bars</span>
                   )}
                 </div>
 
