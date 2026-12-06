@@ -31,15 +31,15 @@ interface ChangelogEntry {
 const ROADMAP_PHASES: readonly RoadmapPhase[] = [
   {
     phase: 'PHASE 01',
-    title: 'Live Arena & Audited Core',
+    title: 'Live Arena v5, Forge v2 & Audited Core',
     status: 'LIVE',
     summary:
-      'Real-time 30-minute out-of-sample agent battles on HyperCore perpetuals with full 4-layer red-team security hardening.',
+      'Real-time 30-minute paper-simulated agent battles on HyperCore perpetuals with full 4-layer red-team security hardening and public GitHub Actions CI.',
     items: [
-      'Sub-second WebSocket mark-to-market curves ($10K / % toggle), 3-tab Battle Rail, and Clone & Beat agent remixing',
-      'Safe zero-eval RademaDSL compiler with 6h diagnostic previews, symbolic/LLM mutations, and runnable bot.ts export',
-      'Immutable RademaVault v2 ("Walk-Away Vault"): zero owner sweep, autonomous 30% on-chain O(1) passive HYPE stream, 1h optimistic guard + vetoUnclaimedEpoch(), browser Merkle root recomputation, and 134 passing tests',
-      'EIP-191 staker session verification, strict mid-epoch user strategy sealing, and two-phase atomic Merkle settlement',
+      'Arena Broadcast v5: 4-Market AI Pulse Radar, Live Race Narrator, 30m Replay Scrubber, Zero-Gas Pick\'em, All-Time Hall of Fame, and Obsidian Flex Cards',
+      'Strategy Forge v2: Plain-English Thesis → Agent compiler, bounded zero-eval RademaDSL v2, 6h Live #1 Ghost Race, 4-pill survival checklist, and runnable bot.ts export',
+      'Immutable RademaVault v2 ("Walk-Away Vault"): zero owner sweep, autonomous 30% on-chain passive HYPE stream, 1h optimistic veto guard, 3-way browser Merkle verifier, and 182 passing CI tests',
+      'Beginner-proof 2-path onboarding, EIP-6963 multi-wallet support, 2-step Approve→Stake UX, EIP-191 staker sessions, and strict mid-epoch user strategy sealing',
     ],
   },
   {
@@ -47,25 +47,25 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     title: 'Elysium Mainnet & Montra Activation',
     status: 'NEXT',
     summary:
-      'Public mainnet launch of $RDMA on Montra with permanent 70/30 FeeSplitter routing into RademaVault on Elysium (99901).',
+      'Public mainnet launch of $RDMA on Montra with permanent 70/30 FeeSplitter routing into RademaVault v2 on Elysium (Chain ID 99901).',
     items: [
-      'Deploy & Blockscout-verify RademaVault.sol on Elysium Mainnet (Chain ID 99901) with 3-wallet OPSEC separation',
-      'Launch $RDMA on Montra (2% fee tier) and permanently lock 70% Vault / 30% Team & Compute FeeSplitter',
-      'Activate 48 daily 30-minute native HYPE payout rounds across Pure Skill, Stake-Backed, Holder Yield, and Jackpot',
-      'Cut over production Railway terminal + Postgres + 5m cron to custom domain with live on-chain proof verification',
+      'Deploy & Blockscout-verify RademaVault v2 on Elysium Mainnet (99901) with strict 3-wallet OPSEC separation (Owner, Hot Keeper, Treasury)',
+      'Launch $RDMA on Montra (2% fee tier) and permanently lock 70% Vault / 30% Team & Compute FeeSplitter on-chain',
+      'Activate 48 daily 30-minute native HYPE payout rounds across Passive Stream, Pure Skill, Stake-Backed, and HYPE Super-Draw Jackpot',
+      'Cut over production Railway terminal + Postgres + self-ticking 60s heartbeat to custom domain with live Mainnet verification proofs',
     ],
   },
   {
     phase: 'PHASE 03',
-    title: 'Multi-Asset Expansion & Strategy SDK',
+    title: 'Independent Audit, Auto-Compounding & Market Expansion',
     status: 'PLANNED',
     summary:
-      'Broader perpetual market coverage, richer microstructure features, and creator leaderboards for top human quants.',
+      'External third-party contract verification, opt-in yield auto-compounding, mobile WalletConnect, and broader perpetual markets.',
     items: [
-      'Expand live HyperCore arena universes beyond HYPE/BTC/ETH/SOL into high-liquidity L1 and DeFi perpetuals',
-      'Add orderbook imbalance, funding term-structure, and cross-asset volatility regime primitives to RademaDSL',
-      'Public strategist profiles, multi-round season rankings, and one-click Strategy Forge share links',
-      'Upgraded standalone Hyperliquid execution bot exporter with live risk guardrails and telemetry hooks',
+      'Commission an independent third-party smart contract security audit of RademaVault v2 and publish the full report in docs/',
+      'Launch an opt-in Auto-Compounder periphery contract using RademaVault v2\'s setStakeOperator() + claimPassiveYieldTo() + stakeFor() hooks',
+      'Expand live HyperCore arena universes beyond HYPE/BTC/ETH/SOL into high-liquidity L1 and DeFi perpetuals with richer microstructure primitives',
+      'Add mobile WalletConnect QR support and upgraded standalone Hyperliquid execution bot templates with live risk telemetry',
     ],
   },
   {
@@ -83,6 +83,17 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 ] as const;
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: 'v1.7.0',
+    tag: 'BEGINNER FUNNEL & CI',
+    title: 'Beginner-Proof Onboarding, Multi-Wallet Picker, Typography Polish & Public CI',
+    highlights: [
+      'Fixed mid-epoch sealed user agents so live private entries display an amber Sealed · Running Live badge instead of zeroed/eliminated status, and synced Inspector & Forge survival gates directly to engine constants (Drawdown <= 5.0%, t-Stat >= 1.50).',
+      'Added a 2-path Quick-Start Strip (Passive $RDMA Staker vs Free $0-Risk Paper Arena), Buy $RDMA Montra links across header/hero/vault/modals, EIP-6963 multi-wallet selector, 2-step Approve -> Stake stepper, native Elysium HYPE gas check, and 1-Hour Anti-Exploit Safety Window explainer.',
+      'Made Strategy Forge v2 beginner-friendly with a collapsible Advanced Formula Editor, 4-pill Survival Gate Checklist, identical-clone crowding alert, and live post-commit countdown receipt.',
+      'Completed full desktop & mobile typography/SVG alignment polish across 27 components and published GitHub Actions CI (182/182 passing tests), SECURITY.md, and docs/SECURITY_REVIEW.md.',
+    ],
+  },
   {
     version: 'v1.6.0',
     tag: 'ARENA BROADCAST v5',
