@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
-import { Activity, Cpu } from 'lucide-react';
+import { Activity, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { ASSETS, type AssetSymbol } from '@radema/engine';
 import type {
   AgentBrainSnapshot,
@@ -110,7 +110,7 @@ const CHART_H = 312;
 const PAD_L = 16;
 const PAD_R = 112;
 const PAD_T = 22;
-const PAD_B = 28;
+const PAD_B = 34;
 const PLOT_W = CHART_W - PAD_L - PAD_R;
 const PLOT_H = CHART_H - PAD_T - PAD_B;
 const VOL_H = 42;
@@ -447,7 +447,8 @@ export function LiveCandleExecutionChart({
                     />
                     <text
                       x={PAD_L + PLOT_W + 8}
-                      y={y + 3.5}
+                      y={y}
+                      dominantBaseline="central"
                       className="fill-[#8F98AD] font-mono text-[10px] tabular-nums"
                     >
                       ${formatAssetPrice(activeAsset, val)}
@@ -529,7 +530,8 @@ export function LiveCandleExecutionChart({
                         />
                         <text
                           x={pillCx}
-                          y={entryPillY + 3}
+                          y={entryPillY}
+                          dominantBaseline="central"
                           textAnchor="middle"
                           className="fill-[#FFD166] font-mono text-[8.5px] font-semibold tabular-nums"
                         >
@@ -545,7 +547,7 @@ export function LiveCandleExecutionChart({
                           x2={PAD_L + PLOT_W}
                           y1={stopLineY}
                           y2={stopLineY}
-                          stroke="#F43F5E"
+                          stroke="#FF4D6D"
                           strokeOpacity="0.7"
                           strokeWidth="1"
                           strokeDasharray="3 3"
@@ -557,13 +559,14 @@ export function LiveCandleExecutionChart({
                           height={18}
                           rx={4}
                           fill="#0B0D12"
-                          stroke="#F43F5E"
+                          stroke="#FF4D6D"
                           strokeOpacity="0.75"
                           strokeWidth="1"
                         />
                         <text
                           x={pillCx}
-                          y={stopPillY + 3}
+                          y={stopPillY}
+                          dominantBaseline="central"
                           textAnchor="middle"
                           className="fill-[#FF4D6D] font-mono text-[8.5px] font-semibold tabular-nums"
                         >
@@ -731,7 +734,8 @@ export function LiveCandleExecutionChart({
                     <text
                       key={`x-${idx}`}
                       x={getBarCenterX(idx)}
-                      y={CHART_H - 6}
+                      y={CHART_H - 12}
+                      dominantBaseline="central"
                       textAnchor={idx === 0 ? 'start' : idx === axisCandles.length - 1 ? 'end' : 'middle'}
                       className={`font-mono text-[10px] tabular-nums ${
                         isLive ? 'fill-[#FFD166] font-semibold' : 'fill-[#8F98AD]'
@@ -821,23 +825,34 @@ export function LiveCandleExecutionChart({
                 {hoveredMarkers.length > 0 && (
                   <div className="mt-1.5 space-y-1 border-t border-white/[0.06] pt-1.5 font-mono text-[10px]">
                     {hoveredMarkers.map((m, i) => (
-                      <div key={i} className="flex items-center justify-between">
+                      <div key={i} className="flex items-center justify-between gap-2">
                         <span
-                          className={
+                          className={`inline-flex items-center gap-1 whitespace-nowrap leading-none font-semibold ${
                             m.side === 'LONG'
-                              ? 'font-semibold text-[#2EE59D]'
+                              ? 'text-[#2EE59D]'
                               : m.side === 'SHORT'
-                                ? 'font-semibold text-[#FF4D6D]'
-                                : 'font-semibold text-[#F5F2EB]'
-                          }
+                                ? 'text-[#FF4D6D]'
+                                : 'text-[#F5F2EB]'
+                          }`}
                         >
-                          {m.side === 'LONG'
-                            ? '▲ BUY (Long)'
-                            : m.side === 'SHORT'
-                              ? '▼ SHORT'
-                              : '✕ EXIT'}
+                          {m.side === 'LONG' ? (
+                            <>
+                              <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                              BUY (Long)
+                            </>
+                          ) : m.side === 'SHORT' ? (
+                            <>
+                              <TrendingDown className="h-2.5 w-2.5 shrink-0" />
+                              SHORT
+                            </>
+                          ) : (
+                            <>
+                              <X className="h-2.5 w-2.5 shrink-0" />
+                              EXIT
+                            </>
+                          )}
                         </span>
-                        <span className="tabular-nums text-[#FFD166]">
+                        <span className="shrink-0 whitespace-nowrap tabular-nums text-[#FFD166]">
                           @${formatAssetPrice(activeAsset, m.price)}
                         </span>
                       </div>
@@ -852,28 +867,34 @@ export function LiveCandleExecutionChart({
 
       {/* Execution Legend + Overlaid Bot Live Thought Shortcut */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
-        <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-[#8F98AD]">
+        <div className="flex min-w-0 flex-wrap items-center gap-3 font-mono text-[10px] text-[#8F98AD]">
           <span
             title="Bot opened a LONG position — betting price goes UP"
-            className="inline-flex cursor-help items-center gap-1 text-[#2EE59D]"
+            className="inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap leading-none text-[#2EE59D]"
           >
-            <span>▲</span> BUY
+            <TrendingUp className="h-3 w-3 shrink-0" />
+            BUY
           </span>
           <span
             title="Bot opened a SHORT position — betting price goes DOWN"
-            className="inline-flex cursor-help items-center gap-1 text-[#FF4D6D]"
+            className="inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap leading-none text-[#FF4D6D]"
           >
-            <span>▼</span> SHORT
+            <TrendingDown className="h-3 w-3 shrink-0" />
+            SHORT
           </span>
           <span
             title="Bot exited its position back to cash"
-            className="inline-flex cursor-help items-center gap-1 text-[#F5F2EB]"
+            className="inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap leading-none text-[#F5F2EB]"
           >
-            <span>✕</span> EXIT
+            <X className="h-3 w-3 shrink-0" />
+            EXIT
           </span>
           {activeBot && activeBrain && (
-            <span className="hidden max-w-[340px] truncate text-[#9FA8BE] xl:inline" title={activeBrain.plainThought}>
-              · {activeBrain.plainThought}
+            <span
+              className="hidden max-w-[340px] truncate border-l border-white/10 pl-2 text-[#9FA8BE] xl:inline"
+              title={activeBrain.plainThought}
+            >
+              {activeBrain.plainThought}
             </span>
           )}
         </div>
@@ -882,10 +903,9 @@ export function LiveCandleExecutionChart({
           <button
             type="button"
             onClick={() => onInspectStrategy(activeBot.genome.id)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-display text-[11px] font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/22"
           >
             <AgentSigil strategyId={activeBot.genome.id} size={16} />
-            <Cpu className="h-3 w-3" />
             X-Ray {getAgentShortName(activeBot.genome.name, 14)}
           </button>
         )}

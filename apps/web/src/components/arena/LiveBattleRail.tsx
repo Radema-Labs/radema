@@ -65,19 +65,19 @@ function getEventAccent(type: BattleEventType): {
       };
     case 'OPEN_SHORT':
       return {
-        barClass: 'bg-[#F43F5E]',
-        badgeClass: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        barClass: 'bg-[#FF4D6D]',
+        badgeClass: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
         badgeLabel: 'SHORT',
       };
     case 'FLIP_SHORT':
       return {
-        barClass: 'bg-[#F43F5E]',
-        badgeClass: 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]',
+        barClass: 'bg-[#FF4D6D]',
+        badgeClass: 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]',
         badgeLabel: 'FLIP SHORT',
       };
     case 'CLOSE':
       return {
-        barClass: 'bg-[#F43F5E]/75',
+        barClass: 'bg-[#FF4D6D]/75',
         badgeClass: 'border-white/[0.12] bg-white/[0.05] text-[#C5CCD9]',
         badgeLabel: 'CLOSED',
       };
@@ -198,7 +198,7 @@ export function LiveBattleRail({
               </span>
               {tab.count !== undefined && (
                 <span
-                  className={`relative z-10 shrink-0 rounded-full px-1.5 py-0.25 font-mono text-[9.5px] tabular-nums ${
+                  className={`relative z-10 shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] leading-none tabular-nums ${
                     isActive
                       ? 'bg-[#F5A623]/25 text-[#FFD166]'
                       : 'bg-white/[0.06] text-[#8F98AD]'
@@ -213,7 +213,7 @@ export function LiveBattleRail({
       </div>
 
       {/* Scrollable Rail Body Matched to Chart Stage Height */}
-      <div className="mt-4 flex-1 overflow-y-auto pr-1 lg:max-h-[396px]">
+      <div className="mt-4 flex-1 overflow-y-auto pr-1 lg:max-h-[510px]">
         {activeTab === 'tape' && (
           <>
             {isLoading ? (
@@ -296,11 +296,11 @@ export function LiveBattleRail({
 
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <span
-                              className={`rounded border px-1.5 py-0.25 font-mono text-[9px] font-semibold tracking-wide ${accent.badgeClass}`}
+                              className={`whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[9px] leading-none font-semibold tracking-wide ${accent.badgeClass}`}
                             >
                               {accent.badgeLabel}
                             </span>
-                            <span className="rounded bg-white/[0.05] px-1.5 py-0.25 font-mono text-[9.5px] text-[#C5CCD9]">
+                            <span className="whitespace-nowrap rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-[#C5CCD9]">
                               {evt.asset}
                             </span>
                             {typeof evt.price === 'number' && evt.price > 0 && (
@@ -353,7 +353,7 @@ export function LiveBattleRail({
                   const stopBuf = metrics.stopBufferPct ?? 100;
                   const stopBarColor =
                     stopBuf <= 20
-                      ? 'bg-[#F43F5E]'
+                      ? 'bg-[#FF4D6D]'
                       : stopBuf <= 45
                         ? 'bg-[#F5A623]'
                         : 'bg-[#10B981]';
@@ -388,10 +388,10 @@ export function LiveBattleRail({
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px]">
                                 <span
-                                  className={`rounded border px-1.5 py-0.25 font-semibold ${
+                                  className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 leading-none font-semibold ${
                                     isLong
                                       ? 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]'
-                                      : 'border-[#F43F5E]/35 bg-[#F43F5E]/12 text-[#FF4D6D]'
+                                      : 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]'
                                   }`}
                                 >
                                   {isLong ? 'LONG' : 'SHORT'} {strategy.genome.asset}
@@ -420,14 +420,14 @@ export function LiveBattleRail({
 
                       {/* Entry -> Live Mark Strip */}
                       <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5 font-mono text-[10.5px] tabular-nums">
-                        <span className="text-[#8F98AD]">
+                        <span className="whitespace-nowrap text-[#8F98AD]">
                           Entry{' '}
                           <span className="text-[#C5CCD9]">
                             ${formatAssetPrice(strategy.genome.asset, metrics.entryPx)}
                           </span>
                         </span>
-                        <ArrowRight className="h-3 w-3 text-[#8F98AD]/70" />
-                        <span className="text-[#8F98AD]">
+                        <ArrowRight className="h-3 w-3 shrink-0 text-[#8F98AD]/70" />
+                        <span className="whitespace-nowrap text-[#8F98AD]">
                           Mark{' '}
                           <span className="font-medium text-[#F5F2EB]">
                             ${formatAssetPrice(strategy.genome.asset, metrics.markPx)}

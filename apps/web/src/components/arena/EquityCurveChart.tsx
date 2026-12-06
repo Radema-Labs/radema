@@ -102,12 +102,12 @@ interface PlottedSeries {
 const CHART_W = 860;
 const CHART_H = 312;
 const PAD_L = 62;
-const PAD_R = 182;
+const PAD_R = 192;
 const PAD_T = 22;
-const PAD_B = 28;
+const PAD_B = 34;
 const PLOT_W = CHART_W - PAD_L - PAD_R;
 const PLOT_H = CHART_H - PAD_T - PAD_B;
-const PILL_W = 156;
+const PILL_W = 166;
 const PILL_H = 24;
 const PILL_MIN_GAP = 32;
 const MAX_PLOTTED_AGENTS = 4;
@@ -230,7 +230,7 @@ function formatAxisLabel(pct: number, unitMode: ArenaUnitMode): string {
 function formatPillValue(pct: number, unitMode: ArenaUnitMode): string {
   if (unitMode === 'usd') {
     const delta = pctToUsdDelta(pct);
-    return formatSignedUsd(delta, Math.abs(delta) >= 100 ? 0 : 1);
+    return formatSignedUsd(delta, Math.abs(delta) >= 100 ? 0 : 2);
   }
   return formatSignedPct(pct, 2);
 }
@@ -637,7 +637,7 @@ export function EquityCurveChart({
       <div>
         {/* Head-to-Head #1 vs #2 Duel Bar */}
         {!isLoading && duelContenders && (
-          <div className="mb-4 flex flex-col gap-2 rounded-xl border border-white/[0.08] bg-[#050608]/80 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="mb-4 grid grid-cols-1 gap-2 rounded-xl border border-white/[0.08] bg-[#050608]/80 px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(144px,200px)_minmax(0,1fr)] sm:items-center sm:gap-3">
             {/* #1 Contender */}
             <div className="flex min-w-0 items-center gap-1.5">
               <button
@@ -647,7 +647,7 @@ export function EquityCurveChart({
                 onClick={() => onInspectStrategy(duelContenders.first.genome.id)}
                 className="flex min-w-0 items-center gap-2 text-left transition-opacity hover:opacity-90"
               >
-                <span className="shrink-0 rounded bg-[#F5A623]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD166]">
+                <span className="shrink-0 whitespace-nowrap rounded bg-[#F5A623]/20 px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold text-[#FFD166]">
                   #1
                 </span>
                 <AgentSigil strategyId={duelContenders.first.genome.id} index={0} size={22} />
@@ -655,7 +655,7 @@ export function EquityCurveChart({
                   {getAgentShortName(duelContenders.first.genome.name, 14)}
                 </span>
                 <span
-                  className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                  className={`shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums ${
                     duelContenders.ret1 >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
                   }`}
                 >
@@ -680,10 +680,14 @@ export function EquityCurveChart({
             </div>
 
             {/* Center Tug-of-War Bar + Spread Pill */}
-            <div className="flex flex-1 flex-col items-center gap-1 sm:max-w-[240px]">
-              <span className="rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166] tabular-nums">
+            <div className="flex w-full flex-col items-start gap-1 sm:items-center">
+              <span className="whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[9.5px] leading-none font-semibold tracking-wider text-[#FFD166] tabular-nums">
                 {isReplayActive
-                  ? `REPLAY M${String(displayReplayMinute).padStart(2, '0')}/${maxReplayBars}`
+                  ? duelContenders.isNeckAndNeck
+                    ? `M${String(displayReplayMinute).padStart(2, '0')} · NECK & NECK`
+                    : unitMode === 'usd'
+                      ? `M${String(displayReplayMinute).padStart(2, '0')} · ${formatSignedUsd(duelContenders.spreadUsd, 2)} LEAD`
+                      : `M${String(displayReplayMinute).padStart(2, '0')} · ${formatSignedPct(duelContenders.spreadPct, 2)} LEAD`
                   : duelContenders.isNeckAndNeck
                     ? 'NECK & NECK'
                     : duelContenders.spreadUsd < 0
@@ -709,10 +713,17 @@ export function EquityCurveChart({
               onMouseEnter={() => onHighlightGenome?.(duelContenders.second.genome.id)}
               onMouseLeave={() => onHighlightGenome?.(null)}
               onClick={() => onInspectStrategy(duelContenders.second.genome.id)}
-              className="flex min-w-0 items-center justify-end gap-2 text-right transition-opacity hover:opacity-90"
+              className="flex min-w-0 items-center justify-start gap-2 text-left transition-opacity hover:opacity-90 sm:flex-row-reverse sm:text-right"
             >
+              <span className="shrink-0 whitespace-nowrap rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold text-[#9FA8BE]">
+                #2
+              </span>
+              <AgentSigil strategyId={duelContenders.second.genome.id} index={1} size={22} />
+              <span className="truncate font-display text-xs font-semibold text-[#C5CCD9]">
+                {getAgentShortName(duelContenders.second.genome.name, 14)}
+              </span>
               <span
-                className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                className={`shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums ${
                   duelContenders.ret2 >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
                 }`}
               >
@@ -720,27 +731,20 @@ export function EquityCurveChart({
                   ? formatSignedUsd(duelContenders.usd2, Math.abs(duelContenders.usd2) >= 100 ? 0 : 2)
                   : formatSignedPct(duelContenders.ret2, 2)}
               </span>
-              <span className="truncate font-display text-xs font-semibold text-[#C5CCD9]">
-                {getAgentShortName(duelContenders.second.genome.name, 14)}
-              </span>
-              <AgentSigil strategyId={duelContenders.second.genome.id} index={1} size={22} />
-              <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#9FA8BE]">
-                #2
-              </span>
             </button>
           </div>
         )}
 
         {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Layers className="h-4 w-4 text-[#F5A623]" />
-              <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Layers className="h-4 w-4 shrink-0 text-[#F5A623]" />
+              <h2 className="truncate font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
                 {stageMode === 'equity' ? 'Live Arena Performance' : 'Live Execution Candles'}
               </h2>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px] leading-none font-medium ${
                   isReplayActive
                     ? 'border-[#F5A623]/40 bg-[#F5A623]/14 text-[#FFD166]'
                     : 'border-[#10B981]/30 bg-[#10B981]/10 text-[#2EE59D]'
@@ -754,118 +758,119 @@ export function EquityCurveChart({
                 {isReplayActive
                   ? `REPLAY M${String(displayReplayMinute).padStart(2, '0')}/${maxReplayBars}`
                   : stageMode === 'equity'
-                    ? 'LIVE MtM'
+                    ? 'LIVE'
                     : '1M HYPERCORE'}
               </span>
               {focusAsset && stageMode === 'equity' && (
                 <button
                   type="button"
                   onClick={onClearFocusAsset}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#FFD166] transition-colors hover:bg-[#F5A623]/22"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10px] leading-none font-medium text-[#FFD166] transition-colors hover:bg-[#F5A623]/22"
                 >
                   {focusAsset} Focus
                   <X className="h-2.5 w-2.5" />
                 </button>
               )}
             </div>
-            <p className="mt-1 text-xs text-[#8F98AD]">
-              {stageMode === 'equity'
-                ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K notional).'
-                : 'Real 1m HyperCore candlesticks + live forming wick overlaid with verified protocol bot fills.'}
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* 2-Mode Stage Switcher (Equity Race | Live Candles) */}
-            <div
-              role="tablist"
-              aria-label="Broadcast stage mode"
-              className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-display text-[11px]"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={stageMode === 'equity'}
-                onClick={() => setStageMode('equity')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                  stageMode === 'equity'
-                    ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
-                    : 'text-[#8F98AD] hover:text-[#F5F2EB]'
-                }`}
-              >
-                <LineChart className="h-3.5 w-3.5" />
-                Equity Race
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={stageMode === 'candles'}
-                onClick={() => setStageMode('candles')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                  stageMode === 'candles'
-                    ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
-                    : 'text-[#8F98AD] hover:text-[#F5F2EB]'
-                }`}
-              >
-                <CandlestickChart className="h-3.5 w-3.5" />
-                Live Candles
-              </button>
-            </div>
-
-            {/* $10K | % Segmented Unit Toggle */}
-            {stageMode === 'equity' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* 2-Mode Stage Switcher (Equity Race | Live Candles) */}
               <div
-                role="group"
-                aria-label="Chart unit mode"
-                className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-mono text-[11px]"
+                role="tablist"
+                aria-label="Broadcast stage mode"
+                className="inline-flex shrink-0 items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-display text-[11px]"
               >
                 <button
                   type="button"
-                  onClick={() => onChangeUnitMode('usd')}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                    unitMode === 'usd'
+                  role="tab"
+                  aria-selected={stageMode === 'equity'}
+                  onClick={() => setStageMode('equity')}
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    stageMode === 'equity'
                       ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
                       : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                   }`}
                 >
-                  $10K
+                  <LineChart className="h-3.5 w-3.5 shrink-0" />
+                  Equity Race
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeUnitMode('pct')}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                    unitMode === 'pct'
+                  role="tab"
+                  aria-selected={stageMode === 'candles'}
+                  onClick={() => setStageMode('candles')}
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    stageMode === 'candles'
                       ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
                       : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                   }`}
                 >
-                  %
+                  <CandlestickChart className="h-3.5 w-3.5 shrink-0" />
+                  Live Candles
                 </button>
               </div>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setShowOrderbook((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
-            >
-              <span>Live Orderbook</span>
-              {showOrderbook ? (
-                <ChevronUp className="h-3.5 w-3.5 text-[#F5A623]" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-[#8F98AD]" />
+              {/* $10K | % Segmented Unit Toggle */}
+              {stageMode === 'equity' && (
+                <div
+                  role="group"
+                  aria-label="Chart unit mode"
+                  className="inline-flex shrink-0 items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-mono text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onChangeUnitMode('usd')}
+                    className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                      unitMode === 'usd'
+                        ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
+                        : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                    }`}
+                  >
+                    $10K
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeUnitMode('pct')}
+                    className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                      unitMode === 'pct'
+                        ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
+                        : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                    }`}
+                  >
+                    %
+                  </button>
+                </div>
               )}
-            </button>
+
+              <button
+                type="button"
+                onClick={() => setShowOrderbook((prev) => !prev)}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+              >
+                <span>Live Orderbook</span>
+                {showOrderbook ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8F98AD]" />
+                )}
+              </button>
+            </div>
           </div>
+
+          <p className="text-xs leading-relaxed text-[#8F98AD]">
+            {stageMode === 'equity'
+              ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K notional).'
+              : 'Real 1m HyperCore candlesticks + live forming wick overlaid with verified protocol bot fills.'}
+          </p>
         </div>
 
         {/* Interactive 30m Race Replay Scrubber + Optional Broadcast Sound FX */}
         {!isLoading && maxReplayBars >= 2 && (
-          <div className="mt-3.5 flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.07] bg-[#050608]/80 px-3 py-2 sm:flex-nowrap sm:gap-3">
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#050608]/80 px-3 py-2 sm:flex-nowrap sm:gap-3">
             <button
               type="button"
               onClick={handleToggleReplayPlay}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 font-display text-[11px] font-semibold transition-colors ${
+              className={`order-1 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 font-display text-[11px] font-semibold transition-colors ${
                 isReplaying
                   ? 'border-[#F5A623]/60 bg-[#F5A623]/20 text-[#FFD166]'
                   : 'border-white/[0.1] bg-white/[0.04] text-[#F5F2EB] hover:border-[#F5A623]/45 hover:bg-[#F5A623]/12 hover:text-[#FFD166]'
@@ -873,18 +878,18 @@ export function EquityCurveChart({
             >
               {isReplaying ? (
                 <>
-                  <Pause className="h-3 w-3" />
+                  <Pause className="h-3 w-3 shrink-0" />
                   Pause
                 </>
               ) : (
                 <>
-                  <Play className="h-3 w-3 fill-current" />
+                  <Play className="h-3 w-3 shrink-0 fill-current" />
                   Watch Replay
                 </>
               )}
             </button>
 
-            <div className="flex min-w-[140px] flex-1 items-center gap-2">
+            <div className="order-3 flex w-full min-w-[140px] items-center gap-2 sm:order-2 sm:w-auto sm:flex-1">
               <input
                 type="range"
                 aria-label="Replay 30-minute race timeline"
@@ -899,16 +904,16 @@ export function EquityCurveChart({
                 }}
                 className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/[0.1] accent-[#F5A623]"
               />
-              <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-[#C5CCD9]">
+              <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-semibold tabular-nums text-[#C5CCD9]">
                 M{String(displayReplayMinute).padStart(2, '0')} / {maxReplayBars}
               </span>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
               <button
                 type="button"
                 onClick={handleResetLive}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[10px] leading-none font-semibold transition-colors ${
                   isReplayActive
                     ? 'border-[#F5A623]/55 bg-[#F5A623]/18 text-[#FFD166] hover:bg-[#F5A623]/28'
                     : 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]'
@@ -928,7 +933,7 @@ export function EquityCurveChart({
                 aria-label={soundEnabled ? 'Mute broadcast chimes' : 'Enable broadcast chimes'}
                 aria-pressed={soundEnabled}
                 title="Broadcast chimes (muted by default)"
-                className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition-colors ${
+                className={`inline-flex shrink-0 items-center justify-center rounded-lg border p-1.5 transition-colors ${
                   soundEnabled
                     ? 'border-[#F5A623]/50 bg-[#F5A623]/16 text-[#FFD166]'
                     : 'border-white/[0.08] bg-white/[0.03] text-[#8F98AD] hover:border-white/[0.18] hover:text-[#F5F2EB]'
@@ -1013,11 +1018,11 @@ export function EquityCurveChart({
                         : series.livePct;
                     const tipY = getY(displayPct);
                     const pillCenterY = activeCalloutYById[series.id] ?? tipY;
-                    const pillX = PAD_L + PLOT_W + 22;
+                    const pillX = PAD_L + PLOT_W + 20;
                     const pillY = pillCenterY - PILL_H / 2;
                     const valueStr = formatPillValue(displayPct, unitMode);
-                    const reservedValueWidth = Math.ceil(valueStr.length * 7.2) + 14;
-                    const labelClipW = Math.max(36, PILL_W - 26 - reservedValueWidth);
+                    const reservedValueWidth = Math.ceil(valueStr.length * 6.8) + 14;
+                    const labelClipW = Math.max(40, PILL_W - 26 - reservedValueWidth);
                     return (
                       <clipPath key={`clip-${series.id}`} id={`radema-pill-label-clip-${idx}`}>
                         <rect x={pillX + 25} y={pillY} width={labelClipW} height={PILL_H} />
@@ -1041,7 +1046,8 @@ export function EquityCurveChart({
                       />
                       <text
                         x={PAD_L - 8}
-                        y={y + 3.5}
+                        y={y}
+                        dominantBaseline="central"
                         textAnchor="end"
                         className="fill-[#8F98AD] font-mono text-[10px] tabular-nums"
                       >
@@ -1213,13 +1219,17 @@ export function EquityCurveChart({
                   const tipX = getX(tipIdx);
                   const tipY = getY(displayPct);
                   const pillCenterY = activeCalloutYById[series.id] ?? tipY;
-                  const pillX = PAD_L + PLOT_W + 22;
+                  const pillX = PAD_L + PLOT_W + 20;
                   const pillY = pillCenterY - PILL_H / 2;
                   const midElbowX = isReplayActive ? PAD_L + PLOT_W + 10 : tipX + 10;
                   const isHighlighted = hasHighlight && highlightedGenomeId === series.id;
                   const dimmed = hasHighlight && !isHighlighted;
                   const valueStr = formatPillValue(displayPct, unitMode);
                   const valueColor = displayPct >= 0 ? '#2EE59D' : '#FF4D6D';
+                  const reservedValueWidth = Math.ceil(valueStr.length * 6.8) + 14;
+                  const labelClipW = Math.max(40, PILL_W - 26 - reservedValueWidth);
+                  const maxNameChars = Math.max(6, Math.min(9, Math.floor(labelClipW / 6.8)));
+                  const fittedName = getAgentShortName(series.label, maxNameChars);
 
                   return (
                     <g
@@ -1269,20 +1279,22 @@ export function EquityCurveChart({
                         <AgentSigilCrest crestIndex={series.crestIndex} color={series.color} />
                       </g>
 
-                      {/* Short Agent Name (clipped before right-aligned value readout) */}
+                      {/* Short Agent Name (clean ellipsis before right-aligned value readout) */}
                       <text
                         x={pillX + 26}
-                        y={pillCenterY + 3.5}
+                        y={pillCenterY}
+                        dominantBaseline="central"
                         clipPath={`url(#radema-pill-label-clip-${idx})`}
                         className="fill-[#F5F2EB] font-display text-[10px] font-medium"
                       >
-                        {series.shortLabel}
+                        {fittedName}
                       </text>
 
                       {/* Live Value Readout */}
                       <text
                         x={pillX + PILL_W - 7}
-                        y={pillCenterY + 3.5}
+                        y={pillCenterY}
+                        dominantBaseline="central"
                         textAnchor="end"
                         fill={valueColor}
                         className="font-mono text-[10px] font-semibold tabular-nums"
@@ -1303,7 +1315,8 @@ export function EquityCurveChart({
                     <text
                       key={idx}
                       x={getX(idx)}
-                      y={CHART_H - 6}
+                      y={CHART_H - 12}
+                      dominantBaseline="central"
                       textAnchor={idx === 0 ? 'start' : isLiveEdge ? 'end' : 'middle'}
                       className={`font-mono text-[10px] tabular-nums ${
                         isLiveEdge ? 'fill-[#FFD166] font-semibold' : 'fill-[#8F98AD]'
@@ -1380,7 +1393,7 @@ export function EquityCurveChart({
                           </span>
                           <span
                             className={`tabular-nums shrink-0 font-semibold ${
-                              ptPct >= 0 ? 'text-[#2EE59D]' : 'text-[#F43F5E]'
+                              ptPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
                             }`}
                           >
                             {unitMode === 'usd'
@@ -1430,7 +1443,7 @@ export function EquityCurveChart({
                       <span className="max-w-[120px] truncate">{s.label}</span>
                       <span
                         className={`tabular-nums font-semibold ${
-                          shownPct >= 0 ? 'text-[#2EE59D]' : 'text-[#F43F5E]'
+                          shownPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
                         }`}
                       >
                         {formatPillValue(shownPct, unitMode)}
@@ -1438,8 +1451,8 @@ export function EquityCurveChart({
                     </button>
                   );
                 })}
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.05] bg-transparent px-2 py-1 font-mono text-[10px] text-[#8F98AD]">
-                  <span className="w-3 border-t border-dashed border-[#8F98AD]" />
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.05] bg-transparent px-2 py-1 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                  <span className="w-3 shrink-0 border-t border-dashed border-[#8F98AD]" />
                   HYPE HOLD (
                   {formatPillValue(
                     effectiveReplayIdx !== null
@@ -1498,7 +1511,7 @@ export function EquityCurveChart({
                   </span>
                   <span className="text-[#8F98AD]">
                     Ask{' '}
-                    <span className="text-[#F43F5E]">
+                    <span className="text-[#FF4D6D]">
                       {orderbook ? `$${formatAssetPrice(activeAsset, orderbook.bestAsk)}` : '—'}
                     </span>
                   </span>
@@ -1518,7 +1531,9 @@ export function EquityCurveChart({
               </div>
 
               <div className="mt-2.5 flex items-center gap-3">
-                <span className="w-16 shrink-0 font-mono text-[10px] text-[#8F98AD]">Book Flow</span>
+                <span className="min-w-[88px] shrink-0 whitespace-nowrap font-mono text-[10px] text-[#8F98AD]">
+                  Book Flow
+                </span>
                 <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-white/[0.05]">
                   <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/25" />
                   {imbalancePct >= 0 ? (
@@ -1528,7 +1543,7 @@ export function EquityCurveChart({
                     />
                   ) : (
                     <div
-                      className="absolute top-0 bottom-0 rounded-l-full bg-gradient-to-l from-[#F43F5E]/55 to-[#F43F5E] transition-all duration-300"
+                      className="absolute top-0 bottom-0 rounded-l-full bg-gradient-to-l from-[#FF4D6D]/55 to-[#FF4D6D] transition-all duration-300"
                       style={{
                         left: `${50 - imbalanceBarWidth}%`,
                         width: `${imbalanceBarWidth}%`,
@@ -1537,12 +1552,12 @@ export function EquityCurveChart({
                   )}
                 </div>
                 <span
-                  className={`w-20 shrink-0 text-right font-mono text-[11px] font-medium tabular-nums ${
+                  className={`min-w-[88px] shrink-0 whitespace-nowrap text-right font-mono text-[11px] font-medium tabular-nums ${
                     !orderbook
                       ? 'text-[#8F98AD]'
                       : imbalancePct >= 0
                         ? 'text-[#2EE59D]'
-                        : 'text-[#F43F5E]'
+                        : 'text-[#FF4D6D]'
                   }`}
                 >
                   {orderbook

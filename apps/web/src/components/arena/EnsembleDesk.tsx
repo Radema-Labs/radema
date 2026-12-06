@@ -195,17 +195,17 @@ export function EnsembleDesk({
                 >
                   {/* Row 1: Asset + Price + Bias Pill */}
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-baseline gap-2.5">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span className="font-display text-sm font-semibold text-[#F5F2EB]">
                         {asset}
                       </span>
                       <span
-                        className={`font-mono text-xs font-medium tabular-nums transition-colors ${priceFlash}`}
+                        className={`whitespace-nowrap font-mono text-xs font-medium tabular-nums transition-colors ${priceFlash}`}
                       >
                         {price !== null ? `$${formatAssetPrice(asset, price)}` : '—'}
                       </span>
                       <span
-                        className={`font-mono text-[10px] tabular-nums ${
+                        className={`whitespace-nowrap font-mono text-[10px] tabular-nums ${
                           delta === null
                             ? 'text-[#8F98AD]'
                             : delta >= 0
@@ -218,7 +218,7 @@ export function EnsembleDesk({
                     </div>
 
                     <span
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10px] leading-none font-semibold tracking-wider ${
                         bias === 'LONG'
                           ? 'border-[#2EE59D]/35 bg-[#2EE59D]/12 text-[#2EE59D]'
                           : bias === 'SHORT'
@@ -290,7 +290,11 @@ export function EnsembleDesk({
 
       {/* Bottom Staker Unlock / Free Signature Verification Card */}
       {!unlocked && (
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#F5A623]/25 bg-[#F5A623]/[0.07] px-3.5 py-3">
+        <div
+          className={`mt-4 flex rounded-xl border border-[#F5A623]/25 bg-[#F5A623]/[0.07] px-3.5 py-3 ${
+            embedded ? 'flex-col items-stretch gap-2.5' : 'items-center justify-between gap-3'
+          }`}
+        >
           {canVerifyStaker && onVerifyStaker ? (
             <>
               <p className="text-xs leading-snug text-[#C5CCD9]">
@@ -301,14 +305,18 @@ export function EnsembleDesk({
                 type="button"
                 disabled={isVerifyingStaker}
                 onClick={onVerifyStaker}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105 disabled:opacity-60"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] transition-all hover:brightness-105 disabled:opacity-60"
               >
                 {isVerifyingStaker ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                 ) : (
-                  <KeyRound className="h-3 w-3" />
+                  <KeyRound className="h-3 w-3 shrink-0" />
                 )}
-                {isVerifyingStaker ? 'Verifying…' : 'Sign to Verify Staker (Free)'}
+                {isVerifyingStaker
+                  ? 'Verifying…'
+                  : embedded
+                    ? 'Verify Staker (Free)'
+                    : 'Sign to Verify Staker (Free)'}
               </button>
             </>
           ) : (
@@ -320,10 +328,10 @@ export function EnsembleDesk({
               <button
                 type="button"
                 onClick={onOpenVault}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/15 px-2.5 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/25"
+                className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/40 bg-[#F5A623]/15 px-2.5 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/25"
               >
                 Earn HYPE
-                <ArrowRight className="h-3 w-3" />
+                <ArrowRight className="h-3 w-3 shrink-0" />
               </button>
             </>
           )}
