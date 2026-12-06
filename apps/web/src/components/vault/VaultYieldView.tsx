@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
   useAccount,
+  useBalance,
   useChainId,
   usePublicClient,
   useSwitchChain,
@@ -32,7 +33,7 @@ import type { TerminalSlotContext } from '@/components/TerminalShell';
 import type { VaultClaimsApiResponse } from '@/lib/api-types';
 import type { EpochProofPayoutEntry } from '@/lib/repo/types';
 import { ERC20_ABI, RADEMA_VAULT_ABI } from '@/lib/vault-abi';
-import { getActiveChain, getExplorerUrl } from '@/lib/chains';
+import { getActiveChain, getExplorerUrl, getMontraBuyUrl } from '@/lib/chains';
 import { formatCountdown, formatHypeWei, truncateAddress } from '@/lib/format';
 import { NAV_PILL_SPRING, PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS, RADEMA_EASE } from '@/lib/motion';
 import { useTxToast } from '@/components/TxToastProvider';
@@ -134,6 +135,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
   const [amountInput, setAmountInput] = useState<string>('');
   const [liveReads, setLiveReads] = useState<LiveWalletReads | null>(null);
   const [isSubmittingTx, setIsSubmittingTx] = useState<boolean>(false);
+  const [justApproved, setJustApproved] = useState<boolean>(false);
   const [isClaimingPassive, setIsClaimingPassive] = useState<boolean>(false);
   const [claimingEpochId, setClaimingEpochId] = useState<number | 'all' | null>(null);
   const [mounted, setMounted] = useState<boolean>(false);
@@ -149,6 +151,11 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
   const queryClient = useQueryClient();
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
+  const { data: nativeBalance } = useBalance({
+    address,
+    chainId: activeChain.id,
+    query: { enabled: Boolean(address && isConnected) },
+  });
   const publicClient = usePublicClient({ chainId: activeChain.id });
   const { writeContractAsync } = useWriteContract();
   const { switchChainAsync } = useSwitchChain();
@@ -166,6 +173,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
 
   useEffect(() => {
     setAmountInput('');
+    setJustApproved(false);
   }, [address, mode]);
 
   useEffect(() => {
@@ -182,12 +190,14 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
     return raw && isAddress(raw) ? raw : null;
   }, []);
 
-  const montraTradeUrl = useMemo(() => {
-    if (vault?.rdmaTokenAddress) {
-      return `https://montramarkets.xyz/token/${vault.rdmaTokenAddress}`;
-    }
-    return 'https://montramarkets.xyz';
-  }, [vault?.rdmaTokenAddress]);
+  const montraTradeUrl = useMemo(
+    () => getMontraBuyUrl(vault?.rdmaTokenAddress),
+    [vault?.rdmaTokenAddress],
+  );
+
+  const hasZeroNativeGas = Boolean(
+    mounted && isConnected && !wrongChain && nativeBalance && nativeBalance.value === 0n,
+  );
 
   const refreshLiveWalletReads = useCallback(async () => {
     const seq = (readSeqRef.current += 1);
@@ -557,6 +567,26 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
     () => unclaimedRows.reduce((acc, row) => acc + safeBigInt(row.amountWei), 0n),
     [unclaimedRows],
   );
+  const hasChallengeWindowRows = useMemo(
+    () =>
+      claimRows.some(
+        (row) =>
+          !row.claimedOnChain &&
+          !row.claimStatusUnknown &&
+          !row.vetoedOnChain &&
+          row.claimableAtSec > nowSec,
+      ),
+    [claimRows, nowSec],
+  );
+  const pendingMontraFeesWei = safeBigInt(vault?.pendingMontraFeesWei);
+  const showQueuedFeesHint = Boolean(
+    mounted &&
+      isConnected &&
+      vaultConfigured &&
+      userStakedWei > 0n &&
+      liveEarnedPassiveWei === 0n &&
+      pendingMontraFeesWei > 0n,
+  );
 
   const activeMaxWei = mode === 'stake' ? userWalletBalanceWei : userStakedWei;
   const effectiveAmountWei = useMemo(() => parseInputToWei(amountInput), [amountInput]);
@@ -568,6 +598,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
     effectiveAmountWei > userAllowanceWei;
 
   const handleQuickPct = (pct: number) => {
+    setJustApproved(false);
     if (activeMaxWei === 0n) {
       setAmountInput('0');
       return;
@@ -680,10 +711,11 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
           if (receipt.status !== 'success') throw new Error('Approval transaction reverted');
         }
         await refreshLiveWalletReads();
+        setJustApproved(true);
         updateToast(toastId, {
           status: 'confirmed',
           title: '$RDMA Approved',
-          description: 'Allowance confirmed on Elysium. Click Stake $RDMA to complete.',
+          description: "Allowance confirmed on Elysium. Click 'Step 2/2: Stake $RDMA' to finish staking.",
           txHash,
         });
         refreshAll();
@@ -730,6 +762,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
         description: `${formatTokenAmount(effectiveAmountWei.toString(), 4)} $RDMA ${mode === 'stake' ? 'now earning HYPE yield & Jackpot entries' : 'unstaked immediately'}.`,
         txHash,
       });
+      setJustApproved(false);
       setAmountInput('');
       refreshAll();
     } catch (err) {
@@ -986,10 +1019,10 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             href={montraTradeUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5A623]/45 bg-[#F5A623]/15 px-3.5 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/80 hover:bg-[#F5A623]/25"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#F5A623]/45 bg-[#F5A623]/15 px-3.5 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:border-[#F5A623]/80 hover:bg-[#F5A623]/25"
           >
             Trade $RDMA on Montra
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
           </a>
         </div>
       </div>
@@ -1066,7 +1099,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 {vaultConfigured ? `${formatHypeWei(vault?.vaultBalanceWei, 3)} HYPE` : '—'}
               </div>
               <div className="mt-auto pt-1 text-[11px] text-[#8F98AD]">
-                Unclaimed:{' '}
+                Reserved for Winners:{' '}
                 <span className="whitespace-nowrap tabular-nums">
                   {vaultConfigured ? `${formatHypeWei(vault?.totalUnclaimedAllocatedWei, 3)} HYPE` : '—'}
                 </span>
@@ -1107,16 +1140,24 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
         variants={PANEL_VARIANTS}
         className="radema-glass relative overflow-hidden rounded-2xl border border-[#2EE59D]/25 bg-gradient-to-br from-[#0B1015]/95 via-[#070A0F]/95 to-[#0D0B07]/95 p-5 sm:p-6 shadow-[0_24px_60px_-28px_rgba(46,229,157,0.35)]"
       >
+        {hasZeroNativeGas && (
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.08] px-3.5 py-2.5 text-xs leading-relaxed text-[#FFD166]">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            <span>
+              0 HYPE detected for Elysium gas fees — add a small amount of HYPE to sign transactions.
+            </span>
+          </div>
+        )}
         <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/35 bg-[#2EE59D]/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#2EE59D] uppercase">
-                <Zap className="h-3 w-3" />
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#2EE59D]/35 bg-[#2EE59D]/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#2EE59D] uppercase">
+                <Zap className="h-3 w-3 shrink-0" />
                 Autonomous Passive HYPE Stream
               </span>
               {isPassiveStreamActive && (
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/30 bg-[#F5A623]/10 px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-[#FFD166]">
-                  <Clock className="h-3 w-3 text-[#F5A623]" />
+                  <Clock className="h-3 w-3 shrink-0 text-[#F5A623]" />
                   {streamDurationHours}h Stream · {formatCountdown(streamRemainingMs)} left
                 </span>
               )}
@@ -1126,8 +1167,13 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
               Live On-Chain Staker Yield
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#9FA8BE]">
-              30% of vault fees stream on-chain every second — 1-click O(1) claim anytime, zero lockup, zero keeper dependency.
+              30% of vault fees stream on-chain every second — instant 1-click claim, zero lockup, fully autonomous on-chain.
             </p>
+            {showQueuedFeesHint && (
+              <p className="mt-1.5 text-xs font-medium text-[#FFD166]">
+                New Montra fees are queued — passive HYPE streams automatically once pulled.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center xl:shrink-0">
@@ -1142,7 +1188,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 <div className="mt-0.5 whitespace-nowrap font-mono text-[10px] tabular-nums text-[#8F98AD]">
                   {mounted && isConnected && vaultConfigured && userPassivePerHourWei > 0n
                     ? `+${formatHypeWei(userPassivePerHourWei.toString(), 4)} HYPE/hr`
-                    : 'Zero lockup · O(1) gas'}
+                    : 'Zero lockup · Instant claim'}
                 </div>
               </div>
 
@@ -1211,8 +1257,9 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                     onClick={() => {
                       setMode(tab);
                       setAmountInput('');
+                      setJustApproved(false);
                     }}
-                    className={`relative rounded-lg px-4 py-1.5 font-display text-xs font-semibold capitalize transition-colors ${
+                    className={`relative whitespace-nowrap rounded-lg px-4 py-1.5 font-display text-xs font-semibold capitalize transition-colors ${
                       active ? 'text-[#050608]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
                     }`}
                   >
@@ -1257,6 +1304,24 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             </div>
           </div>
 
+          {/* Zero $RDMA Balance Inline CTA Bar */}
+          {mounted && isConnected && mode === 'stake' && userWalletBalanceWei === 0n && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.09] px-3.5 py-2.5">
+              <span className="text-xs font-medium text-[#FFD166]">
+                Wallet balance is 0 $RDMA
+              </span>
+              <a
+                href={montraTradeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/55 bg-[#F5A623]/20 px-3 py-1 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/80 hover:bg-[#F5A623]/30"
+              >
+                Buy $RDMA on Montra
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+              </a>
+            </div>
+          )}
+
           {/* Amount Input + Quick % Buttons */}
           <div className="rounded-xl border border-white/[0.08] bg-[#050608]/85 p-4">
             <div className="flex items-center justify-between text-xs text-[#8F98AD]">
@@ -1281,6 +1346,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                 value={amountInput}
                 onChange={(e) => {
                   setAmountInput(e.target.value);
+                  setJustApproved(false);
                 }}
                 placeholder="0.00"
                 disabled={!mounted || !vaultConfigured || !isConnected || (mode === 'stake' && !stakeReady)}
@@ -1312,6 +1378,26 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             )}
           </div>
 
+          {/* Inline Native HYPE Gas Warning */}
+          {hasZeroNativeGas && (
+            <div className="flex items-start gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.08] px-3.5 py-2.5 text-xs leading-relaxed text-[#FFD166]">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+              <span>
+                0 HYPE detected for Elysium gas fees — add a small amount of HYPE to sign transactions.
+              </span>
+            </div>
+          )}
+
+          {/* Persistent Step 1/2 Approved Confirmation Banner */}
+          {mode === 'stake' && justApproved && !needsApproval && (
+            <div className="flex items-start gap-2 rounded-xl border border-[#2EE59D]/35 bg-[#2EE59D]/[0.1] px-3.5 py-2.5 text-xs leading-relaxed text-[#2EE59D]">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                Step 1 of 2 approved! Click &apos;Step 2/2: Stake $RDMA&apos; below to finish staking.
+              </span>
+            </div>
+          )}
+
           {/* Primary Action CTA (Preserves enabled Switch Chain behavior even with empty amount) */}
           <button
             type="button"
@@ -1327,14 +1413,14 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                   effectiveAmountWei <= 0n))
             }
             onClick={() => void handleStakeOrUnstake()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-3 font-display text-sm font-semibold tracking-wide text-[#050608] shadow-[0_10px_28px_-10px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
+            className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-3 font-display text-sm font-semibold tracking-wide text-[#050608] shadow-[0_10px_28px_-10px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
           >
             {isSubmittingTx ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
             ) : mode === 'unstake' ? (
-              <LockOpen className="h-4 w-4" />
+              <LockOpen className="h-4 w-4 shrink-0" />
             ) : (
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-4 w-4 shrink-0" />
             )}
             {!vaultConfigured
               ? 'Vault Awaiting Launch'
@@ -1345,9 +1431,11 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                   : wrongChain
                     ? `Switch to ${activeChain.name}`
                     : needsApproval
-                      ? 'Approve $RDMA'
+                      ? 'Step 1/2: Approve $RDMA'
                       : mode === 'stake'
-                        ? 'Stake $RDMA'
+                        ? effectiveAmountWei !== null && effectiveAmountWei > 0n
+                          ? 'Step 2/2: Stake $RDMA'
+                          : 'Stake $RDMA'
                         : 'Unstake $RDMA (Instant)'}
           </button>
 
@@ -1380,7 +1468,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             </div>
 
             <p className="mt-2.5 text-xs leading-relaxed text-[#8F98AD]">
-              Your reward weight ramps smoothly to 100% over 4 hours of staking — prevents flash-staking while keeping withdrawals instant anytime.
+              30% passive HYPE starts accruing immediately. Hold 4 hours to reach 100% weight for 30m Jackpots &amp; stake-backed agent prizes.
             </p>
 
             {/* Live AI Signal Unlock Progress */}
@@ -1456,6 +1544,15 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
             variants={PANEL_VARIANTS}
             className="radema-card flex flex-1 flex-col rounded-2xl p-5 sm:p-6"
           >
+            {hasZeroNativeGas && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.08] px-3.5 py-2.5 text-xs leading-relaxed text-[#FFD166]">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                <span>
+                  0 HYPE detected for Elysium gas fees — add a small amount of HYPE to sign transactions.
+                </span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
               <div>
                 <div className="flex items-center gap-2">
@@ -1479,7 +1576,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                   claimingEpochId !== null
                 }
                 onClick={() => void handleClaimAll()}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#2EE59D]/40 bg-[#2EE59D]/15 px-3.5 py-2 font-display text-xs font-semibold text-[#2EE59D] transition-all hover:bg-[#2EE59D]/25 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.03] disabled:text-[#8F98AD]"
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[#2EE59D]/40 bg-[#2EE59D]/15 px-3.5 py-2 font-display text-xs font-semibold text-[#2EE59D] transition-all hover:bg-[#2EE59D]/25 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.03] disabled:text-[#8F98AD]"
               >
                 {claimingEpochId === 'all' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1524,7 +1621,16 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#050608]/75">
+                <div className="flex flex-col gap-3">
+                  {hasChallengeWindowRows && (
+                    <div className="flex items-start gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.08] px-3.5 py-2.5 text-xs leading-relaxed text-[#FFD166]">
+                      <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                      <span>
+                        1-Hour Anti-Exploit Safety Window: Newly settled round prizes unlock automatically 60 minutes after settlement to protect vault funds. Your HYPE is safely reserved for you.
+                      </span>
+                    </div>
+                  )}
+                  <div className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#050608]/75">
                   <table className="w-full min-w-[520px] text-left font-mono text-xs">
                     <thead>
                       <tr className="border-b border-white/[0.06] text-[10px] tracking-[0.08em] text-[#8F98AD] uppercase">
@@ -1599,7 +1705,10 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                                   Vetoed · Returned
                                 </span>
                               ) : inChallengeWindow ? (
-                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/12 px-2.5 py-1 text-[10px] font-medium tabular-nums text-[#FFD166]">
+                                <span
+                                  title="1-Hour Anti-Exploit Safety Window: Newly settled round prizes unlock automatically 60 minutes after settlement to protect vault funds. Your HYPE is safely reserved for you."
+                                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/12 px-2.5 py-1 text-[10px] font-medium tabular-nums text-[#FFD166]"
+                                >
                                   <Clock className="h-3 w-3 shrink-0 text-[#F5A623]" />
                                   Claimable in {challengeMinsLeft}m
                                 </span>
@@ -1620,6 +1729,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
             </div>
