@@ -39,6 +39,7 @@ export interface RaceTrackRunner {
   dollarPnl: number;
   dollarValue: number;
   gapFromLeaderUsd: number;
+  gapFromLeaderPct: number;
   livePosition: -1 | 0 | 1;
   trackPct: number;
   isProfitable: boolean;
@@ -202,6 +203,7 @@ export function computeRaceTrackRunners({
 
   const startLinePct = project(0);
   const leaderDollarPnl = selected[0]?.dollarPnl ?? 0;
+  const leaderPct = selected[0]?.pct ?? 0;
 
   const runners: RaceTrackRunner[] = selected.map((entry, idx) => {
     const isProfitable = entry.pct > FLAT_EPSILON_PCT;
@@ -218,6 +220,7 @@ export function computeRaceTrackRunners({
       dollarPnl: entry.dollarPnl,
       dollarValue: entry.dollarValue,
       gapFromLeaderUsd: idx === 0 ? 0 : entry.dollarPnl - leaderDollarPnl,
+      gapFromLeaderPct: idx === 0 ? 0 : entry.pct - leaderPct,
       livePosition: entry.livePosition,
       trackPct: project(entry.pct),
       isProfitable,
@@ -503,12 +506,16 @@ export function ArenaRaceTrack({
                         </span>
                         {isLeader ? (
                           <span className="text-[#FFD166]/90">Leading</span>
+                        ) : Math.abs(runner.gapFromLeaderPct) < 0.005 ? (
+                          <span className="text-[#8F98AD]">Tied with #1</span>
                         ) : (
                           <span className="tabular-nums text-[#7C859B]">
-                            {formatSignedUsd(
-                              runner.gapFromLeaderUsd,
-                              Math.abs(runner.gapFromLeaderUsd) >= 100 ? 0 : 1,
-                            )}{' '}
+                            {unitMode === 'usd'
+                              ? formatSignedUsd(
+                                  runner.gapFromLeaderUsd,
+                                  Math.abs(runner.gapFromLeaderUsd) >= 100 ? 0 : 1,
+                                )
+                              : formatSignedPct(runner.gapFromLeaderPct, 2)}{' '}
                             vs #1
                           </span>
                         )}
