@@ -20,6 +20,7 @@ import {
   LogOut,
   RefreshCw,
   ShieldAlert,
+  Smartphone,
   Wallet,
   X,
 } from 'lucide-react';
@@ -61,6 +62,28 @@ const TOP_NAV_ITEMS: ReadonlyArray<{
   { id: 'forge', label: 'Build Agent', shortcut: '2' },
   { id: 'vault', label: 'Earn HYPE', shortcut: '3' },
   { id: 'proofs', label: 'Proofs', shortcut: '4' },
+];
+
+const MOBILE_WALLET_DEEP_LINKS: ReadonlyArray<{
+  label: string;
+  href: string;
+  hint: string;
+}> = [
+  {
+    label: 'Open in MetaMask App',
+    href: 'https://metamask.app.link/dapp/radema.trade',
+    hint: 'iOS & Android dApp browser',
+  },
+  {
+    label: 'Open in Coinbase Wallet',
+    href: 'https://go.cb-w.com/dapp?cb_url=https%3A%2F%2Fradema.trade',
+    hint: 'iOS & Android dApp browser',
+  },
+  {
+    label: 'Open in Trust Wallet',
+    href: 'https://link.trustwallet.com/open_url?coin_id=60&url=https%3A%2F%2Fradema.trade',
+    hint: 'iOS & Android dApp browser',
+  },
 ];
 
 function isNoWalletProviderError(err: unknown): boolean {
@@ -157,10 +180,25 @@ export function TelemetryRibbon({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [noWalletModalOpen]);
 
-  const availableConnectors = useMemo(() => {
-    const eip6963 = connectors.filter((c) => c.id !== 'injected');
-    return eip6963.length > 0 ? eip6963 : connectors;
-  }, [connectors]);
+  const hasWindowEthereum =
+    mounted &&
+    typeof window !== 'undefined' &&
+    Boolean((window as Window & { ethereum?: unknown }).ethereum);
+
+  const { injectedConnectors, remoteConnectors, menuConnectors } = useMemo(() => {
+    const eip6963 = connectors.filter((c) => c.type === 'injected' && c.id !== 'injected');
+    const legacyInjected = connectors.find((c) => c.id === 'injected') ?? null;
+    const detectedInjected =
+      eip6963.length > 0 ? eip6963 : hasWindowEthereum && legacyInjected ? [legacyInjected] : [];
+    const remote = connectors.filter((c) => c.type !== 'injected');
+    return {
+      injectedConnectors: detectedInjected,
+      remoteConnectors: remote,
+      menuConnectors: [...detectedInjected, ...remote],
+    };
+  }, [connectors, hasWindowEthereum]);
+
+  const hasInjectedWallet = injectedConnectors.length > 0;
 
   const hypeSnapshot = useMemo(
     () => marketSnapshots.find((s) => s.asset === ('HYPE' as AssetSymbol)) ?? null,
@@ -174,6 +212,7 @@ export function TelemetryRibbon({
 
   const connectWith = (connector: Connector) => {
     setWalletMenuOpen(false);
+    setNoWalletModalOpen(false);
     connect(
       { connector, chainId: activeChain.id },
       {
@@ -193,22 +232,20 @@ export function TelemetryRibbon({
   };
 
   const handleConnect = () => {
-    const firstConnector = availableConnectors[0];
-    const hasInjectedProvider =
-      typeof window !== 'undefined' &&
-      Boolean((window as Window & { ethereum?: unknown }).ethereum);
-    if (
-      !firstConnector ||
-      (availableConnectors.length === 1 && firstConnector.id === 'injected' && !hasInjectedProvider)
-    ) {
+    if (!hasInjectedWallet) {
       setNoWalletModalOpen(true);
       return;
     }
-    if (availableConnectors.length > 1) {
+    if (menuConnectors.length > 1) {
       setWalletMenuOpen((prev) => !prev);
       return;
     }
-    connectWith(firstConnector);
+    const firstConnector = menuConnectors[0];
+    if (firstConnector) {
+      connectWith(firstConnector);
+      return;
+    }
+    setNoWalletModalOpen(true);
   };
 
   const handleSwitchChain = () => {
@@ -440,29 +477,29 @@ export function TelemetryRibbon({
                 type="button"
                 onClick={handleConnect}
                 disabled={isConnecting}
-                aria-expanded={availableConnectors.length > 1 ? walletMenuOpen : undefined}
+                aria-expanded={hasInjectedWallet && menuConnectors.length > 1 ? walletMenuOpen : undefined}
                 className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-3.5 py-1.5 font-display text-xs font-medium tracking-wide text-[#F5F2EB] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)] transition-all hover:border-[#F5A623]/60 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
               >
                 <Wallet className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
                 {isConnecting ? 'Connecting…' : 'Connect Wallet'}
-                {availableConnectors.length > 1 && (
+                {hasInjectedWallet && menuConnectors.length > 1 && (
                   <ChevronDown
                     className={`h-3 w-3 shrink-0 text-[#FFD166] transition-transform ${walletMenuOpen ? 'rotate-180' : ''}`}
                   />
                 )}
               </button>
 
-              {walletMenuOpen && availableConnectors.length > 1 && (
+              {walletMenuOpen && hasInjectedWallet && menuConnectors.length > 1 && (
                 <div
                   role="menu"
                   aria-label="Choose EVM wallet"
-                  className="radema-glass absolute right-0 z-50 mt-2 w-56 rounded-xl border border-white/[0.1] bg-[#0B0D12]/95 p-1.5 shadow-[0_18px_48px_-12px_rgba(0,0,0,0.95)]"
+                  className="radema-glass absolute right-0 z-50 mt-2 w-60 rounded-xl border border-white/[0.1] bg-[#0B0D12]/95 p-1.5 shadow-[0_18px_48px_-12px_rgba(0,0,0,0.95)]"
                 >
                   <p className="px-2.5 py-1.5 font-mono text-[10px] tracking-[0.1em] text-[#8F98AD] uppercase">
                     Select EVM Wallet
                   </p>
                   <div className="flex flex-col gap-0.5">
-                    {availableConnectors.map((connector) => (
+                    {menuConnectors.map((connector) => (
                       <button
                         key={connector.uid}
                         type="button"
@@ -483,6 +520,20 @@ export function TelemetryRibbon({
                       </button>
                     ))}
                   </div>
+                  <div className="mt-1 border-t border-white/[0.06] pt-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setWalletMenuOpen(false);
+                        setNoWalletModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] text-[#9FA8BE] transition-colors hover:bg-white/[0.05] hover:text-[#FFD166]"
+                    >
+                      <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                      <span>Mobile Apps &amp; More…</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -495,13 +546,13 @@ export function TelemetryRibbon({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Connect or install an EVM wallet"
+        aria-label="Connect an EVM or mobile wallet"
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
         onClick={() => setNoWalletModalOpen(false)}
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="radema-glass w-full max-w-md rounded-2xl border border-[#F5A623]/30 bg-[#0B0D12]/95 p-6 shadow-[0_24px_80px_rgba(0,0,0,0.92)]"
+          className="radema-glass max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#F5A623]/30 bg-[#0B0D12]/95 p-6 shadow-[0_24px_80px_rgba(0,0,0,0.92)]"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -510,10 +561,10 @@ export function TelemetryRibbon({
               </span>
               <div>
                 <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
-                  Install a Browser Wallet
+                  Connect Wallet
                 </h2>
                 <p className="font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
-                  Elysium · EVM Compatible
+                  Elysium · Mobile &amp; Desktop EVM
                 </p>
               </div>
             </div>
@@ -527,29 +578,97 @@ export function TelemetryRibbon({
             </button>
           </div>
 
-          <p className="mt-4 text-xs leading-relaxed text-[#C5CCD9]">
-            No browser wallet detected — install Rabby or MetaMask to stake $RDMA or build agents (no wallet needed to watch the live arena).
+          <p className="mt-3.5 text-xs leading-relaxed text-[#C5CCD9]">
+            {remoteConnectors.length > 0
+              ? 'Connect directly, launch RADEMA inside your mobile wallet app, or install a desktop browser extension to stake $RDMA and build agents (no wallet needed to watch the live arena).'
+              : 'Launch RADEMA inside your mobile wallet app or install a desktop browser extension to stake $RDMA and build agents (no wallet needed to watch the live arena).'}
           </p>
 
-          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <a
-              href="https://rabby.io"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5A623]/45 bg-[#F5A623]/15 px-4 py-2.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/75 hover:bg-[#F5A623]/22"
-            >
-              Install Rabby
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            </a>
-            <a
-              href="https://metamask.io"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-2.5 font-display text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-[#F5A623]/45 hover:bg-white/[0.08]"
-            >
-              Install MetaMask
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            </a>
+          {remoteConnectors.length > 0 && (
+            <div className="mt-4">
+              <p className="font-mono text-[10px] font-medium tracking-[0.12em] text-[#FFD166] uppercase">
+                Instant Connect
+              </p>
+              <div className="mt-2 flex flex-col gap-2">
+                {remoteConnectors.map((connector) => (
+                  <button
+                    key={connector.uid}
+                    type="button"
+                    disabled={isConnecting}
+                    onClick={() => connectWith(connector)}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#F5A623]/45 bg-gradient-to-b from-[#F5A623]/20 to-[#F5A623]/10 px-4 py-2.5 text-left font-display text-xs font-semibold text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.22)] transition-all hover:border-[#F5A623]/75 hover:from-[#F5A623]/28 hover:to-[#F5A623]/14 disabled:opacity-60"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      {connector.icon ? (
+                        <img
+                          src={connector.icon}
+                          alt=""
+                          className="h-4 w-4 shrink-0 rounded-sm object-contain"
+                        />
+                      ) : (
+                        <Wallet className="h-4 w-4 shrink-0 text-[#F5A623]" />
+                      )}
+                      <span className="truncate">{connector.name}</span>
+                    </span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-4">
+            <div className="flex items-center gap-1.5 font-mono text-[10px] font-medium tracking-[0.12em] text-[#2EE59D] uppercase">
+              <Smartphone className="h-3 w-3 shrink-0" />
+              <span>1-Tap Mobile Wallet Apps</span>
+            </div>
+            <div className="mt-2 flex flex-col gap-2">
+              {MOBILE_WALLET_DEEP_LINKS.map((wallet) => (
+                <a
+                  key={wallet.label}
+                  href={wallet.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-[#050608]/80 px-4 py-2.5 transition-colors hover:border-[#2EE59D]/45 hover:bg-[#2EE59D]/[0.07]"
+                >
+                  <span className="min-w-0">
+                    <span className="block font-display text-xs font-semibold text-[#F5F2EB]">
+                      {wallet.label}
+                    </span>
+                    <span className="block font-mono text-[10px] text-[#8F98AD]">
+                      {wallet.hint}
+                    </span>
+                  </span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#2EE59D]" />
+                </a>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 border-t border-white/[0.06] pt-4">
+            <p className="font-mono text-[10px] font-medium tracking-[0.12em] text-[#8F98AD] uppercase">
+              Desktop Browser Extensions
+            </p>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <a
+                href="https://rabby.io"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3.5 py-2 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+              >
+                Install Rabby
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </a>
+              <a
+                href="https://metamask.io"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3.5 py-2 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
+              >
+                Install MetaMask
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </a>
+            </div>
           </div>
 
           <div className="mt-4 flex justify-end border-t border-white/[0.06] pt-3.5">

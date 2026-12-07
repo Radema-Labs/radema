@@ -11,6 +11,7 @@ import {
 const activeChain = getActiveChain();
 const activeRpcUrl = getRpcUrl();
 
+// shortcut: wagmi/connectors barrel pulls @base-org/account -> @coinbase/cdp-sdk -> missing @x402/* peer deps during next build SSR; add next.config.ts webpack alias or upgrade @wagmi/connectors when enabling Coinbase/WalletConnect SDKs.
 export const wagmiConfig = createConfig({
   chains: [elysiumMainnet, elysiumTestnet],
   connectors: [injected()],

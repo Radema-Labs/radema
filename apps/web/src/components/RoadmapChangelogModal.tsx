@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.10.0',
+    tag: 'MOBILE & VAULT UX',
+    title: 'Mobile Wallet Connect, Vault Yield Clarity & Command Hero Polish',
+    highlights: [
+      'Unlocked mobile Crypto Twitter & Telegram wallet onboarding with a new Connect Wallet modal featuring 1-tap MetaMask, Coinbase Wallet, and Trust Wallet mobile dApp deep-links alongside Rabby & MetaMask desktop extensions.',
+      'Upgraded the Earn HYPE vault console with live vs 4h mature Jackpot Win Odds (current -> mature), accurate staker-tier Jackpot split copy (100% to 1 winner under 10 stakers, 60/25/15% at 10+), and live USD/day passive stream rate estimates.',
+      'Polished the Arena Command Hero with live HYPE Vault, Passive Stream, Next 30m Drop, and Verified On-Chain telemetry tiles.',
+    ],
+  },
+  {
     version: 'v1.9.0',
     tag: 'MAINNET LIVE',
     title: 'Elysium Mainnet Launch, Permanent Vault Lock & Live QA Hardening',

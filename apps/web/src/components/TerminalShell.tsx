@@ -970,7 +970,7 @@ export function TerminalShell({
             <span className="text-white/15">·</span>
             <span>Elysium L2 (99901)</span>
             <span className="text-white/15">·</span>
-            <span className="text-[#2EE59D]">v1.9.0</span>
+            <span className="text-[#2EE59D]">v1.10.0</span>
           </div>
           <div className="flex flex-wrap items-center gap-4 font-sans text-xs text-[#8F98AD]">
             <button

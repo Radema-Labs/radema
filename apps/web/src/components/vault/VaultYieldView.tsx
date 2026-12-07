@@ -403,6 +403,15 @@ export function VaultYieldView({
     return typeof snap === 'number' && Number.isFinite(snap) && snap > 0 ? snap : null;
   }, [arena?.marketSnapshots, hypePriceUsd]);
 
+  const globalPassiveUsdPerDay = useMemo(() => {
+    if (!vaultConfigured || globalPassivePerHourWei === 0n || resolvedHypePriceUsd === null) {
+      return null;
+    }
+    const hypePerHour = Number(formatEther(globalPassivePerHourWei));
+    if (!Number.isFinite(hypePerHour) || hypePerHour <= 0) return null;
+    return hypePerHour * 24 * resolvedHypePriceUsd;
+  }, [globalPassivePerHourWei, resolvedHypePriceUsd, vaultConfigured]);
+
   const simStakeRdma = useMemo(() => {
     const cleaned = simInput.trim().replace(/,/g, '');
     if (cleaned.length === 0) return 0;
@@ -467,8 +476,8 @@ export function VaultYieldView({
     return Math.max(0, targetMs - nowMs);
   }, [mounted, nowMs, userStakedWei, userWeightedEntryTimeSec]);
 
-  // Jackpot win probability estimate
-  const estimatedWinProbPct = useMemo(() => {
+  // Jackpot win probability estimates: live dwell-weighted vs 4h mature steady-state
+  const currentOddsPct = useMemo(() => {
     if (userStakedWei === 0n || totalStakedWei === 0n) return 0;
     const maturityScaled = BigInt(Math.round(liveMaturityPct * 100));
     const effectiveUserWeight = (userStakedWei * maturityScaled) / 10_000n;
@@ -477,6 +486,17 @@ export function VaultYieldView({
     const bps = Number((effectiveUserWeight * 10_000n) / denom);
     return Math.min(100, bps / 100);
   }, [liveMaturityPct, totalStakedWei, userStakedWei]);
+
+  const matureOddsPct = useMemo(() => {
+    if (userStakedWei === 0n || totalStakedWei === 0n) return 0;
+    const denom = totalStakedWei > userStakedWei ? totalStakedWei : userStakedWei;
+    const bps = Number((userStakedWei * 10_000n) / denom);
+    return Math.min(100, bps / 100);
+  }, [totalStakedWei, userStakedWei]);
+
+  const isRampingWinOdds = Boolean(
+    mounted && isConnected && vaultConfigured && userStakedWei > 0n && liveMaturityPct < 99.5,
+  );
 
   const epochEndMs =
     vault && vault.configured && vault.epochEndSec > 0
@@ -1283,6 +1303,11 @@ export function VaultYieldView({
                     ? `${formatHypeWei(globalPassivePerHourWei.toString(), 4)} HYPE/hr`
                     : '—'}
                 </div>
+                {globalPassiveUsdPerDay !== null && (
+                  <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] font-medium tabular-nums text-[#2EE59D]">
+                    ~{formatUsdValue(globalPassiveUsdPerDay, globalPassiveUsdPerDay >= 100 ? 0 : 2)}/day
+                  </div>
+                )}
                 <div className="mt-0.5 whitespace-nowrap font-mono text-[10px] tabular-nums text-[#8F98AD]">
                   Pool: {vaultConfigured ? `${formatHypeWei(passivePoolReservedWei.toString(), 3)} HYPE` : '—'}
                 </div>
@@ -1726,19 +1751,33 @@ export function VaultYieldView({
                   {vaultConfigured ? `${formatHypeWei(jackpotEstimateWei.toString(), 4)} HYPE` : '—'}
                 </div>
                 <div className="mt-1 text-[11px] text-[#8F98AD]">
-                  Split 60% / 25% / 15% across 3 winners
+                  100% to 1 winner (&lt;10 stakers) · 60/25/15% at 10+
                 </div>
               </div>
 
               <div className="rounded-xl border border-white/[0.08] bg-[#050608]/80 p-4">
                 <div className="text-xs text-[#8F98AD]">Your Estimated Win Odds</div>
-                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#2EE59D]">
-                  {mounted && isConnected && vaultConfigured
-                    ? `${estimatedWinProbPct.toFixed(2)}%`
-                    : '0.00%'}
+                <div className="mt-1 whitespace-nowrap font-mono text-xl font-semibold tabular-nums text-[#2EE59D]">
+                  {isRampingWinOdds ? (
+                    <>
+                      <span className="text-[#FFD166]">{currentOddsPct.toFixed(2)}%</span>
+                      <span className="mx-1.5 text-[#8F98AD]">→</span>
+                      <span>{matureOddsPct.toFixed(2)}%</span>
+                    </>
+                  ) : mounted && isConnected && vaultConfigured ? (
+                    `${currentOddsPct.toFixed(2)}%`
+                  ) : (
+                    '0.00%'
+                  )}
                 </div>
                 <div className="mt-1 text-[11px] text-[#8F98AD]">
-                  Verifiable on-chain blockhash draw
+                  {isRampingWinOdds ? (
+                    <span className="font-medium text-[#2EE59D]">
+                      <span className="text-[#FFD166]">Ramps over 4h</span> · Passive HYPE streaming NOW
+                    </span>
+                  ) : (
+                    'Verifiable on-chain blockhash draw'
+                  )}
                 </div>
               </div>
             </div>
