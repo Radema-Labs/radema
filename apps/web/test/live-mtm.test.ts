@@ -19,6 +19,7 @@ import {
   computeLiveAgentMetrics,
 } from '@/lib/hooks/useLiveArenaMetrics';
 import { resolveCalloutYPositions } from '@/components/arena/EquityCurveChart';
+import { computeRaceTrackRunners } from '@/components/arena/ArenaRaceTrack';
 import { buildLiveFormingCandle } from '@/components/arena/LiveCandleExecutionChart';
 import {
   extractAgentBrain,
@@ -853,5 +854,116 @@ describe('Arena Clarity Helpers (4-Market AI Pulse Radar, Narrator & Audio FX)',
     expect(() => playArenaSound('replayStart', true)).not.toThrow();
     expect(() => playArenaSound('replayEnd', true)).not.toThrow();
     expect(() => playArenaSound('tick', true)).not.toThrow();
+  });
+});
+
+describe('computeRaceTrackRunners (Kinetic Live Race Track Solver)', () => {
+  it('excludes sealed user strategies, caps at top 5, and anchors profitable bots right of $10K Start and losing bots left', () => {
+    const strategies: PublicScoredStrategy[] = [
+      makePublicTestStrategy({ id: 'USR-SEALED', name: 'Private Whale', asset: 'HYPE', origin: 'user', netReturnPct: 8.5 }),
+      makePublicTestStrategy({ id: 'PUB-1', name: 'HYPE Alpha', asset: 'HYPE', origin: 'symbolic', netReturnPct: 1.4 }),
+      makePublicTestStrategy({ id: 'PUB-2', name: 'BTC Beta', asset: 'BTC', origin: 'genesis', netReturnPct: 0.6 }),
+      makePublicTestStrategy({ id: 'PUB-3', name: 'ETH Flat', asset: 'ETH', origin: 'llm', netReturnPct: 0.0 }),
+      makePublicTestStrategy({ id: 'PUB-4', name: 'SOL Bear', asset: 'SOL', origin: 'genesis', netReturnPct: -0.45 }),
+      makePublicTestStrategy({ id: 'PUB-5', name: 'HYPE Dip', asset: 'HYPE', origin: 'symbolic', netReturnPct: -0.9 }),
+      makePublicTestStrategy({ id: 'PUB-6', name: 'BTC Sixth', asset: 'BTC', origin: 'genesis', netReturnPct: -1.2 }),
+    ];
+
+    const liveAnchors: Record<string, LiveAnchor> = {
+      'PUB-1': { strategyId: 'PUB-1', asset: 'HYPE', lastClosePx: 25, livePosition: 1, positionWeight: 1, entryPx: 24.7, stopLossBps: 200, barsHeld: 5 },
+      'PUB-4': { strategyId: 'PUB-4', asset: 'SOL', lastClosePx: 180, livePosition: -1, positionWeight: -0.8, entryPx: 181, stopLossBps: 200, barsHeld: 3 },
+      'USR-SEALED': { strategyId: 'USR-SEALED', asset: 'HYPE', lastClosePx: 25, livePosition: 1, positionWeight: 1, entryPx: 23, stopLossBps: 200, barsHeld: 10 },
+    };
+
+    const metricsById = {
+      'USR-SEALED': computeLiveAgentMetrics({ strategyId: 'USR-SEALED', baseEquity: 1.085, liveAnchor: null, midPx: 25 }),
+      'PUB-1': computeLiveAgentMetrics({ strategyId: 'PUB-1', baseEquity: 1.014, liveAnchor: liveAnchors['PUB-1'], midPx: 25 }),
+      'PUB-2': computeLiveAgentMetrics({ strategyId: 'PUB-2', baseEquity: 1.006, liveAnchor: null, midPx: 90_000 }),
+      'PUB-3': computeLiveAgentMetrics({ strategyId: 'PUB-3', baseEquity: 1.0, liveAnchor: null, midPx: 3_200 }),
+      'PUB-4': computeLiveAgentMetrics({ strategyId: 'PUB-4', baseEquity: 0.9955, liveAnchor: liveAnchors['PUB-4'], midPx: 180 }),
+      'PUB-5': computeLiveAgentMetrics({ strategyId: 'PUB-5', baseEquity: 0.991, liveAnchor: null, midPx: 25 }),
+      'PUB-6': computeLiveAgentMetrics({ strategyId: 'PUB-6', baseEquity: 0.988, liveAnchor: null, midPx: 90_000 }),
+    };
+
+    const model = computeRaceTrackRunners({
+      strategies,
+      metricsById,
+      liveRankedIds: ['USR-SEALED', 'PUB-1', 'PUB-2', 'PUB-3', 'PUB-4', 'PUB-5', 'PUB-6'],
+      liveAnchors,
+    });
+
+    expect(model.runners).toHaveLength(5);
+    expect(model.runners.some((r) => r.id === 'USR-SEALED')).toBe(false);
+    expect(model.leaderId).toBe('PUB-1');
+    expect(model.runners.map((r) => r.id)).toEqual(['PUB-1', 'PUB-2', 'PUB-3', 'PUB-4', 'PUB-5']);
+
+    // Geometry invariants around $10,000 start line
+    const [r1, r2, r3, r4, r5] = model.runners;
+    expect(r1!.trackPct).toBeGreaterThan(r2!.trackPct);
+    expect(r2!.trackPct).toBeGreaterThan(model.startLinePct);
+    expect(r3!.trackPct).toBeCloseTo(model.startLinePct, 5);
+    expect(r4!.trackPct).toBeLessThan(model.startLinePct);
+    expect(r5!.trackPct).toBeLessThan(r4!.trackPct);
+    expect(r1!.gapFromLeaderUsd).toBe(0);
+    expect(r2!.gapFromLeaderUsd).toBeLessThan(0);
+    expect(r1!.livePosition).toBe(1);
+    expect(r4!.livePosition).toBe(-1);
+
+    // Asset focus filter isolates only matching public bots
+    const hypeOnly = computeRaceTrackRunners({
+      strategies,
+      metricsById,
+      liveRankedIds: ['USR-SEALED', 'PUB-1', 'PUB-2', 'PUB-5'],
+      focusAsset: 'HYPE',
+    });
+    expect(hypeOnly.runners.map((r) => r.id)).toEqual(['PUB-1', 'PUB-5']);
+  });
+
+  it('re-ranks bots accurately by replay minute equity and resolves replay bar positions', () => {
+    // Bot A starts behind at minute 1 (-0.4%) then overtakes by minute 3 (+1.0%)
+    // Bot B starts ahead at minute 1 (+0.8%) then fades by minute 3 (+0.1%)
+    const botA = makePublicTestStrategy({
+      id: 'BOT-A',
+      name: 'Late Surge',
+      asset: 'HYPE',
+      origin: 'symbolic',
+      netReturnPct: 1.0,
+      equityCurve: [1.0, 0.996, 1.003, 1.01],
+      positions: [0, -0.8, 0.9, 1.0],
+    });
+    const botB = makePublicTestStrategy({
+      id: 'BOT-B',
+      name: 'Early Rabbit',
+      asset: 'ETH',
+      origin: 'genesis',
+      netReturnPct: 0.1,
+      equityCurve: [1.0, 1.008, 1.004, 1.001],
+      positions: [0, 0.7, -0.5, 0],
+    });
+
+    const atMin1 = computeRaceTrackRunners({
+      strategies: [botA, botB],
+      metricsById: {},
+      liveRankedIds: ['BOT-A', 'BOT-B'],
+      replayBarIdx: 1,
+    });
+    expect(atMin1.leaderId).toBe('BOT-B');
+    expect(atMin1.runners[0]!.pct).toBeCloseTo(0.8, 5);
+    expect(atMin1.runners[0]!.livePosition).toBe(1);
+    expect(atMin1.runners[1]!.id).toBe('BOT-A');
+    expect(atMin1.runners[1]!.pct).toBeCloseTo(-0.4, 5);
+    expect(atMin1.runners[1]!.livePosition).toBe(-1);
+    expect(atMin1.runners[0]!.trackPct).toBeGreaterThan(atMin1.startLinePct);
+    expect(atMin1.runners[1]!.trackPct).toBeLessThan(atMin1.startLinePct);
+
+    const atMin3 = computeRaceTrackRunners({
+      strategies: [botA, botB],
+      metricsById: {},
+      liveRankedIds: ['BOT-A', 'BOT-B'],
+      replayBarIdx: 3,
+    });
+    expect(atMin3.leaderId).toBe('BOT-A');
+    expect(atMin3.runners[0]!.livePosition).toBe(1);
+    expect(atMin3.runners[1]!.livePosition).toBe(0);
   });
 });
