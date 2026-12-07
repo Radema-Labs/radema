@@ -358,35 +358,6 @@ export function ArenaRaceTrack({
     ? { duration: 0 }
     : { type: 'spring' as const, stiffness: 135, damping: 24, mass: 0.9 };
 
-  if (isLoading) {
-    return (
-      <div className="mt-4 space-y-2.5">
-        {[0, 1, 2, 3, 4].map((idx) => (
-          <div
-            key={idx}
-            className="radema-shimmer h-[58px] w-full rounded-xl border border-white/[0.05]"
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (trackModel.runners.length === 0) {
-    return (
-      <div className="mt-4 flex h-[304px] flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/60 text-center">
-        <Activity className="h-5 w-5 text-[#F5A623]/70" />
-        <p className="mt-2 font-display text-sm text-[#F5F2EB]">
-          {focusAsset ? `No Public ${focusAsset} Bots In Current Round` : 'Awaiting Live Race Telemetry'}
-        </p>
-        <p className="mt-1 max-w-sm text-xs text-[#8F98AD]">
-          {focusAsset
-            ? 'Clear the asset focus pill above to watch all top bots racing live across HYPE, BTC, ETH, and SOL.'
-            : 'Live race lanes populate automatically as soon as the current 30-minute Hyperliquid window syncs.'}
-        </p>
-      </div>
-    );
-  }
-
   const { runners, startLinePct, domainMinPct, domainMaxPct } = trackModel;
 
   const myUserStrategy = useMemo(
@@ -433,7 +404,10 @@ export function ArenaRaceTrack({
     const domainSpan = Math.max(0.1, domainMaxPct - domainMinPct);
     const trackPct = Math.max(
       TRACK_MIN_PCT,
-      Math.min(TRACK_MAX_PCT, TRACK_MIN_PCT + ((pct - domainMinPct) / domainSpan) * (TRACK_MAX_PCT - TRACK_MIN_PCT)),
+      Math.min(
+        TRACK_MAX_PCT,
+        TRACK_MIN_PCT + ((pct - domainMinPct) / domainSpan) * (TRACK_MAX_PCT - TRACK_MIN_PCT),
+      ),
     );
     const dollarPnl = (pct / 100) * BASE_NOTIONAL_USD;
     const leaderDollarPnl = runners[0]?.dollarPnl ?? 0;
@@ -463,6 +437,35 @@ export function ArenaRaceTrack({
     replayBarIdx,
     runners,
   ]);
+
+  if (isLoading) {
+    return (
+      <div className="mt-4 space-y-2.5">
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <div
+            key={idx}
+            className="radema-shimmer h-[58px] w-full rounded-xl border border-white/[0.05]"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (runners.length === 0) {
+    return (
+      <div className="mt-4 flex h-[304px] flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050608]/60 text-center">
+        <Activity className="h-5 w-5 text-[#F5A623]/70" />
+        <p className="mt-2 font-display text-sm text-[#F5F2EB]">
+          {focusAsset ? `No Public ${focusAsset} Bots In Current Round` : 'Awaiting Live Race Telemetry'}
+        </p>
+        <p className="mt-1 max-w-sm text-xs text-[#8F98AD]">
+          {focusAsset
+            ? 'Clear the asset focus pill above to watch all top bots racing live across HYPE, BTC, ETH, and SOL.'
+            : 'Live race lanes populate automatically as soon as the current 30-minute Hyperliquid window syncs.'}
+        </p>
+      </div>
+    );
+  }
 
   const duplicateRunnerNames = new Set<string>();
   const runnerNameCounts = new Map<string, number>();
