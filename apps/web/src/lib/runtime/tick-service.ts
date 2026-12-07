@@ -449,9 +449,139 @@ function buildProtocolTradeEventsFromBundle(
     .slice(0, MAX_PROTOCOL_TRADE_EVENTS);
 }
 
+function isOwnedByViewer(
+  genome: { origin: StrategyOrigin; wallet?: string },
+  viewerWallet?: string | null,
+): boolean {
+  return (
+    genome.origin === 'user' &&
+    typeof viewerWallet === 'string' &&
+    viewerWallet.length > 0 &&
+    typeof genome.wallet === 'string' &&
+    genome.wallet.toLowerCase() === viewerWallet.toLowerCase()
+  );
+}
+
+function buildPrivateOwnerLiveAnchor(
+  item: SerializedScoredStrategy,
+  state: ArenaState,
+): LiveAnchor {
+  const asset = item.genome.asset;
+  const positions = item.simulation.positions;
+  const len = positions.length;
+  const candles = state.recentCandles?.[asset] ?? [];
+  const snapshotPrice =
+    state.marketSnapshots.find((s) => s.asset === asset)?.lastPrice ?? 0;
+  const lastClosePx =
+    candles.length > 0 ? (candles[candles.length - 1]?.c ?? snapshotPrice) : snapshotPrice;
+
+  const rawWeight = Number.isFinite(item.simulation.lastSignal)
+    ? item.simulation.lastSignal
+    : len > 0
+      ? positions[len - 1]
+      : 0;
+  const positionWeight = clampPositionWeight(rawWeight);
+  const livePosition = toDiscreteLivePosition(positionWeight);
+
+  let barsHeld = 0;
+  let entryPx = 0;
+  if (livePosition !== 0) {
+    if (len > 0 && toDiscreteLivePosition(positions[len - 1]) === livePosition) {
+      let entryBarIdx = len - 1;
+      for (let i = len - 1; i >= 0; i -= 1) {
+        if (toDiscreteLivePosition(positions[i]) === livePosition) {
+          barsHeld += 1;
+          entryBarIdx = i;
+        } else {
+          break;
+        }
+      }
+      if (candles.length > 0) {
+        // recentCandles aligns with the trailing eval bars; entry fill occurs on the prior bar close.
+        const candleOffset = Math.max(0, candles.length - len);
+        const entryCandleIdx = Math.max(
+          0,
+          Math.min(candleOffset + entryBarIdx - 1, candles.length - 1),
+        );
+        entryPx = candles[entryCandleIdx]?.c ?? lastClosePx;
+      } else {
+        entryPx = lastClosePx;
+      }
+    } else {
+      entryPx = lastClosePx;
+      barsHeld = 0;
+    }
+  }
+
+  return {
+    strategyId: item.genome.id,
+    asset,
+    lastClosePx,
+    livePosition,
+    positionWeight,
+    entryPx,
+    stopLossBps: item.genome.stopLossBps,
+    barsHeld,
+  };
+}
+
+function buildPrivateOwnerTradeEvents(
+  item: SerializedScoredStrategy,
+  state: ArenaState,
+): BattleEvent[] {
+  const events: BattleEvent[] = [];
+  const asset = item.genome.asset;
+  const positions = item.simulation.positions;
+  const timestamps = item.simulation.timestamps;
+  const candles = state.recentCandles?.[asset] ?? [];
+  const fallbackPrice =
+    state.marketSnapshots.find((s) => s.asset === asset)?.lastPrice ?? 0;
+  const candleOffset = Math.max(0, candles.length - positions.length);
+
+  for (let i = 0; i < positions.length; i += 1) {
+    const prevSide: -1 | 0 | 1 = i === 0 ? 0 : toDiscreteLivePosition(positions[i - 1]);
+    const currSide = toDiscreteLivePosition(positions[i]);
+    if (currSide === prevSide) continue;
+
+    let type: BattleEventType;
+    if (prevSide === 0 && currSide === 1) type = 'OPEN_LONG';
+    else if (prevSide === 0 && currSide === -1) type = 'OPEN_SHORT';
+    else if (prevSide === -1 && currSide === 1) type = 'FLIP_LONG';
+    else if (prevSide === 1 && currSide === -1) type = 'FLIP_SHORT';
+    else type = 'CLOSE';
+
+    const fillCandleIdx = Math.max(0, Math.min(candleOffset + i - 1, candles.length - 1));
+    const fillCandle = candles.length > 0 ? candles[fillCandleIdx] : undefined;
+    const timestampMs = timestamps[i] ?? fillCandle?.t ?? state.lastTickAtMs ?? Date.now();
+    const price = fillCandle?.c ?? fallbackPrice;
+    const pxStr = formatEventPrice(asset, price);
+
+    let detail: string;
+    if (type === 'OPEN_LONG') detail = `Opened LONG ${asset} at $${pxStr}`;
+    else if (type === 'OPEN_SHORT') detail = `Opened SHORT ${asset} at $${pxStr}`;
+    else if (type === 'FLIP_LONG') detail = `Flipped SHORT to LONG ${asset} at $${pxStr}`;
+    else if (type === 'FLIP_SHORT') detail = `Flipped LONG to SHORT ${asset} at $${pxStr}`;
+    else detail = `Closed ${prevSide > 0 ? 'LONG' : 'SHORT'} ${asset} at $${pxStr}`;
+
+    events.push({
+      id: `owner-trade:${item.genome.id}:${timestampMs}:${type}`,
+      type,
+      timestampMs,
+      strategyId: item.genome.id,
+      strategyName: item.genome.name,
+      asset,
+      price,
+      detail,
+    });
+  }
+
+  return events;
+}
+
 function buildPublicLiveAnchors(
   state: ArenaState,
   unlocked: boolean,
+  viewerWallet?: string | null,
 ): Record<string, LiveAnchor> {
   const originById = new Map(state.scoredStrategies.map((s) => [s.genome.id, s.genome.origin]));
   const result: Record<string, LiveAnchor> = {};
@@ -459,7 +589,7 @@ function buildPublicLiveAnchors(
   if (state.liveAnchors) {
     for (const [strategyId, anchor] of Object.entries(state.liveAnchors)) {
       const origin = originById.get(strategyId);
-      // Never expose liveAnchors for sealed mid-epoch user strategies (even to unlocked stakers).
+      // Never expose liveAnchors for sealed mid-epoch user strategies to other viewers.
       if (!origin || origin === 'user') continue;
       const rawWeight: unknown = anchor.positionWeight;
       const positionWeight = unlocked
@@ -472,42 +602,51 @@ function buildPublicLiveAnchors(
         positionWeight,
       };
     }
-    return result;
+  } else {
+    // Fallback for legacy states persisted before liveAnchors was stored.
+    const priceByAsset = new Map(state.marketSnapshots.map((s) => [s.asset, s.lastPrice]));
+    for (const item of state.scoredStrategies) {
+      if (item.genome.origin === 'user') continue;
+      const positions = item.simulation.positions;
+      const len = positions.length;
+      const rawWeight = Number.isFinite(item.simulation.lastSignal)
+        ? item.simulation.lastSignal
+        : len > 0
+          ? positions[len - 1]
+          : 0;
+      const fullWeight = clampPositionWeight(rawWeight);
+      const livePosition = toDiscreteLivePosition(fullWeight);
+      const positionWeight = unlocked ? fullWeight : livePosition;
+      const lastClosePx = priceByAsset.get(item.genome.asset) ?? 0;
+      let barsHeld = 0;
+      if (livePosition !== 0 && len > 0 && toDiscreteLivePosition(positions[len - 1]) === livePosition) {
+        for (let i = len - 1; i >= 0; i -= 1) {
+          if (toDiscreteLivePosition(positions[i]) === livePosition) barsHeld += 1;
+          else break;
+        }
+      }
+      result[item.genome.id] = {
+        strategyId: item.genome.id,
+        asset: item.genome.asset,
+        lastClosePx,
+        livePosition,
+        positionWeight,
+        entryPx: livePosition !== 0 ? lastClosePx : 0,
+        stopLossBps: item.genome.stopLossBps,
+        barsHeld,
+      };
+    }
   }
 
-  // Fallback for legacy states persisted before liveAnchors was stored.
-  const priceByAsset = new Map(state.marketSnapshots.map((s) => [s.asset, s.lastPrice]));
-  for (const item of state.scoredStrategies) {
-    if (item.genome.origin === 'user') continue;
-    const positions = item.simulation.positions;
-    const len = positions.length;
-    const rawWeight = Number.isFinite(item.simulation.lastSignal)
-      ? item.simulation.lastSignal
-      : len > 0
-        ? positions[len - 1]
-        : 0;
-    const fullWeight = clampPositionWeight(rawWeight);
-    const livePosition = toDiscreteLivePosition(fullWeight);
-    const positionWeight = unlocked ? fullWeight : livePosition;
-    const lastClosePx = priceByAsset.get(item.genome.asset) ?? 0;
-    let barsHeld = 0;
-    if (livePosition !== 0 && len > 0 && toDiscreteLivePosition(positions[len - 1]) === livePosition) {
-      for (let i = len - 1; i >= 0; i -= 1) {
-        if (toDiscreteLivePosition(positions[i]) === livePosition) barsHeld += 1;
-        else break;
+  // Strictly for the EIP-191 verified owner: include private live anchor for their own live agent.
+  if (viewerWallet) {
+    for (const item of state.scoredStrategies) {
+      if (isOwnedByViewer(item.genome, viewerWallet)) {
+        result[item.genome.id] = buildPrivateOwnerLiveAnchor(item, state);
       }
     }
-    result[item.genome.id] = {
-      strategyId: item.genome.id,
-      asset: item.genome.asset,
-      lastClosePx,
-      livePosition,
-      positionWeight,
-      entryPx: livePosition !== 0 ? lastClosePx : 0,
-      stopLossBps: item.genome.stopLossBps,
-      barsHeld,
-    };
   }
+
   return result;
 }
 
@@ -537,6 +676,7 @@ function buildPublicBenchmarkAnchor(state: ArenaState): BenchmarkAnchor | null {
 export function buildPublicBattleEvents(
   state: ArenaState,
   queuedStrategies: readonly PublicQueuedStrategy[],
+  viewerWallet?: string | null,
 ): BattleEvent[] {
   const userIds = new Set<string>();
   const nameById = new Map<string, string>();
@@ -588,6 +728,15 @@ export function buildPublicBattleEvents(
       asset: entry.asset,
       detail: `${walletShort} entered Round #${entry.epochId} on ${entry.asset} (sealed)`,
     });
+  }
+
+  // Strictly for the EIP-191 verified owner: include private live trade events for their own agent.
+  if (viewerWallet) {
+    for (const item of state.scoredStrategies) {
+      if (isOwnedByViewer(item.genome, viewerWallet)) {
+        combined.push(...buildPrivateOwnerTradeEvents(item, state));
+      }
+    }
   }
 
   const seen = new Set<string>();
@@ -833,6 +982,7 @@ function buildPublicRecentCandles(
 export function sanitizeArenaStateForPublic(
   state: ArenaState,
   unlocked: boolean,
+  viewerWallet?: string | null,
 ): PublicArenaState {
   const {
     knownStakers: _stakers,
@@ -846,8 +996,18 @@ export function sanitizeArenaStateForPublic(
   } = state;
 
   const scoredStrategies: PublicScoredStrategy[] = state.scoredStrategies.map((item) => {
-    const genome = redactGenomeIfUser(item.genome);
     if (item.genome.origin === 'user') {
+      // Private Owner View: ONLY the cryptographically verified EIP-191 owner sees their own live
+      // telemetry mid-epoch (salt is ALWAYS stripped). Every other viewer receives full redaction.
+      if (isOwnedByViewer(item.genome, viewerWallet)) {
+        const { salt: _salt, ...ownerGenome } = item.genome as StrategyGenome & { salt?: unknown };
+        return {
+          ...item,
+          genome: ownerGenome,
+        };
+      }
+
+      const genome = redactGenomeIfUser(item.genome);
       // Strictly strip every per-bar vector, live signal, and scalar performance telemetry from
       // sealed mid-epoch user strategies, regardless of caller staker unlock status.
       const { lastSignal: _ls, positions: _pos, ...restSim } = item.simulation;
@@ -893,6 +1053,7 @@ export function sanitizeArenaStateForPublic(
       };
     }
 
+    const genome = redactGenomeIfUser(item.genome);
     if (unlocked) {
       return {
         ...item,
@@ -927,7 +1088,7 @@ export function sanitizeArenaStateForPublic(
     lineageNodes: state.lineageNodes.map((node) =>
       node.origin === 'user' ? { ...node, dsl: REDACTED_USER_DSL } : node,
     ),
-    liveAnchors: buildPublicLiveAnchors(state, unlocked),
+    liveAnchors: buildPublicLiveAnchors(state, unlocked, viewerWallet),
     benchmarkAnchor: buildPublicBenchmarkAnchor(state),
     recentCandles: buildPublicRecentCandles(state),
     agentBrains: buildPublicAgentBrains(state, unlocked),

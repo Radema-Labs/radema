@@ -3994,6 +3994,75 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(body.roundsAnalyzed).toBe(1);
       expect(body.topAgents.map((a) => a.id)).toEqual(['MAINNET-CHAMP']);
     });
+
+    it('unseals private live telemetry (equityCurve, liveAnchors, trade events) STRICTLY for the EIP-191 verified owner while keeping it 100% sealed for everyone else', async () => {
+      const nowMs = Date.now();
+      const epochStartMs = Math.floor(nowMs / (30 * 60_000)) * (30 * 60_000);
+      const t0 = Math.max(epochStartMs + 1_000, nowMs - 60_000);
+      const boot = await runEngineTick({ repo, nowMs: t0 });
+      const activeEpoch = boot.state.currentEpochId;
+
+      const ownerKey = `0x${'66'.repeat(32)}` as const;
+      const ownerAccount = privateKeyToAccount(ownerKey);
+      const otherKey = `0x${'77'.repeat(32)}` as const;
+      const secretUserDsl = 'tanh(-0.77 * zscore(12))';
+
+      const commitRes = await postCommit(
+        makeJsonRequest('http://localhost:3000/api/strategies/commit', 'POST', {
+          epochId: activeEpoch,
+          wallet: ownerAccount.address,
+          name: 'Owner Alpha HYPE',
+          dsl: secretUserDsl,
+          asset: 'HYPE',
+          stopLossBps: 300,
+          cooldownBars: 2,
+          salt: `0x${'88'.repeat(32)}`,
+        }),
+      );
+      expect(commitRes.status).toBe(201);
+      const { strategy } = (await commitRes.json()) as { strategy: { id: string } };
+      await runEngineTick({ repo, nowMs: Math.max(Date.now(), t0 + 1_000) });
+
+      // 1. Different authenticated wallet MUST still see 100% sealed strategy (zero leak)
+      const otherSession = await signStakerSessionCookie(otherKey);
+      const otherRes = await getArena(
+        new NextRequest('http://localhost:3000/api/arena', {
+          method: 'GET',
+          headers: { cookie: otherSession.cookiePair, 'x-forwarded-for': '198.51.100.161' },
+        }),
+      );
+      expect(otherRes.status).toBe(200);
+      const otherBody = await otherRes.json();
+      const otherView = otherBody.scoredStrategies.find(
+        (s: { genome: { id: string } }) => s.genome.id === strategy.id,
+      );
+      expect(otherView.genome.dsl).toBe(REDACTED_USER_DSL);
+      expect(otherView.simulation.equityCurve).toEqual([]);
+      expect(otherBody.liveAnchors[strategy.id]).toBeUndefined();
+      expect(
+        otherBody.battleEvents.some((e: { strategyId?: string }) => e.strategyId === strategy.id),
+      ).toBe(false);
+
+      // 2. Cryptographically verified EIP-191 OWNER sees their own live telemetry (salt STILL stripped!)
+      const ownerSession = await signStakerSessionCookie(ownerKey);
+      const ownerRes = await getArena(
+        new NextRequest('http://localhost:3000/api/arena', {
+          method: 'GET',
+          headers: { cookie: ownerSession.cookiePair, 'x-forwarded-for': '198.51.100.162' },
+        }),
+      );
+      expect(ownerRes.status).toBe(200);
+      expect(ownerRes.headers.get('cache-control')).toBe('private, no-store');
+      const ownerBody = await ownerRes.json();
+      const ownerView = ownerBody.scoredStrategies.find(
+        (s: { genome: { id: string } }) => s.genome.id === strategy.id,
+      );
+      expect(ownerView.genome.dsl).toBe(canonicalPrint(parseRademaDSL(secretUserDsl).ast));
+      expect('salt' in ownerView.genome).toBe(false);
+      expect(ownerView.simulation.equityCurve.length).toBeGreaterThan(10);
+      expect(ownerBody.liveAnchors[strategy.id]).toBeDefined();
+      expect(ownerBody.liveAnchors[strategy.id].asset).toBe('HYPE');
+    });
   });
 });
 

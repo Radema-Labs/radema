@@ -66,8 +66,8 @@ export async function GET(request: NextRequest) {
       await Promise.all(Array.from(queueEpochIds).map((ep) => repo.getUserStrategies(ep)))
     ).flat();
     const queuedStrategies = redactQueuedStrategies(queuedEntries);
-    const publicState = sanitizeArenaStateForPublic(state, unlocked);
-    const battleEvents = buildPublicBattleEvents(state, queuedStrategies);
+    const publicState = sanitizeArenaStateForPublic(state, unlocked, verifiedWallet);
+    const battleEvents = buildPublicBattleEvents(state, queuedStrategies, verifiedWallet);
 
     return NextResponse.json(
       {
