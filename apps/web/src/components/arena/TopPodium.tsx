@@ -2,8 +2,8 @@
 
 import { useMemo } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Crown, Lock, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
-import { REDACTED_USER_DSL, type ArenaUnitMode } from '@/lib/api-types';
+import { ArrowRight, Copy, Crown, Lock, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
+import { REDACTED_USER_DSL, type ArenaUnitMode, type CloneTemplate } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { RADEMA_EASE } from '@/lib/motion';
@@ -25,6 +25,7 @@ export interface TopPodiumProps {
   highlightedGenomeId: string | null;
   onHighlightGenome: (genomeId: string | null) => void;
   onInspectGenome: (genomeId: string) => void;
+  onCloneAgent?: (template: CloneTemplate) => void;
   isLoading: boolean;
 }
 
@@ -127,6 +128,7 @@ export function TopPodium({
   highlightedGenomeId,
   onHighlightGenome,
   onInspectGenome,
+  onCloneAgent,
   isLoading,
 }: TopPodiumProps) {
   const prefersReducedMotion = useReducedMotion();
@@ -255,10 +257,17 @@ export function TopPodium({
                 : `${formatSignedPct(-spreadFromLeaderPct, 2)} behind #1`;
           }
 
+          const canClone =
+            Boolean(onCloneAgent) &&
+            item.genome.origin !== 'user' &&
+            item.genome.dsl.trim().length > 0 &&
+            item.genome.dsl !== REDACTED_USER_DSL;
+
           return (
-            <motion.button
+            <motion.div
               key={item.genome.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               whileHover={prefersReducedMotion ? undefined : { y: -2 }}
               transition={{ duration: 0.2, ease: RADEMA_EASE }}
               onMouseEnter={() => onHighlightGenome(item.genome.id)}
@@ -266,7 +275,13 @@ export function TopPodium({
               onFocus={() => onHighlightGenome(item.genome.id)}
               onBlur={() => onHighlightGenome(null)}
               onClick={() => onInspectGenome(item.genome.id)}
-              className={`group flex h-full flex-col rounded-2xl p-5 text-left transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623] ${
+              onKeyDown={(e) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  onInspectGenome(item.genome.id);
+                }
+              }}
+              className={`group flex h-full cursor-pointer flex-col rounded-2xl p-5 text-left transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623] ${
                 isFirst ? 'radema-card-amber' : 'radema-card'
               } ${
                 isHighlighted
@@ -406,12 +421,35 @@ export function TopPodium({
                         : 'Below Survival Gate'
                     : 'Benchmark AI · 0% Prize Cut'}
                 </span>
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[11px] text-[#9FA8BE] transition-colors group-hover:text-[#FFD166]">
-                  Inspect
-                  <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  {canClone && onCloneAgent && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloneAgent({
+                          sourceName: item.genome.name,
+                          asset: item.genome.asset,
+                          dsl: item.genome.dsl,
+                          stopLossBps: item.genome.stopLossBps,
+                          cooldownBars: item.genome.cooldownBars,
+                          autoPreview: true,
+                        });
+                      }}
+                      title={`Clone ${item.genome.name} into Build Agent`}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#F5A623]/40 bg-[#F5A623]/12 px-2 py-0.5 font-mono text-[10.5px] leading-none font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/75 hover:bg-[#F5A623]/25"
+                    >
+                      <Copy className="h-2.5 w-2.5 shrink-0" />
+                      Clone
+                    </button>
+                  )}
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[11px] text-[#9FA8BE] transition-colors group-hover:text-[#FFD166]">
+                    Inspect
+                    <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </div>
               </div>
-            </motion.button>
+            </motion.div>
           );
         });
         })()}

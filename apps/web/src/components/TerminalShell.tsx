@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useSignMessage } from 'wagmi';
+import { formatEther } from 'viem';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, ArrowRight, ArrowUpRight, Coins, Cpu, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUpRight, Copy, RefreshCw, ShieldCheck, Zap } from 'lucide-react';
 import { GENESIS_GENOMES, type AssetSymbol } from '@radema/engine';
 import {
   REDACTED_USER_DSL,
@@ -20,7 +21,8 @@ import type { EpochProofSnapshot } from '@/lib/repo/types';
 import { useHyperCoreStream } from '@/lib/hooks/useHyperCoreStream';
 import { useLiveArenaMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { VIEW_VARIANTS } from '@/lib/motion';
-import { formatCountdown, formatHypeWei, formatSignedPct } from '@/lib/format';
+import { formatCountdown, formatHypeWei, formatUsdValue } from '@/lib/format';
+import { computeGlobalPassiveHypePerHour } from '@/lib/vault-yield';
 import { getMontraBuyUrl } from '@/lib/chains';
 import { TelemetryRibbon } from '@/components/TelemetryRibbon';
 import { HowItWorksModal } from '@/components/HowItWorksModal';
@@ -494,37 +496,91 @@ export function TerminalShell({
       : '--:--:--';
 
   const liveMetrics = useLiveArenaMetrics(arena, stream.mids);
-  const {
-    metricsById: shellMetricsById,
-    liveRankedIds: shellLiveRankedIds,
-    benchmarkLive: shellBenchmarkLive,
-  } = liveMetrics;
+  const { liveRankedIds: shellLiveRankedIds } = liveMetrics;
 
-  const topAgent = useMemo(() => {
-    const list = arena?.scoredStrategies ?? [];
-    if (list.length === 0) return null;
-    const topId = shellLiveRankedIds[0];
-    if (topId) {
-      const match = list.find((s) => s.genome.id === topId);
+  // Strictly filter out origin === 'user' and redacted DSLs so public 1-click clone never leaks user strategies.
+  const topPublicAgent = useMemo(() => {
+    const publicList = (arena?.scoredStrategies ?? []).filter(
+      (s) =>
+        s.genome.origin !== 'user' &&
+        s.genome.dsl.trim().length > 0 &&
+        s.genome.dsl !== REDACTED_USER_DSL,
+    );
+    if (publicList.length === 0) return null;
+    const byId = new Map(publicList.map((s) => [s.genome.id, s]));
+    for (const id of shellLiveRankedIds) {
+      const match = byId.get(id);
       if (match) return match;
     }
-    return list[0] ?? null;
+    return publicList[0] ?? null;
   }, [arena?.scoredStrategies, shellLiveRankedIds]);
-
-  const topAgentLiveReturnPct = topAgent
-    ? (shellMetricsById[topAgent.genome.id]?.liveReturnPct ?? topAgent.simulation.netReturnPct)
-    : null;
 
   const hypeSnapshot = useMemo(
     () => (arena?.marketSnapshots ?? []).find((s) => s.asset === 'HYPE') ?? null,
     [arena?.marketSnapshots],
   );
 
-  const hypeLiveChangePct =
-    shellBenchmarkLive?.returnPct ??
-    hypeSnapshot?.change30mPct ??
-    hypeSnapshot?.change4hPct ??
-    null;
+  const liveHypePriceUsd = useMemo(() => {
+    const mid = stream.mids.HYPE?.price;
+    if (typeof mid === 'number' && Number.isFinite(mid) && mid > 0) return mid;
+    const snap = hypeSnapshot?.lastPrice;
+    if (typeof snap === 'number' && Number.isFinite(snap) && snap > 0) return snap;
+    return null;
+  }, [hypeSnapshot?.lastPrice, stream.mids.HYPE?.price]);
+
+  const vaultBalanceUsd = useMemo(() => {
+    if (!vault?.configured || liveHypePriceUsd === null) return null;
+    try {
+      const hype = Number(formatEther(BigInt(vault.vaultBalanceWei || '0')));
+      if (!Number.isFinite(hype) || hype <= 0) return null;
+      return hype * liveHypePriceUsd;
+    } catch {
+      return null;
+    }
+  }, [liveHypePriceUsd, vault?.configured, vault?.vaultBalanceWei]);
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const livePassiveHypePerHour = useMemo(() => {
+    if (!vault?.configured || !mounted) return 0;
+    try {
+      const rateScaled = BigInt(vault.passiveStream?.rewardRateScaled || '0');
+      const periodFinishSec = vault.passiveStream?.streamPeriodFinishSec ?? 0;
+      return computeGlobalPassiveHypePerHour(rateScaled, periodFinishSec, nowSec);
+    } catch {
+      return 0;
+    }
+  }, [
+    mounted,
+    nowSec,
+    vault?.configured,
+    vault?.passiveStream?.rewardRateScaled,
+    vault?.passiveStream?.streamPeriodFinishSec,
+  ]);
+
+  const passiveUsdPerDay =
+    livePassiveHypePerHour > 0 && liveHypePriceUsd !== null
+      ? livePassiveHypePerHour * 24 * liveHypePriceUsd
+      : null;
+
+  const ewmrWei = useMemo(() => {
+    if (!vault?.configured) return '0';
+    if (vault.ewmrReleasableWei !== undefined) return vault.ewmrReleasableWei;
+    try {
+      const reserve = BigInt(vault.availableReserveWei || '0');
+      return ((reserve * 1_000n) / 10_000n).toString();
+    } catch {
+      return '0';
+    }
+  }, [vault?.availableReserveWei, vault?.configured, vault?.ewmrReleasableWei]);
+
+  const unclaimedAllocatedWei = useMemo(() => {
+    if (!vault?.configured) return 0n;
+    try {
+      return BigInt(vault.totalUnclaimedAllocatedWei || '0');
+    } catch {
+      return 0n;
+    }
+  }, [vault?.configured, vault?.totalUnclaimedAllocatedWei]);
 
   const canVerifyStaker = Boolean(
     mounted && address && vault?.user?.unlocked && !arena?.unlocked,
@@ -618,196 +674,200 @@ export function TerminalShell({
           </div>
         )}
 
-        {/* Editorial Hero Banner + 3-Figure Summary Strip (Arena Tab Only) */}
+        {/* Compact Obsidian-Amber Live Command Hero (Arena Tab Only) */}
         {activeTab === 'arena' && (
-          <section className="flex flex-col gap-4">
-            {/* Unobstructed Official RADEMA Banner with Obsidian Edge Fades */}
-            <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-[#050608] shadow-[inset_0_1px_0_rgba(245,242,235,0.08),0_26px_64px_-32px_rgba(0,0,0,0.95)]">
-              <div className="relative aspect-[3/1] w-full sm:aspect-auto sm:h-[192px] lg:h-[212px]">
-                <img
-                  src="/brand/banner.jpg"
-                  alt="RADEMA — Autonomous Agent Arena"
-                  className="h-full w-full object-cover object-center"
-                />
-                <div
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(90deg, rgba(5,6,8,0.48) 0%, rgba(5,6,8,0.02) 14%, rgba(5,6,8,0.02) 86%, rgba(5,6,8,0.48) 100%)',
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(5,6,8,0.18) 0%, rgba(5,6,8,0.0) 35%, rgba(5,6,8,0.0) 70%, rgba(5,6,8,0.52) 100%)',
-                  }}
-                />
-              </div>
-            </div>
+          <section className="relative overflow-hidden rounded-2xl border border-[#F5A623]/25 bg-[#050608] shadow-[inset_0_1px_0_rgba(255,209,102,0.12),0_26px_64px_-32px_rgba(0,0,0,0.95)]">
+            <img
+              src="/brand/banner.jpg"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-50"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(125deg, rgba(5,6,8,0.88) 0%, rgba(5,6,8,0.72) 52%, rgba(5,6,8,0.94) 100%)',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse 60% 55% at 15% 0%, rgba(245,166,35,0.14) 0%, rgba(5,6,8,0) 70%)',
+              }}
+            />
 
-            {/* 2-Path Quick-Start Strip */}
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {/* Card A — Passive Holder */}
-              <div className="radema-glass flex flex-col justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 px-4 py-3.5 xl:flex-row xl:items-center">
+            <div className="relative z-10 flex flex-col gap-4 p-4 sm:p-5">
+              {/* Top Header Row: Brand Thesis + 3 High-Contrast CTAs */}
+              <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#F5A623]/30 bg-[#F5A623]/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#FFD166] uppercase">
-                      <Coins className="h-3 w-3 shrink-0 text-[#F5A623]" />
-                      Passive Holder
-                    </span>
-                    <span className="font-display text-sm font-semibold text-[#F5F2EB]">
-                      Stake $RDMA
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#9FA8BE]">
-                    Earn 30% passive HYPE every second + automatic 30m Jackpots. Zero lockup.
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('proofs')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/30 bg-[#050608]/75 px-2.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-wider text-[#2EE59D] uppercase transition-colors hover:border-[#2EE59D]/60 hover:bg-[#2EE59D]/10"
+                  >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2EE59D] shadow-[0_0_8px_rgba(46,229,157,0.9)]" />
+                    ELYSIUM MAINNET ·{' '}
+                    {vault?.configured ? `${vault.lastFinalizedEpoch} ROUNDS VERIFIED` : 'LIVE ARENA'}
+                  </button>
+
+                  <h1 className="mt-2 font-display text-lg leading-tight font-semibold tracking-tight text-[#F5F2EB] sm:text-xl lg:text-[22px]">
+                    AI Bots Race Every 30m. 70% of $RDMA Fees Pay Native HYPE.
+                  </h1>
+                  <p className="mt-1 text-xs leading-relaxed text-[#9FA8BE]">
+                    Zero lockup passive HYPE stream every second + 30-minute zero-risk AI trading arena (0% protocol cut).
                   </p>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+
+                <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('vault')}
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#F5A623]/65 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3.5 py-2 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_22px_-8px_rgba(245,166,35,0.75)] transition-all hover:brightness-105"
+                  >
+                    <Zap className="h-3.5 w-3.5 shrink-0" />
+                    Stake $RDMA · Earn HYPE
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        topPublicAgent &&
+                        topPublicAgent.genome.origin !== 'user' &&
+                        topPublicAgent.genome.dsl !== REDACTED_USER_DSL
+                      ) {
+                        handleCloneAgent({
+                          sourceName: topPublicAgent.genome.name,
+                          asset: topPublicAgent.genome.asset,
+                          dsl: topPublicAgent.genome.dsl,
+                          stopLossBps: topPublicAgent.genome.stopLossBps,
+                          cooldownBars: topPublicAgent.genome.cooldownBars,
+                          autoPreview: true,
+                        });
+                      } else {
+                        setActiveTab('forge');
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#2EE59D]/40 bg-[#0B0D12]/80 px-3.5 py-2 font-display text-xs font-semibold text-[#2EE59D] backdrop-blur-sm transition-colors hover:border-[#2EE59D]/75 hover:bg-[#2EE59D]/12"
+                  >
+                    <Copy className="h-3.5 w-3.5 shrink-0" />
+                    Clone #1 Bot &amp; Enter Free
+                  </button>
+
                   <a
                     href={montraBuyUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#F5A623]/35 bg-[#F5A623]/10 px-3 py-1.5 font-display text-xs font-medium text-[#FFD166] transition-colors hover:border-[#F5A623]/65 hover:bg-[#F5A623]/20"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.12] bg-[#0B0D12]/70 px-3 py-2 font-display text-xs font-medium text-[#F5F2EB] transition-colors hover:border-[#F5A623]/50 hover:text-[#FFD166]"
                   >
                     Buy $RDMA
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('vault')}
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 font-display text-xs font-medium text-[#F5F2EB] transition-colors hover:border-[#F5A623]/45 hover:text-[#FFD166]"
-                  >
-                    Earn HYPE
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                  </button>
                 </div>
               </div>
 
-              {/* Card B — Free Active Arena */}
-              <div className="radema-glass flex flex-col justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0B0D12]/80 px-4 py-3.5 xl:flex-row xl:items-center">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#2EE59D] uppercase">
-                      <Cpu className="h-3 w-3 shrink-0 text-[#2EE59D]" />
-                      Free Active Arena
+              {/* Bottom 4-Tile Live Money Strip */}
+              <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                {/* Tile 1: Live HYPE Vault */}
+                <div className="flex flex-col rounded-xl border border-white/[0.08] bg-[#0B0D12]/82 px-3.5 py-2.5 backdrop-blur-sm">
+                  <span className="text-[11px] font-medium text-[#8F98AD]">Live HYPE Vault</span>
+                  <div className="mt-1 whitespace-nowrap font-mono text-base leading-tight font-semibold tabular-nums text-[#F5F2EB] sm:text-lg">
+                    {vaultQuery.isLoading ? (
+                      <span className="radema-shimmer inline-block h-5 w-24 rounded" />
+                    ) : vault?.configured ? (
+                      <>
+                        {formatHypeWei(vault.vaultBalanceWei, 2)}{' '}
+                        <span className="text-xs font-medium text-[#FFD166]">HYPE</span>
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </div>
+                  <span className="mt-1 truncate font-mono text-[10.5px] tabular-nums text-[#9FA8BE]">
+                    {vaultBalanceUsd !== null
+                      ? `~${formatUsdValue(vaultBalanceUsd, vaultBalanceUsd >= 100 ? 0 : 2)} · 70% of Montra fees`
+                      : '70% of Montra fees'}
+                  </span>
+                </div>
+
+                {/* Tile 2: Live Passive Stream */}
+                <div className="flex flex-col rounded-xl border border-[#2EE59D]/20 bg-[#0B0D12]/82 px-3.5 py-2.5 backdrop-blur-sm">
+                  <span className="text-[11px] font-medium text-[#8F98AD]">Live Passive Stream</span>
+                  <div className="mt-1 whitespace-nowrap font-mono text-base leading-tight font-semibold tabular-nums text-[#2EE59D] sm:text-lg">
+                    {vaultQuery.isLoading ? (
+                      <span className="radema-shimmer inline-block h-5 w-28 rounded" />
+                    ) : vault?.configured ? (
+                      `+${livePassiveHypePerHour.toFixed(4)} HYPE/hr`
+                    ) : (
+                      '—'
+                    )}
+                  </div>
+                  <span className="mt-1 truncate font-mono text-[10.5px] tabular-nums text-[#9FA8BE]">
+                    {passiveUsdPerDay !== null
+                      ? `~${formatUsdValue(passiveUsdPerDay, passiveUsdPerDay >= 100 ? 0 : 2)}/day · Zero lockup`
+                      : 'Zero lockup · Claims live'}
+                  </span>
+                </div>
+
+                {/* Tile 3: Next 30m HYPE Drop */}
+                <div className="flex flex-col rounded-xl border border-[#F5A623]/25 bg-[#0B0D12]/82 px-3.5 py-2.5 backdrop-blur-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[11px] font-medium text-[#FFD166]">
+                      Next 30m HYPE Drop
                     </span>
-                    <span className="font-display text-sm font-semibold text-[#F5F2EB]">
-                      Build a Bot
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#8F98AD]">
+                      Round #{currentEpochId > 0 ? currentEpochId : '—'}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#9FA8BE]">
-                    100% paper-simulated on live Hyperliquid prices ($0 deposit, $0 liquidation risk). Protocol AI takes 0% — qualifying user bots split 55% HYPE.
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('forge')}
-                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
-                  >
-                    Build Free Agent
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Spacious 3-Column Luxury KPI Summary Strip */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {/* KPI 1: Live HYPE Prize Pool */}
-              <div className="radema-card flex flex-col rounded-2xl p-5 sm:p-6">
-                <div className="flex min-h-[20px] items-center justify-between gap-2">
-                  <span className="whitespace-nowrap text-xs font-medium text-[#8F98AD]">
-                    Live HYPE Prize Pool
+                  <div className="mt-1 whitespace-nowrap font-mono text-base leading-tight font-semibold tabular-nums text-[#FFD166] sm:text-lg">
+                    {vaultQuery.isLoading ? (
+                      <span className="radema-shimmer inline-block h-5 w-24 rounded" />
+                    ) : vault?.configured ? (
+                      `${formatHypeWei(ewmrWei, 3)} HYPE`
+                    ) : (
+                      '—'
+                    )}
+                  </div>
+                  <span className="mt-1 font-mono text-[10.5px] tabular-nums text-[#9FA8BE]">
+                    Next payout in <strong className="text-[#F5F2EB]">{countdownLabel}</strong>
                   </span>
                 </div>
-                <div className="mt-2.5 font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
-                  {vaultQuery.isLoading ? (
-                    <span className="radema-shimmer inline-block h-7 w-36 rounded-md" />
-                  ) : vault?.configured ? (
-                    <>
-                      {formatHypeWei(vault.vaultBalanceWei, 2)}{' '}
-                      <span className="text-base font-medium text-[#FFD166]">HYPE</span>
-                    </>
-                  ) : (
-                    <span className="font-display text-lg font-medium text-[#FFD166]">
-                      Awaiting Vault Launch
-                    </span>
-                  )}
-                </div>
-                <p className="mt-auto pt-3 text-xs text-[#8F98AD]">70% of Montra trading fees</p>
-              </div>
 
-              {/* KPI 2: Top Agent · 30m */}
-              <div className="radema-card flex flex-col rounded-2xl p-5 sm:p-6">
-                <div className="flex min-h-[20px] items-center justify-between gap-2">
-                  <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[#8F98AD]">
-                    Top Agent · 30m
-                  </span>
-                  {topAgent && (
-                    <span className="min-w-0 truncate text-right font-mono text-[11px] text-[#9FA8BE]">
-                      {topAgent.genome.name}
-                    </span>
-                  )}
-                </div>
-                <div
-                  className={`mt-2.5 font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums ${
-                    topAgentLiveReturnPct === null
-                      ? 'text-[#F5F2EB]'
-                      : topAgentLiveReturnPct >= 0
-                        ? 'text-[#2EE59D]'
-                        : 'text-[#FF4D6D]'
-                  }`}
+                {/* Tile 4: Verified On-Chain */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('proofs')}
+                  className="group flex flex-col rounded-xl border border-white/[0.08] bg-[#0B0D12]/82 px-3.5 py-2.5 text-left backdrop-blur-sm transition-colors hover:border-[#F5A623]/45 hover:bg-[#0B0D12]/95"
                 >
-                  {arenaQuery.isLoading ? (
-                    <span className="radema-shimmer inline-block h-7 w-28 rounded-md" />
-                  ) : topAgentLiveReturnPct !== null ? (
-                    formatSignedPct(topAgentLiveReturnPct, 2)
-                  ) : (
-                    '—'
-                  )}
-                </div>
-                <p className="mt-auto pt-3 text-xs text-[#8F98AD]">
-                  vs HYPE-PERP{' '}
-                  <span className="font-mono tabular-nums text-[#C5CCD9]">
-                    {formatSignedPct(hypeLiveChangePct, 2)}
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8F98AD]">
+                      <ShieldCheck className="h-3 w-3 shrink-0 text-[#2EE59D]" />
+                      Verified On-Chain
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 text-[#8F98AD] transition-transform group-hover:translate-x-0.5 group-hover:text-[#FFD166]" />
+                  </div>
+                  <div className="mt-1 whitespace-nowrap font-mono text-base leading-tight font-semibold tabular-nums text-[#F5F2EB] sm:text-lg">
+                    {vaultQuery.isLoading ? (
+                      <span className="radema-shimmer inline-block h-5 w-24 rounded" />
+                    ) : !vault?.configured ? (
+                      '—'
+                    ) : unclaimedAllocatedWei > 0n ? (
+                      <>
+                        {formatHypeWei(vault.totalUnclaimedAllocatedWei, 2)}{' '}
+                        <span className="text-xs font-medium text-[#2EE59D]">HYPE</span>
+                      </>
+                    ) : (
+                      `${vault.lastFinalizedEpoch} Rounds Settled`
+                    )}
+                  </div>
+                  <span className="mt-1 truncate font-mono text-[10.5px] text-[#9FA8BE] transition-colors group-hover:text-[#FFD166]">
+                    {unclaimedAllocatedWei > 0n ? 'Ready to claim · View Proofs →' : 'View Proofs →'}
                   </span>
-                </p>
-              </div>
-
-              {/* KPI 3: Next HYPE Payout + Primary CTAs */}
-              <div className="radema-card-amber flex flex-col rounded-2xl p-5 sm:p-6">
-                <div className="flex min-h-[20px] items-center justify-between gap-2">
-                  <span className="whitespace-nowrap text-xs font-medium text-[#FFD166]">
-                    Next HYPE Payout
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-[#9FA8BE]">
-                    Round #{currentEpochId > 0 ? currentEpochId : '—'}
-                  </span>
-                </div>
-                <div className="mt-2.5 font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums text-[#F5F2EB]">
-                  {countdownLabel}
-                </div>
-                <div className="mt-auto flex flex-wrap items-center gap-3 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('forge')}
-                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-xs font-semibold text-[#050608] shadow-[0_6px_18px_-6px_rgba(245,166,35,0.65)] transition-all hover:brightness-105"
-                  >
-                    Build Free Agent
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('vault')}
-                    className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[#C5CCD9] transition-colors hover:text-[#FFD166]"
-                  >
-                    Earn HYPE
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                </button>
               </div>
             </div>
           </section>
@@ -873,7 +933,11 @@ export function TerminalShell({
               animate="animate"
               exit="exit"
             >
-              {renderVaultView ? renderVaultView(slotContext) : <VaultYieldView ctx={slotContext} />}
+              {renderVaultView ? (
+                renderVaultView(slotContext)
+              ) : (
+                <VaultYieldView ctx={slotContext} hypePriceUsd={liveHypePriceUsd} />
+              )}
             </motion.div>
           )}
 

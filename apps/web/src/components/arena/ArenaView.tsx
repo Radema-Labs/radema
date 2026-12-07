@@ -410,6 +410,7 @@ export function ArenaView({
           highlightedGenomeId={highlightedGenomeId}
           onHighlightGenome={handleHighlightGenome}
           onInspectGenome={(id) => onSelectGenome(id)}
+          onCloneAgent={onCloneAgent}
           isLoading={isLoading}
         />
 
