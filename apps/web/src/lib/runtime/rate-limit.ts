@@ -23,8 +23,10 @@ export function extractClientIp(request: NextRequest): string {
     }
   }
 
-  const cfConnectingIp = request.headers.get('cf-connecting-ip')?.trim();
-  if (cfConnectingIp) return cfConnectingIp;
+  if (process.env.TRUST_CF_CONNECTING_IP === '1') {
+    const cfConnectingIp = request.headers.get('cf-connecting-ip')?.trim();
+    if (cfConnectingIp) return cfConnectingIp;
+  }
 
   const forwarded = request.headers.get('x-forwarded-for');
   if (forwarded) {
