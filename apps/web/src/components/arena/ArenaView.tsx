@@ -807,7 +807,9 @@ export function ArenaView({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-[#FFD166]">
                               <Lock className="h-2.5 w-2.5 shrink-0" />
-                              LOCKED ON-CHAIN · Starts in {countdownLabel}
+                              {entry.epochId === nextEpochId
+                                ? `LOCKED ON-CHAIN · Starts in ${countdownLabel}`
+                                : `LOCKED ON-CHAIN · Round #${entry.epochId}`}
                             </span>
                             <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F5F2EB]">
                               {entry.asset}-PERP

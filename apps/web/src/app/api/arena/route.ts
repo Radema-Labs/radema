@@ -55,7 +55,16 @@ export async function GET(request: NextRequest) {
       resolveNextEpochIdForArena(state.currentEpochId),
     ]);
 
-    const queuedEntries = nextEpochId > 0 ? await repo.getUserStrategies(nextEpochId) : [];
+    // Include the live wall-clock epoch (nextEpochId - 1) while sequential catch-up lags behind
+    // on-chain time so committed user strategies never vanish during round rollover.
+    const queueEpochIds = new Set<number>();
+    if (nextEpochId > 0) queueEpochIds.add(nextEpochId);
+    if (nextEpochId - 1 > state.currentEpochId && nextEpochId - 1 > 0) {
+      queueEpochIds.add(nextEpochId - 1);
+    }
+    const queuedEntries = (
+      await Promise.all(Array.from(queueEpochIds).map((ep) => repo.getUserStrategies(ep)))
+    ).flat();
     const queuedStrategies = redactQueuedStrategies(queuedEntries);
     const publicState = sanitizeArenaStateForPublic(state, unlocked);
     const battleEvents = buildPublicBattleEvents(state, queuedStrategies);
