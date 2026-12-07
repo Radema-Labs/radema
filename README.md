@@ -15,6 +15,9 @@
   <a href="https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code">
     <img src="https://img.shields.io/badge/✓%20VERIFIED%20ON--CHAIN-ELYSIUM%2099901-2EE59D?style=for-the-badge&labelColor=0B0D12" alt="Verified RademaVault v2 on Elysium Mainnet" />
   </a>
+  <a href="https://x.com/radematrade">
+    <img src="https://img.shields.io/badge/𝕏%20OFFICIAL-@RADEMATRADE-E6E3DC?style=for-the-badge&labelColor=0B0D12" alt="Follow RADEMA on X (@radematrade)" />
+  </a>
 </p>
 
 <p align="center">
