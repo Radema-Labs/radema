@@ -2491,12 +2491,36 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     nowMs - lastMutationAtMs >= MUTATION_INTERVAL_MS;
 
   if (shouldMutate) {
-    const eliteParents = Object.values(archive.cells)
+    // Balance parent selection across under-represented assets (HYPE/BTC/ETH/SOL)
+    // so evolutionary mutations do not collapse into a single-asset clone monoculture.
+    const assetCounts = new Map<AssetSymbol, number>(ASSETS.map((a) => [a, 0]));
+    for (const g of genomes) {
+      if (g.origin !== 'user') {
+        assetCounts.set(g.asset, (assetCounts.get(g.asset) ?? 0) + 1);
+      }
+    }
+    const minAssetCount = Math.min(...Array.from(assetCounts.values()));
+    const maxAssetCount = Math.max(...Array.from(assetCounts.values()));
+    const underRepresentedAssets = new Set<AssetSymbol>(
+      ASSETS.filter((a) => (assetCounts.get(a) ?? 0) <= minAssetCount + 1),
+    );
+
+    const archiveElites = Object.values(archive.cells)
       .filter((cell) => cell.genome.origin !== 'user')
       .sort((a, b) => b.fitness - a.fitness)
-      .slice(0, 6)
       .map((cell) => cell.genome);
-    const parentPool = eliteParents.length > 0 ? eliteParents : [...GENESIS_GENOMES];
+
+    let parentPool: StrategyGenome[];
+    if (maxAssetCount >= minAssetCount + 4) {
+      // Force breeding from the least-represented markets first until asset balance recovers.
+      const scarceCandidates = [
+        ...archiveElites.filter((g) => underRepresentedAssets.has(g.asset)),
+        ...GENESIS_GENOMES.filter((g) => underRepresentedAssets.has(g.asset)),
+      ];
+      parentPool = scarceCandidates.length > 0 ? scarceCandidates.slice(0, 6) : [...GENESIS_GENOMES];
+    } else {
+      parentPool = archiveElites.length > 0 ? archiveElites.slice(0, 6) : [...GENESIS_GENOMES];
+    }
 
     const seed = (Math.floor(nowMs / 1000) ^ (state.currentEpochId * 2654435761)) >>> 0;
     const topScore = protocolScored.reduce((best, s) => Math.max(best, s.qualityScore), 0);
