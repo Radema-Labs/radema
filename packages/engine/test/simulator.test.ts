@@ -225,6 +225,46 @@ describe('alignCandlesAndFunding: forming-bar exclusion & gap-fill', () => {
     expect(finalBar.h).toBe(penultimateClose);
     expect(finalBar.l).toBe(penultimateClose);
     expect(finalBar.v).toBe(0);
+
+    // Real-candle coverage metadata: 12 eval bars minus 3 interior gaps minus 1 forming final bar = 8 matched
+    expect(aligned.matchedEvalBars).toBe(evalBars - 4);
+    expect(aligned.hasFinalEvalBar).toBe(false);
+  });
+
+  it('reports full matchedEvalBars and hasFinalEvalBar=true when all eval candles are closed, and false when final bar is missing', () => {
+    const evalBars = 10;
+    const evalStartMs = BASE_EVAL_START_MS;
+    const evalEndMs = evalStartMs + evalBars * BAR_MS;
+    const fullCandles = makeRawCandles(evalStartMs, evalBars, (i) => {
+      const p = 50 + i * 0.25;
+      return { o: p, h: p + 0.1, l: p - 0.1, c: p, v: 200 };
+    });
+
+    // Drop 5 warmup bars only -> eval coverage must still be 100%
+    const warmupGapped = fullCandles.filter((_, idx) => idx >= 5);
+    const complete = alignCandlesAndFunding({
+      asset: 'HYPE',
+      rawCandles: warmupGapped,
+      rawFunding: [],
+      evalStartMs,
+      evalEndMs,
+      cutoffMs: evalEndMs,
+    });
+    expect(complete.matchedEvalBars).toBe(evalBars);
+    expect(complete.hasFinalEvalBar).toBe(true);
+
+    // Drop the final eval bar -> forward-filled final bar must set hasFinalEvalBar = false
+    const missingFinal = fullCandles.slice(0, fullCandles.length - 1);
+    const incomplete = alignCandlesAndFunding({
+      asset: 'HYPE',
+      rawCandles: missingFinal,
+      rawFunding: [],
+      evalStartMs,
+      evalEndMs,
+      cutoffMs: evalEndMs,
+    });
+    expect(incomplete.matchedEvalBars).toBe(evalBars - 1);
+    expect(incomplete.hasFinalEvalBar).toBe(false);
   });
 
   it('snaps unaligned evalStartMs (+37_000ms) to exact 1m boundaries so Hyperliquid candles are never wiped flat', () => {

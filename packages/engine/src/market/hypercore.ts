@@ -79,7 +79,7 @@ function sanitizeCandle(raw: Candle5m): Candle5m | null {
 
 export function alignCandlesAndFunding(
   params: AlignCandlesAndFundingParams,
-): AlignedAssetSeries {
+): AlignedAssetSeries & { matchedEvalBars: number; hasFinalEvalBar: boolean } {
   const { asset, rawCandles, rawFunding, evalStartMs, evalEndMs, cutoffMs } = params;
 
   const alignedEvalStartMs = Math.floor(evalStartMs / BAR_MS) * BAR_MS;
@@ -130,6 +130,10 @@ export function alignCandlesAndFunding(
 
   const candles: Candle5m[] = new Array(totalBars);
   let prevClose = initialClose;
+  let matchedEvalBars = 0;
+  let hasFinalEvalBar = false;
+  const evalEndIdx = WARMUP_BARS + evalBars;
+  const finalEvalIdx = evalBars > 0 ? evalEndIdx - 1 : -1;
 
   for (let i = 0; i < totalBars; i += 1) {
     const t = gridStartMs + i * BAR_MS;
@@ -146,6 +150,12 @@ export function alignCandlesAndFunding(
         v: matched.v,
       };
       prevClose = matched.c;
+      if (i >= WARMUP_BARS && i < evalEndIdx) {
+        matchedEvalBars += 1;
+        if (i === finalEvalIdx) {
+          hasFinalEvalBar = true;
+        }
+      }
     } else {
       candles[i] = {
         t,
@@ -219,6 +229,8 @@ export function alignCandlesAndFunding(
     fundingGridStartMs,
     evalStartIndex: WARMUP_BARS,
     evalBars,
+    matchedEvalBars,
+    hasFinalEvalBar,
   };
 }
 
