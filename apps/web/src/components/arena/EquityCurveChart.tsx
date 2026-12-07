@@ -67,6 +67,9 @@ export interface EquityCurveChartProps {
   highlightedGenomeId?: string | null;
   selectedGenomeId?: string | null;
   myUserAgentId?: string | null;
+  canVerifyOwner?: boolean;
+  isVerifyingOwner?: boolean;
+  onVerifyOwner?: () => void;
   onHighlightGenome?: (genomeId: string | null) => void;
   onSelectAsset: (asset: AssetSymbol) => void;
   onInspectStrategy: (strategyId: string) => void;
@@ -263,6 +266,9 @@ export function EquityCurveChart({
   highlightedGenomeId = null,
   selectedGenomeId = null,
   myUserAgentId = null,
+  canVerifyOwner = false,
+  isVerifyingOwner = false,
+  onVerifyOwner,
   onHighlightGenome,
   onSelectAsset,
   onInspectStrategy,
@@ -345,7 +351,7 @@ export function EquityCurveChart({
       }
     }
 
-    const extraCandidateIds = [highlightedGenomeId, selectedGenomeId, myUserAgentId];
+    const extraCandidateIds = [myUserAgentId, highlightedGenomeId, selectedGenomeId];
     for (const extraId of extraCandidateIds) {
       if (plotted.length >= MAX_PLOTTED_AGENTS) break;
       if (!extraId) continue;
@@ -1028,6 +1034,10 @@ export function EquityCurveChart({
             focusAsset={focusAsset}
             highlightedGenomeId={highlightedGenomeId}
             selectedGenomeId={selectedGenomeId}
+            myUserAgentId={myUserAgentId}
+            canVerifyOwner={canVerifyOwner}
+            isVerifyingOwner={isVerifyingOwner}
+            onVerifyOwner={onVerifyOwner}
             onHighlightGenome={onHighlightGenome}
             onInspectStrategy={onInspectStrategy}
             replayBarIdx={effectiveReplayIdx}

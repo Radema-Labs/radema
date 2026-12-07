@@ -379,6 +379,13 @@ export function ArenaView({
 
   const myActiveMetrics = myActiveAgent ? metricsById[myActiveAgent.item.genome.id] : undefined;
   const myActiveIsSealed = myActiveAgent ? isSealedLiveUserAgent(myActiveAgent.item) : false;
+  const isOwnerSessionVerified = Boolean(
+    mounted &&
+      address &&
+      arena?.sessionWallet &&
+      arena.sessionWallet.toLowerCase() === address.toLowerCase(),
+  );
+  const canVerifyOwner = Boolean(mounted && address && !isOwnerSessionVerified && onVerifyStaker);
   const myActiveReturnPct = myActiveMetrics
     ? myActiveMetrics.liveReturnPct
     : (myActiveAgent?.item.simulation.netReturnPct ?? 0);
@@ -471,6 +478,9 @@ export function ArenaView({
               highlightedGenomeId={highlightedGenomeId}
               selectedGenomeId={selectedGenomeId}
               myUserAgentId={myActiveAgent?.item.genome.id ?? null}
+              canVerifyOwner={canVerifyOwner}
+              isVerifyingOwner={isVerifyingStaker}
+              onVerifyOwner={onVerifyStaker}
               onHighlightGenome={handleHighlightGenome}
               onSelectAsset={onSelectAsset}
               onInspectStrategy={(id) => onSelectGenome(id)}
@@ -506,6 +516,9 @@ export function ArenaView({
               focusAsset={focusAsset}
               onToggleFocusAsset={handleToggleFocusAsset}
               highlightedGenomeId={highlightedGenomeId}
+              myUserAgentId={myActiveAgent?.item.genome.id ?? null}
+              myUserAgentSealed={myActiveIsSealed}
+              canVerifyOwner={canVerifyOwner}
               onHighlightGenome={handleHighlightGenome}
               onInspectStrategy={(id) => onSelectGenome(id)}
               onOpenVault={onOpenVault}
@@ -620,12 +633,24 @@ export function ArenaView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4">
+                  <div className="flex flex-wrap items-center gap-3">
                     {myActiveIsSealed ? (
-                      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2.5 py-1 font-mono text-[11px] leading-none font-semibold text-[#FFD166]">
-                        <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
-                        Sealed · Running Live
-                      </span>
+                      <>
+                        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2.5 py-1 font-mono text-[11px] leading-none font-semibold text-[#FFD166]">
+                          <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                          Sealed · Running Live
+                        </span>
+                        {canVerifyOwner && onVerifyStaker && (
+                          <button
+                            type="button"
+                            disabled={isVerifyingStaker}
+                            onClick={onVerifyStaker}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5A623]/55 bg-[#F5A623]/18 px-3 py-1.5 font-display text-xs font-semibold text-[#FFD166] transition-all hover:bg-[#F5A623]/30 disabled:opacity-60"
+                          >
+                            {isVerifyingStaker ? 'Signing…' : 'Reveal My Live PnL'}
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <span
                         className={`font-mono text-base font-semibold tabular-nums ${

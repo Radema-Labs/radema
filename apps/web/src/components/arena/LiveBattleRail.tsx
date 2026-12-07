@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Activity, ArrowRight, Crosshair, Radar, ShieldAlert } from 'lucide-react';
+import { Activity, ArrowRight, Crosshair, Eye, Lock, Radar, ShieldAlert } from 'lucide-react';
 import type { AssetSymbol, EnsembleSignal } from '@radema/engine';
 import type { ArenaUnitMode } from '@/lib/api-types';
 import type { BattleEvent, BattleEventType, MarketSnapshotSummary } from '@/lib/repo/types';
@@ -32,6 +32,9 @@ export interface LiveBattleRailProps {
   focusAsset: AssetSymbol | null;
   onToggleFocusAsset: (asset: AssetSymbol) => void;
   highlightedGenomeId: string | null;
+  myUserAgentId?: string | null;
+  myUserAgentSealed?: boolean;
+  canVerifyOwner?: boolean;
   onHighlightGenome: (genomeId: string | null) => void;
   onInspectStrategy: (strategyId: string) => void;
   onOpenVault: () => void;
@@ -107,6 +110,9 @@ export function LiveBattleRail({
   focusAsset,
   onToggleFocusAsset,
   highlightedGenomeId,
+  myUserAgentId = null,
+  myUserAgentSealed = false,
+  canVerifyOwner = false,
   onHighlightGenome,
   onInspectStrategy,
   onOpenVault,
@@ -145,8 +151,17 @@ export function LiveBattleRail({
       items.push({ strategy, metrics });
     }
 
+    // Pin the verified owner's live open position at the very top of Positions.
+    if (myUserAgentId) {
+      const idx = items.findIndex((entry) => entry.strategy.genome.id === myUserAgentId);
+      if (idx > 0) {
+        const [owned] = items.splice(idx, 1);
+        items.unshift(owned!);
+      }
+    }
+
     return items;
-  }, [liveRankedIds, metricsById, strategies, strategyById]);
+  }, [liveRankedIds, metricsById, myUserAgentId, strategies, strategyById]);
 
   const tabs: ReadonlyArray<{
     id: BattleRailTab;
@@ -216,6 +231,23 @@ export function LiveBattleRail({
       <div className="mt-4 flex-1 overflow-y-auto pr-1 lg:max-h-[510px]">
         {activeTab === 'tape' && (
           <>
+            {myUserAgentSealed && canVerifyOwner && onVerifyStaker && (
+              <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.07] px-3 py-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-[#FFD166]">
+                  <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                  <span className="truncate">Your agent trades are private</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={isVerifyingStaker}
+                  onClick={onVerifyStaker}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#F5A623]/55 bg-[#F5A623]/18 px-2 py-1 font-mono text-[10px] font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/30 disabled:opacity-60"
+                >
+                  <Eye className="h-3 w-3" />
+                  {isVerifyingStaker ? 'Signing…' : 'View Mine'}
+                </button>
+              </div>
+            )}
             {isLoading ? (
               <div className="space-y-2.5">
                 {[0, 1, 2, 3, 4].map((i) => (
@@ -239,6 +271,9 @@ export function LiveBattleRail({
                   const isClickable = Boolean(evt.strategyId);
                   const isHighlighted = Boolean(
                     evt.strategyId && highlightedGenomeId === evt.strategyId,
+                  );
+                  const isMineEvt = Boolean(
+                    myUserAgentId && evt.strategyId === myUserAgentId,
                   );
 
                   return (
@@ -264,9 +299,11 @@ export function LiveBattleRail({
                       className={`relative overflow-hidden rounded-xl border p-3 pl-3.5 transition-colors ${
                         isClickable ? 'cursor-pointer' : ''
                       } ${
-                        isHighlighted
-                          ? 'border-[#F5A623]/45 bg-[#141824]'
-                          : 'border-white/[0.07] bg-[#050608]/78 hover:border-white/[0.15] hover:bg-[#0D1119]'
+                        isMineEvt
+                          ? 'border-[#F5A623]/45 bg-[#F5A623]/[0.07] hover:border-[#F5A623]/65'
+                          : isHighlighted
+                            ? 'border-[#F5A623]/45 bg-[#141824]'
+                            : 'border-white/[0.07] bg-[#050608]/78 hover:border-white/[0.15] hover:bg-[#0D1119]'
                       }`}
                     >
                       {/* 2px Colored Left Accent Bar */}
@@ -295,6 +332,11 @@ export function LiveBattleRail({
                           </div>
 
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {isMineEvt && (
+                              <span className="whitespace-nowrap rounded border border-[#F5A623]/45 bg-[#F5A623]/18 px-1.5 py-0.5 font-mono text-[9px] leading-none font-semibold text-[#FFD166]">
+                                ONLY YOU
+                              </span>
+                            )}
                             <span
                               className={`whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[9px] leading-none font-semibold tracking-wide ${accent.badgeClass}`}
                             >
@@ -325,6 +367,23 @@ export function LiveBattleRail({
 
         {activeTab === 'positions' && (
           <>
+            {myUserAgentSealed && canVerifyOwner && onVerifyStaker && (
+              <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.07] px-3 py-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-[#FFD166]">
+                  <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
+                  <span className="truncate">Your live position is private</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={isVerifyingStaker}
+                  onClick={onVerifyStaker}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#F5A623]/55 bg-[#F5A623]/18 px-2 py-1 font-mono text-[10px] font-semibold text-[#FFD166] transition-colors hover:bg-[#F5A623]/30 disabled:opacity-60"
+                >
+                  <Eye className="h-3 w-3" />
+                  {isVerifyingStaker ? 'Signing…' : 'View Mine'}
+                </button>
+              </div>
+            )}
             {isLoading ? (
               <div className="space-y-2.5">
                 {[0, 1, 2, 3].map((i) => (
@@ -345,6 +404,7 @@ export function LiveBattleRail({
               <div className="space-y-2.5">
                 {openPositions.map(({ strategy, metrics }) => {
                   const isLong = metrics.livePosition > 0;
+                  const isMinePos = Boolean(myUserAgentId && strategy.genome.id === myUserAgentId);
                   const isHighlighted = highlightedGenomeId === strategy.genome.id;
                   const isPosProfit =
                     unitMode === 'usd'
@@ -374,17 +434,30 @@ export function LiveBattleRail({
                         }
                       }}
                       className={`cursor-pointer rounded-xl border p-3.5 transition-colors ${
-                        isHighlighted
-                          ? 'border-[#F5A623]/45 bg-[#141824]'
-                          : 'border-white/[0.07] bg-[#050608]/80 hover:border-white/[0.16] hover:bg-[#0D1119]'
+                        isMinePos
+                          ? 'border-[#F5A623]/50 bg-[#F5A623]/[0.08] hover:border-[#F5A623]/75'
+                          : isHighlighted
+                            ? 'border-[#F5A623]/45 bg-[#141824]'
+                            : 'border-white/[0.07] bg-[#050608]/80 hover:border-white/[0.16] hover:bg-[#0D1119]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <AgentSigil strategyId={strategy.genome.id} size={28} />
+                          <AgentSigil
+                            strategyId={strategy.genome.id}
+                            size={28}
+                            colorOverride={isMinePos ? '#F5A623' : undefined}
+                          />
                           <div className="min-w-0">
-                            <div className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
-                              {strategy.genome.name}
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
+                                {strategy.genome.name}
+                              </span>
+                              {isMinePos && (
+                                <span className="shrink-0 whitespace-nowrap rounded border border-[#F5A623]/45 bg-[#F5A623]/18 px-1.5 py-0.5 font-mono text-[8.5px] leading-none font-semibold text-[#FFD166]">
+                                  ONLY YOU
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px]">
                                 <span

@@ -5,7 +5,9 @@ import { motion, useReducedMotion } from 'framer-motion';
 import {
   Activity,
   Crown,
+  Eye,
   Flag,
+  Lock,
   Minus,
   TrendingDown,
   TrendingUp,
@@ -27,6 +29,7 @@ import {
   getAgentColorIndex,
   getAgentShortName,
 } from './AgentSigil';
+import { isSealedLiveUserAgent } from './TopPodium';
 
 function shortGenomeTag(id: string): string {
   const seg = id.split('-').filter(Boolean).pop() ?? id;
@@ -292,6 +295,10 @@ export interface ArenaRaceTrackProps {
   focusAsset?: AssetSymbol | null;
   highlightedGenomeId?: string | null;
   selectedGenomeId?: string | null;
+  myUserAgentId?: string | null;
+  canVerifyOwner?: boolean;
+  isVerifyingOwner?: boolean;
+  onVerifyOwner?: () => void;
   onHighlightGenome?: (genomeId: string | null) => void;
   onInspectStrategy: (strategyId: string) => void;
   replayBarIdx?: number | null;
@@ -311,6 +318,10 @@ export function ArenaRaceTrack({
   focusAsset = null,
   highlightedGenomeId = null,
   selectedGenomeId = null,
+  myUserAgentId = null,
+  canVerifyOwner = false,
+  isVerifyingOwner = false,
+  onVerifyOwner,
   onHighlightGenome,
   onInspectStrategy,
   replayBarIdx = null,
@@ -376,7 +387,82 @@ export function ArenaRaceTrack({
     );
   }
 
-  const { runners, startLinePct } = trackModel;
+  const { runners, startLinePct, domainMinPct, domainMaxPct } = trackModel;
+
+  const myUserStrategy = useMemo(
+    () => (myUserAgentId ? (strategies.find((s) => s.genome.id === myUserAgentId) ?? null) : null),
+    [myUserAgentId, strategies],
+  );
+  const isMyAgentSealed = myUserStrategy ? isSealedLiveUserAgent(myUserStrategy) : false;
+
+  const myPrivateRunner = useMemo(() => {
+    if (!myUserStrategy || isMyAgentSealed) return null;
+    const id = myUserStrategy.genome.id;
+    const curve = myUserStrategy.simulation.equityCurve;
+    const positions = myUserStrategy.simulation.positions;
+    const live = metricsById[id];
+    const anchor = liveAnchors?.[id];
+
+    let pct: number;
+    let livePosition: -1 | 0 | 1;
+    if (isReplayActive && replayBarIdx !== null && curve.length >= 1) {
+      const clampedIdx = Math.max(0, Math.min(curve.length - 1, Math.floor(replayBarIdx)));
+      const equityAtBar = curve[clampedIdx] ?? 1;
+      pct = Number.isFinite(equityAtBar) ? (equityAtBar - 1) * 100 : 0;
+      livePosition =
+        positions && clampedIdx < positions.length
+          ? toDirection(positions[clampedIdx])
+          : 0;
+    } else {
+      pct =
+        live && Number.isFinite(live.liveReturnPct)
+          ? live.liveReturnPct
+          : Number.isFinite(myUserStrategy.simulation.netReturnPct)
+            ? myUserStrategy.simulation.netReturnPct
+            : 0;
+      livePosition =
+        live && live.hasLiveAnchor
+          ? live.livePosition
+          : anchor
+            ? anchor.livePosition
+            : positions && positions.length > 0
+              ? toDirection(positions[positions.length - 1])
+              : 0;
+    }
+
+    const domainSpan = Math.max(0.1, domainMaxPct - domainMinPct);
+    const trackPct = Math.max(
+      TRACK_MIN_PCT,
+      Math.min(TRACK_MAX_PCT, TRACK_MIN_PCT + ((pct - domainMinPct) / domainSpan) * (TRACK_MAX_PCT - TRACK_MIN_PCT)),
+    );
+    const dollarPnl = (pct / 100) * BASE_NOTIONAL_USD;
+    const leaderDollarPnl = runners[0]?.dollarPnl ?? 0;
+    const leaderPct = runners[0]?.pct ?? 0;
+
+    return {
+      id,
+      name: myUserStrategy.genome.name,
+      asset: myUserStrategy.genome.asset,
+      pct,
+      dollarPnl,
+      gapFromLeaderUsd: dollarPnl - leaderDollarPnl,
+      gapFromLeaderPct: pct - leaderPct,
+      livePosition,
+      trackPct,
+      isProfitable: pct > FLAT_EPSILON_PCT,
+      isLosing: pct < -FLAT_EPSILON_PCT,
+    };
+  }, [
+    domainMaxPct,
+    domainMinPct,
+    isMyAgentSealed,
+    isReplayActive,
+    liveAnchors,
+    metricsById,
+    myUserStrategy,
+    replayBarIdx,
+    runners,
+  ]);
 
   const duplicateRunnerNames = new Set<string>();
   const runnerNameCounts = new Map<string, number>();
@@ -690,6 +776,172 @@ export function ArenaRaceTrack({
           );
         })}
       </div>
+
+      {/* Private Owner Lane — Visible ONLY to the connected owner (1-click free EIP-191 sign) */}
+      {myPrivateRunner && (
+        <div className="mt-3 border-t border-[#F5A623]/25 pt-2.5">
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5 font-mono text-[9.5px] tracking-[0.12em] uppercase">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#FFD166]">
+              <Eye className="h-3 w-3 text-[#F5A623]" />
+              Your Private Agent · Only You See This
+            </span>
+            <span className="text-[#8F98AD]">Sealed from public until settlement</span>
+          </div>
+          {(() => {
+            const ribbonLeft = Math.min(startLinePct, myPrivateRunner.trackPct);
+            const ribbonWidth = Math.abs(myPrivateRunner.trackPct - startLinePct);
+            const formattedPnl =
+              unitMode === 'usd'
+                ? formatSignedUsd(
+                    myPrivateRunner.dollarPnl,
+                    Math.abs(myPrivateRunner.dollarPnl) >= 100 ? 0 : 2,
+                  )
+                : formatSignedPct(myPrivateRunner.pct, 2);
+            const pnlTextClass = myPrivateRunner.isProfitable
+              ? 'text-[#2EE59D]'
+              : myPrivateRunner.isLosing
+                ? 'text-[#FF4D6D]'
+                : 'text-[#C5CCD9]';
+            const ribbonGradientClass = myPrivateRunner.isProfitable
+              ? 'bg-gradient-to-r from-[#F5A623]/55 via-[#FFD166]/85 to-[#2EE59D]'
+              : myPrivateRunner.isLosing
+                ? 'bg-gradient-to-l from-[#F5A623]/45 via-[#FF4D6D]/75 to-[#FF4D6D]'
+                : 'bg-[#F5A623]/55';
+            const dirLabel =
+              myPrivateRunner.livePosition > 0
+                ? 'Betting UP'
+                : myPrivateRunner.livePosition < 0
+                  ? 'Betting DOWN'
+                  : 'Waiting';
+            const dirCls =
+              myPrivateRunner.livePosition > 0
+                ? 'border-[#10B981]/35 bg-[#10B981]/12 text-[#2EE59D]'
+                : myPrivateRunner.livePosition < 0
+                  ? 'border-[#FF4D6D]/35 bg-[#FF4D6D]/12 text-[#FF4D6D]'
+                  : 'border-white/[0.1] bg-white/[0.04] text-[#9FA8BE]';
+            const DirIcon =
+              myPrivateRunner.livePosition > 0
+                ? TrendingUp
+                : myPrivateRunner.livePosition < 0
+                  ? TrendingDown
+                  : Minus;
+            return (
+              <button
+                type="button"
+                onClick={() => onInspectStrategy(myPrivateRunner.id)}
+                onMouseEnter={() => onHighlightGenome?.(myPrivateRunner.id)}
+                onMouseLeave={() => onHighlightGenome?.(null)}
+                className="group relative w-full rounded-xl border border-[#F5A623]/45 bg-gradient-to-r from-[#1B160C]/95 via-[#101119]/95 to-[#17130C]/95 text-left shadow-[inset_0_1px_0_rgba(255,209,102,0.22),0_10px_28px_-18px_rgba(245,166,35,0.5)] transition-all hover:border-[#F5A623]/75 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]"
+              >
+                <div className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-2">
+                  <div className="flex items-center justify-between gap-2 sm:w-[186px] sm:shrink-0 sm:justify-start">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="inline-flex h-5 shrink-0 items-center justify-center rounded-md border border-[#F5A623]/55 bg-[#F5A623]/22 px-1.5 font-mono text-[9.5px] leading-none font-bold text-[#FFD166]">
+                        YOU
+                      </span>
+                      <AgentSigil strategyId={myPrivateRunner.id} size={24} colorOverride="#F5A623" />
+                      <div className="min-w-0">
+                        <div className="truncate font-display text-[12.5px] font-semibold text-[#F5F2EB] group-hover:text-[#FFD166]">
+                          {myPrivateRunner.name}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9.5px] leading-none text-[#8F98AD]">
+                          <span className="rounded bg-[#F5A623]/15 px-1 py-0.5 text-[#FFD166]">
+                            {myPrivateRunner.asset}
+                          </span>
+                          <span className="tabular-nums text-[#C5CCD9]">
+                            {unitMode === 'usd'
+                              ? formatSignedUsd(
+                                  myPrivateRunner.gapFromLeaderUsd,
+                                  Math.abs(myPrivateRunner.gapFromLeaderUsd) >= 100 ? 0 : 1,
+                                )
+                              : formatSignedPct(myPrivateRunner.gapFromLeaderPct, 2)}{' '}
+                            vs #1
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
+                      <span className={`font-mono text-[12px] font-semibold tabular-nums ${pnlTextClass}`}>
+                        {formattedPnl}
+                      </span>
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold ${dirCls}`}>
+                        <DirIcon className="h-2.5 w-2.5 shrink-0" />
+                        {myPrivateRunner.livePosition > 0 ? 'UP' : myPrivateRunner.livePosition < 0 ? 'DOWN' : 'FLAT'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="relative h-7 w-full min-w-0 overflow-hidden rounded-lg border border-[#F5A623]/25 bg-[#06070B]/95 sm:h-9 sm:flex-1">
+                    <span
+                      aria-hidden="true"
+                      style={{ left: `${startLinePct}%` }}
+                      className="pointer-events-none absolute inset-y-0 border-l border-dashed border-white/[0.22]"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-2 border-r border-dashed border-[#F5A623]/35"
+                    />
+                    <motion.div
+                      aria-hidden="true"
+                      initial={false}
+                      animate={{ left: `${ribbonLeft}%`, width: `${Math.max(0.8, ribbonWidth)}%` }}
+                      transition={springTransition}
+                      className={`pointer-events-none absolute top-1/2 h-2 -translate-y-1/2 rounded-full sm:h-2.5 ${ribbonGradientClass}`}
+                    />
+                    <motion.div
+                      aria-hidden="true"
+                      initial={false}
+                      animate={{ left: `${myPrivateRunner.trackPct}%` }}
+                      transition={springTransition}
+                      className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+                    >
+                      <span className="relative block h-3 w-3 rounded-full border border-white/85 bg-[#FFD166] shadow-[0_0_12px_rgba(255,209,102,0.9)] sm:h-3.5 sm:w-3.5" />
+                    </motion.div>
+                  </div>
+
+                  <div className="hidden shrink-0 items-center justify-end gap-2 sm:flex sm:w-[178px]">
+                    <span className={`font-mono text-[12.5px] font-semibold tabular-nums whitespace-nowrap ${pnlTextClass}`}>
+                      {formattedPnl}
+                    </span>
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] leading-none font-semibold whitespace-nowrap ${dirCls}`}>
+                      <DirIcon className="h-2.5 w-2.5 shrink-0" />
+                      {dirLabel}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })()}
+        </div>
+      )}
+
+      {myUserStrategy && isMyAgentSealed && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/[0.07] px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#F5A623]/45 bg-[#F5A623]/18 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[#FFD166]">
+              <Lock className="h-2.5 w-2.5" />
+              YOUR AGENT
+            </span>
+            <span className="truncate text-xs text-[#E6E3DC]">
+              <strong className="font-display text-[#F5F2EB]">{myUserStrategy.genome.name}</strong>{' '}
+              <span className="font-mono text-[11px] text-[#9FA8BE]">
+                ({myUserStrategy.genome.asset}) · Racing privately (sealed from public)
+              </span>
+            </span>
+          </div>
+          {canVerifyOwner && onVerifyOwner && (
+            <button
+              type="button"
+              disabled={isVerifyingOwner}
+              onClick={onVerifyOwner}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-3 py-1.5 font-display text-[11px] font-semibold text-[#050608] transition-all hover:brightness-105 disabled:opacity-60"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              {isVerifyingOwner ? 'Signing…' : 'Reveal My Live Race (Free Sign)'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Calm Plain-English Footnote */}
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-[#7F889E]">

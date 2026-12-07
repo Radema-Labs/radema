@@ -224,10 +224,10 @@ export function TerminalShell({
       void pickemQuery.refetch();
       pushToast({
         status: 'confirmed',
-        title: verifyData.unlocked ? 'Staker Signals Unlocked' : 'Wallet Verified',
+        title: verifyData.unlocked ? 'Wallet & Staker Verified' : 'Wallet Verified',
         description: verifyData.unlocked
-          ? 'Exact AI signal weights and contributors are now active for your session.'
-          : 'Signature verified. Stake at least 10,000 $RDMA to unlock exact AI signal weights.',
+          ? 'Your private live agent telemetry and exact AI signal weights are now active.'
+          : 'Private live view for your own agents is active. Stake 10,000+ $RDMA to also unlock exact AI signal weights.',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message.slice(0, 140) : 'Verification cancelled';
