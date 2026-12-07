@@ -7,14 +7,16 @@ import type {
   SerializedScoredStrategy,
   StateRepository,
 } from '@/lib/repo/types';
-import { getVerifiedSessionWallet } from '@/lib/runtime/auth-session';
+import {
+  getVerifiedSessionWallet,
+  resolveSessionSecret,
+} from '@/lib/runtime/auth-session';
 import { REDACTED_USER_DSL } from '@/lib/runtime/tick-service';
 
 export const SPECTATOR_COOKIE_NAME = 'radema_spectator';
 export const SPECTATOR_COOKIE_TTL_SEC = 31_536_000; // 1 year
 export const PICKEM_OPEN_WINDOW_MS = 5 * 60_000; // 5 minutes anti-sniping cutoff
 
-const DEV_FALLBACK_SECRET = 'radema-local-dev-auth-session-secret-v1';
 const SPECTATOR_ID_HEX_RE = /^[0-9a-f]{32}$/;
 const HMAC_HEX_RE = /^[0-9a-f]{64}$/;
 
@@ -103,18 +105,6 @@ function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 }
 
-function resolveSigningSecret(): string {
-  const configured =
-    process.env.AUTH_SESSION_SECRET?.trim() || process.env.CRON_SECRET?.trim() || '';
-  if (configured.length > 0) {
-    return configured;
-  }
-  if (isProductionRuntime()) {
-    throw new Error('AUTH_SESSION_SECRET or CRON_SECRET must be configured in production');
-  }
-  return DEV_FALLBACK_SECRET;
-}
-
 function signSpectatorId(idHex: string, secret: string): string {
   return crypto
     .createHmac('sha256', secret)
@@ -133,7 +123,7 @@ export function createSpectatorCookieValue(idHex: string): string {
   if (!SPECTATOR_ID_HEX_RE.test(normalized)) {
     throw new Error('Invalid spectator identifier format');
   }
-  const secret = resolveSigningSecret();
+  const secret = resolveSessionSecret();
   const sigHex = signSpectatorId(normalized, secret);
   return `${normalized}.${sigHex}`;
 }
@@ -141,7 +131,7 @@ export function createSpectatorCookieValue(idHex: string): string {
 export function verifySpectatorCookieValue(rawValue: string): string | null {
   let secret: string;
   try {
-    secret = resolveSigningSecret();
+    secret = resolveSessionSecret();
   } catch {
     return null;
   }
@@ -276,7 +266,7 @@ export function rankLivePublicStrategies(
 export async function gradePickemHistory(
   picks: readonly PickemRecord[],
   currentEpochId: number,
-  repo: Pick<StateRepository, 'getEpochProof'>,
+  repo: Pick<StateRepository, 'getEpochProofsBatch'>,
 ): Promise<{
   history: GradedPickemRecord[];
   stats: PickemStats;
@@ -295,15 +285,15 @@ export async function gradePickemHistory(
   );
 
   const rankedByEpoch = new Map<number, EpochProofStrategy[]>();
-  await Promise.all(
-    pastEpochIds.map(async (epochId) => {
-      const proof = await repo.getEpochProof(epochId);
-      if (!proof || (proof.status ?? 'FINALIZED') === 'PENDING') {
-        return;
+  if (pastEpochIds.length > 0) {
+    const proofs = await repo.getEpochProofsBatch(pastEpochIds);
+    for (const proof of proofs) {
+      if ((proof.status ?? 'FINALIZED') === 'PENDING') {
+        continue;
       }
-      rankedByEpoch.set(epochId, rankPublicProofStrategies(proof.strategies));
-    }),
-  );
+      rankedByEpoch.set(proof.epochId, rankPublicProofStrategies(proof.strategies));
+    }
+  }
 
   const gradedRecords: GradedPickemRecord[] = picks.map((pick) => {
     const publicPick = stripSpectatorId(pick);

@@ -152,6 +152,21 @@ function resolveEligiblePublicBot(
 }
 
 export async function GET(request: NextRequest) {
+  const ip = extractClientIp(request);
+  const limit = checkRateLimit('pickem:read', ip, 60, 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded (max 60 Pick'em read requests per minute)" },
+      {
+        status: 429,
+        headers: {
+          ...PRIVATE_NO_STORE,
+          'Retry-After': String(limit.retryAfterSec),
+        },
+      },
+    );
+  }
+
   try {
     const repo = getRepository();
     const nowMs = Date.now();
