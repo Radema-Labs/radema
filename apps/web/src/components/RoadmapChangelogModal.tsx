@@ -45,13 +45,13 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
   {
     phase: 'PHASE 02',
     title: 'Elysium Mainnet & Montra Activation',
-    status: 'NEXT',
+    status: 'LIVE',
     summary:
       'Public mainnet launch of $RDMA on Montra with permanent 70/30 FeeSplitter routing into RademaVault v2 on Elysium (Chain ID 99901).',
     items: [
       'RademaVault v2 deployed & source-verified on Elysium Mainnet (99901) at 0x63c6...bF5f with strict 3-wallet OPSEC separation (Owner, Hot Keeper, Treasury) — DONE',
       'Production terminal live on custom domain https://radema.trade with Railway Postgres, self-ticking 60s heartbeat, and flagship 1200x630 OpenGraph previews — DONE',
-      'Launch $RDMA on Montra (2% fee tier) and permanently lock 70% Vault / 30% Team & Compute FeeSplitter via configureMontra() + lockConfig()',
+      '$RDMA (0x8df2...c774) launched on Montra (3% fee tier, Native HYPE pair) with immutable 70/30 FeeSplitter (0x68af...e238) routing 70% to RademaVault v2 — DONE',
       'Activate 48 daily 30-minute native HYPE payout rounds across Passive Stream, Pure Skill, Stake-Backed, and HYPE Super-Draw Jackpot',
     ],
   },
