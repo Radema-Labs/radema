@@ -79,6 +79,7 @@ export const MUTATION_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes (3 fresh mutat
 export const LAZY_REFRESH_STALE_MS = 60 * 1000; // 1 minute for fresh 1m live charts & tape
 export const MAX_LINEAGE_NODES = 120;
 export const MAX_EVOLVED_GENOMES = 48;
+export const MAX_EVOLVED_PER_ASSET = 5;
 
 const DEFAULT_GENESIS_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 const PREVIEW_BUNDLE_CACHE_TTL_MS = 60_000;
@@ -1179,6 +1180,90 @@ function pruneLineage(
   const keptIds = new Set(kept.map((n) => n.id));
   const keptEdges = edges.filter((e) => keptIds.has(e.childId) && keptIds.has(e.parentId));
   return { lineageNodes: kept, lineageEdges: keptEdges };
+}
+
+function isDegenerateSimulation(sim: ScoredStrategy['simulation']): boolean {
+  return (
+    (sim.rebalanceBars !== undefined && sim.rebalanceBars < 2) ||
+    sim.activeBars < 4 ||
+    !Number.isFinite(sim.realizedVol) ||
+    sim.realizedVol < 1e-6
+  );
+}
+
+function formatBehavioralKey(asset: AssetSymbol, netReturnPct: number): string {
+  const safeRet = Number.isFinite(netReturnPct) ? netReturnPct : 0;
+  return `${asset}:${Math.round(safeRet * 100)}`;
+}
+
+function compareScoredForHygiene(a: ScoredStrategy, b: ScoredStrategy): number {
+  const gateDiff = (b.passedGate ? 1 : 0) - (a.passedGate ? 1 : 0);
+  if (gateDiff !== 0) return gateDiff;
+  if (b.qualityScore !== a.qualityScore) return b.qualityScore - a.qualityScore;
+  if (b.epochSharpe !== a.epochSharpe) return b.epochSharpe - a.epochSharpe;
+  if (b.simulation.netReturnPct !== a.simulation.netReturnPct) {
+    return b.simulation.netReturnPct - a.simulation.netReturnPct;
+  }
+  return a.genome.id.localeCompare(b.genome.id);
+}
+
+function pruneDegenerateAndCloneGenomes(
+  genomes: readonly StrategyGenome[],
+  scored: readonly ScoredStrategy[],
+): StrategyGenome[] {
+  const hasEvolved = genomes.some((g) => g.origin !== 'genesis' && g.origin !== 'user');
+  if (!hasEvolved) {
+    return [...genomes];
+  }
+
+  const preserved = genomes.filter((g) => g.origin === 'genesis' || g.origin === 'user');
+  const scoreById = new Map(scored.map((s) => [s.genome.id, s]));
+
+  // 1. Prune degenerate evolved bots (constant/saturated outputs or inactive signals).
+  const healthyEvolved: ScoredStrategy[] = [];
+  for (const g of genomes) {
+    if (g.origin === 'genesis' || g.origin === 'user') continue;
+    const item = scoreById.get(g.id);
+    if (!item || isDegenerateSimulation(item.simulation)) continue;
+    healthyEvolved.push(item);
+  }
+
+  // 2. Deduplicate behavioral clones per asset, keeping the highest-ranked representative.
+  const bestByCluster = new Map<string, ScoredStrategy>();
+  for (const item of healthyEvolved) {
+    const clusterKey = formatBehavioralKey(item.genome.asset, item.simulation.netReturnPct);
+    const existing = bestByCluster.get(clusterKey);
+    if (!existing || compareScoredForHygiene(item, existing) < 0) {
+      bestByCluster.set(clusterKey, item);
+    }
+  }
+
+  // 3. Enforce balanced per-asset cap across evolved protocol bots.
+  const byAsset = new Map<AssetSymbol, ScoredStrategy[]>();
+  for (const item of bestByCluster.values()) {
+    const bucket = byAsset.get(item.genome.asset);
+    if (bucket) bucket.push(item);
+    else byAsset.set(item.genome.asset, [item]);
+  }
+
+  const keptEvolvedIds = new Set<string>();
+  for (const bucket of byAsset.values()) {
+    bucket.sort(compareScoredForHygiene);
+    for (const item of bucket.slice(0, MAX_EVOLVED_PER_ASSET)) {
+      keptEvolvedIds.add(item.genome.id);
+    }
+  }
+
+  const seenEvolvedIds = new Set<string>();
+  const keptEvolved: StrategyGenome[] = [];
+  for (const g of genomes) {
+    if (keptEvolvedIds.has(g.id) && !seenEvolvedIds.has(g.id)) {
+      seenEvolvedIds.add(g.id);
+      keptEvolved.push(g);
+    }
+  }
+
+  return [...preserved, ...keptEvolved];
 }
 
 function pruneEvolvedPool(
@@ -2479,7 +2564,24 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
   // vectors never perturb public bots' live epochMmc or uniqueness metrics.
   let genomes = [...state.genomes];
   let protocolScored = evaluatePopulation(genomes, bundle, EPOCH_BARS, liveFeatureContext);
-  let archive = updateMapElitesArchive(state.archive, protocolScored);
+
+  // Automatic population hygiene: purge degenerate/clone evolved bots and balance per-asset caps.
+  const prunedGenomes = pruneDegenerateAndCloneGenomes(genomes, protocolScored);
+  let archive = state.archive;
+  if (prunedGenomes.length !== genomes.length) {
+    genomes = prunedGenomes;
+    protocolScored = evaluatePopulation(genomes, bundle, EPOCH_BARS, liveFeatureContext);
+    const survivingIds = new Set(genomes.map((g) => g.id));
+    const cleanedCells: ArenaState['archive']['cells'] = {};
+    for (const [cellKey, cell] of Object.entries(state.archive.cells)) {
+      if (survivingIds.has(cell.strategyId)) {
+        cleanedCells[cellKey] = cell;
+      }
+    }
+    archive = updateMapElitesArchive({ ...state.archive, cells: cleanedCells }, protocolScored);
+  } else {
+    archive = updateMapElitesArchive(state.archive, protocolScored);
+  }
   let lineageNodes = [...state.lineageNodes];
   let lineageEdges = [...state.lineageEdges];
   let lastMutationAtMs = state.lastMutationAtMs;
@@ -2526,7 +2628,35 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     const topScore = protocolScored.reduce((best, s) => Math.max(best, s.qualityScore), 0);
     const telemetrySummary = `Epoch ${state.currentEpochId}, active=${protocolScored.length}, bestQuality=${topScore.toFixed(3)}, archiveCells=${Object.keys(archive.cells).length}/16`;
 
-    const candidate = await mutateWithOptionalLLM({
+    const existingProtocolReturnKeys = new Set(
+      protocolScored
+        .filter((s) => s.genome.origin !== 'user')
+        .map((s) => formatBehavioralKey(s.genome.asset, s.simulation.netReturnPct)),
+    );
+
+    const isAcceptableCandidate = (genome: StrategyGenome): boolean => {
+      if (genomes.some((g) => g.id === genome.id)) return false;
+      try {
+        const { ast } = parseRademaDSL(genome.dsl);
+        const sim = evaluateStrategy({
+          ast,
+          asset: genome.asset,
+          stopLossBps: genome.stopLossBps,
+          cooldownBars: genome.cooldownBars,
+          bundle,
+          evalBars: EPOCH_BARS,
+          featureContext: liveFeatureContext,
+        });
+        if (isDegenerateSimulation(sim)) return false;
+        return !existingProtocolReturnKeys.has(
+          formatBehavioralKey(genome.asset, sim.netReturnPct),
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    let candidate = await mutateWithOptionalLLM({
       parents: parentPool,
       seed,
       geminiApiKey: process.env.GEMINI_API_KEY,
@@ -2534,13 +2664,39 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
       telemetrySummary,
       fetcher,
     });
+    let candidateAccepted = isAcceptableCandidate(candidate.genome);
+    let fallbackCandidate = candidate;
 
+    for (let attempt = 1; !candidateAccepted && attempt <= 3; attempt += 1) {
+      const retrySeed = (seed + attempt * 7919) >>> 0;
+      const retryCandidate = await mutateWithOptionalLLM({
+        parents: parentPool,
+        seed: retrySeed,
+        mode: 'symbolic',
+      });
+      if (
+        !genomes.some((g) => g.id === retryCandidate.genome.id) &&
+        genomes.some((g) => g.id === fallbackCandidate.genome.id)
+      ) {
+        fallbackCandidate = retryCandidate;
+      }
+      if (isAcceptableCandidate(retryCandidate.genome)) {
+        candidate = retryCandidate;
+        candidateAccepted = true;
+      }
+    }
+
+    if (!candidateAccepted) {
+      candidate = fallbackCandidate;
+    }
+
+    const shouldAcceptChild = candidateAccepted || options.forceMutation === true;
     const childGenome: StrategyGenome = {
       ...candidate.genome,
       createdAtMs: nowMs,
     };
 
-    if (!genomes.some((g) => g.id === childGenome.id)) {
+    if (shouldAcceptChild && !genomes.some((g) => g.id === childGenome.id)) {
       genomes.push(childGenome);
       protocolScored = evaluatePopulation(genomes, bundle, EPOCH_BARS, liveFeatureContext);
       archive = updateMapElitesArchive(archive, protocolScored);
