@@ -59,18 +59,24 @@ export function resetConsumedAuthNoncesForTesting(): void {
   consumedNonces.clear();
 }
 
+export const MIN_AUTH_SESSION_SECRET_LENGTH = 32;
+
 function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 }
 
-function resolveSessionSecret(): string {
-  const configured =
-    process.env.AUTH_SESSION_SECRET?.trim() || process.env.CRON_SECRET?.trim() || '';
-  if (configured.length > 0) {
+export function resolveSessionSecret(): string {
+  const configured = process.env.AUTH_SESSION_SECRET?.trim() ?? '';
+  if (isProductionRuntime()) {
+    if (configured.length < MIN_AUTH_SESSION_SECRET_LENGTH) {
+      throw new Error(
+        `AUTH_SESSION_SECRET must be configured with at least ${MIN_AUTH_SESSION_SECRET_LENGTH} characters in production (CRON_SECRET fallback is disabled)`,
+      );
+    }
     return configured;
   }
-  if (isProductionRuntime()) {
-    throw new Error('AUTH_SESSION_SECRET or CRON_SECRET must be configured in production');
+  if (configured.length > 0) {
+    return configured;
   }
   return DEV_FALLBACK_SECRET;
 }
