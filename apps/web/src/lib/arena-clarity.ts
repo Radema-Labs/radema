@@ -282,18 +282,15 @@ export function buildLiveRaceNarration({
     marketPhrase = `${activeAsset} is trading flat (${formatSignedPct(change30m, 2)})`;
   }
 
-  // Order public bots strictly by liveRankedIds (skipping any user strategy IDs)
-  const publicById = new Map(publicStrategies.map((s) => [s.genome.id, s]));
-  const rankedPublic: PublicScoredStrategy[] = [];
-  for (const id of liveRankedIds) {
-    const match = publicById.get(id);
-    if (match) rankedPublic.push(match);
-  }
-  for (const strat of publicStrategies) {
-    if (!rankedPublic.some((s) => s.genome.id === strat.genome.id)) {
-      rankedPublic.push(strat);
-    }
-  }
+  // Order public bots strictly by liveRankedIds with identical-clone deduplication so
+  // LIVE CALL agrees 100% with Podium, Duel Bar, and Kinetic Race Track.
+  const rankedPublic = selectDistinctPublicLeaders({
+    strategies,
+    liveRankedIds,
+    metricsById,
+    liveAnchors,
+    limit: 2,
+  });
 
   const leader = rankedPublic[0] ?? null;
   if (!leader) {
@@ -363,4 +360,76 @@ export function buildLiveRaceNarration({
   }
 
   return `${marketPhrase} · #1 ${leader.genome.name} is ${dirPhrase} (${leaderUsdLabel} on $10K)${leadPhrase}${timePhrase}.`;
+}
+
+export interface SelectDistinctLeadersParams {
+  strategies: readonly PublicScoredStrategy[];
+  liveRankedIds: readonly string[];
+  metricsById: Record<string, LiveAgentMetrics>;
+  liveAnchors?: Record<string, LiveAnchor>;
+  focusAsset?: AssetSymbol | null;
+  limit?: number;
+}
+
+/**
+ * Shared single-source-of-truth selector for public Arena leaders (#1, #2, #3, ...).
+ * Strictly excludes sealed `origin === 'user'` entries and deduplicates behaviorally identical
+ * same-asset clones (`asset + rounded 0.01% return`) so Podium, Duel Bar, LIVE CALL, Race Track,
+ * and Equity Race always agree 100% on who is #1, #2, and #3.
+ */
+export function selectDistinctPublicLeaders({
+  strategies,
+  liveRankedIds,
+  metricsById,
+  focusAsset = null,
+  limit = 5,
+}: SelectDistinctLeadersParams): PublicScoredStrategy[] {
+  const publicById = new Map<string, PublicScoredStrategy>();
+  const eligible: PublicScoredStrategy[] = [];
+  for (const s of strategies) {
+    if (s.genome.origin === 'user') continue;
+    if (focusAsset && s.genome.asset !== focusAsset) continue;
+    publicById.set(s.genome.id, s);
+    eligible.push(s);
+  }
+  if (eligible.length === 0) return [];
+
+  const ordered: PublicScoredStrategy[] = [];
+  const seenIds = new Set<string>();
+  for (const id of liveRankedIds) {
+    const match = publicById.get(id);
+    if (match && !seenIds.has(id)) {
+      ordered.push(match);
+      seenIds.add(id);
+    }
+  }
+  for (const s of eligible) {
+    if (!seenIds.has(s.genome.id)) {
+      ordered.push(s);
+      seenIds.add(s.genome.id);
+    }
+  }
+
+  const seenBehaviors = new Set<string>();
+  const distinct: PublicScoredStrategy[] = [];
+  const duplicates: PublicScoredStrategy[] = [];
+  for (const s of ordered) {
+    const live = metricsById[s.genome.id];
+    const pct =
+      live && Number.isFinite(live.liveReturnPct)
+        ? live.liveReturnPct
+        : Number.isFinite(s.simulation.netReturnPct)
+          ? s.simulation.netReturnPct
+          : 0;
+    const key = `${s.genome.asset}:${Math.round(pct * 100)}`;
+    if (!seenBehaviors.has(key)) {
+      seenBehaviors.add(key);
+      distinct.push(s);
+    } else {
+      duplicates.push(s);
+    }
+  }
+
+  const cap = Math.max(1, Math.floor(limit));
+  return [...distinct, ...duplicates].slice(0, cap);
 }

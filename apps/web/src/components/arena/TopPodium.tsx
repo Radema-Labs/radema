@@ -7,8 +7,15 @@ import { REDACTED_USER_DSL, type ArenaUnitMode } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { RADEMA_EASE } from '@/lib/motion';
+import { selectDistinctPublicLeaders } from '@/lib/arena-clarity';
 import { formatSignedPct, formatSignedUsd, truncateAddress } from '@/lib/format';
 import { AgentSigil } from './AgentSigil';
+
+function shortGenomeTag(id: string): string {
+  const seg = id.split('-').filter(Boolean).pop() ?? id;
+  const clean = seg.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return (clean.slice(-4) || id.slice(-4).toUpperCase()).trim();
+}
 
 export interface TopPodiumProps {
   strategies: readonly PublicScoredStrategy[];
@@ -124,24 +131,28 @@ export function TopPodium({
 }: TopPodiumProps) {
   const prefersReducedMotion = useReducedMotion();
 
-  const podium = useMemo(() => {
-    const byId = new Map(strategies.map((s) => [s.genome.id, s]));
-    const ordered: PublicScoredStrategy[] = [];
-    for (const id of liveRankedIds) {
-      const match = byId.get(id);
-      if (match) ordered.push(match);
-      if (ordered.length >= 3) break;
+  const podium = useMemo(
+    () =>
+      selectDistinctPublicLeaders({
+        strategies,
+        liveRankedIds,
+        metricsById,
+        limit: 3,
+      }),
+    [liveRankedIds, metricsById, strategies],
+  );
+
+  const duplicatePodiumNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of podium) {
+      counts.set(s.genome.name, (counts.get(s.genome.name) ?? 0) + 1);
     }
-    if (ordered.length < 3) {
-      for (const s of strategies) {
-        if (!ordered.some((x) => x.genome.id === s.genome.id)) {
-          ordered.push(s);
-        }
-        if (ordered.length >= 3) break;
-      }
+    const dups = new Set<string>();
+    for (const [name, count] of counts) {
+      if (count > 1) dups.add(name);
     }
-    return ordered;
-  }, [liveRankedIds, strategies]);
+    return dups;
+  }, [podium]);
 
   if (isLoading) {
     return (
@@ -310,7 +321,9 @@ export function TopPodium({
                   <AgentSigil strategyId={item.genome.id} index={idx} size={34} />
                   <div className="min-w-0">
                     <div className="truncate font-display text-base font-semibold tracking-tight text-[#F5F2EB] transition-colors group-hover:text-[#FFD166]">
-                      {item.genome.name}
+                      {duplicatePodiumNames.has(item.genome.name)
+                        ? `${item.genome.name} · ${shortGenomeTag(item.genome.id)}`
+                        : item.genome.name}
                     </div>
                     <div className="truncate font-mono text-[11px] text-[#8F98AD]">{creator}</div>
                   </div>

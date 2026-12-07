@@ -20,12 +20,19 @@ import {
   type LiveAgentMetrics,
 } from '@/lib/hooks/useLiveArenaMetrics';
 import { formatSignedPct, formatSignedUsd } from '@/lib/format';
+import { selectDistinctPublicLeaders } from '@/lib/arena-clarity';
 import {
   AgentSigil,
   getAgentAccentColor,
   getAgentColorIndex,
   getAgentShortName,
 } from './AgentSigil';
+
+function shortGenomeTag(id: string): string {
+  const seg = id.split('-').filter(Boolean).pop() ?? id;
+  const clean = seg.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return (clean.slice(-4) || id.slice(-4).toUpperCase()).trim();
+}
 
 export interface RaceTrackRunner {
   id: string;
@@ -183,21 +190,37 @@ export function computeRaceTrackRunners({
   });
 
   const cap = Math.max(1, Math.floor(maxRunners));
-  // Deduplicate functionally identical same-asset clones (identical rounded return & direction)
-  // so the 5 broadcast lanes showcase distinct strategies instead of 5 tied clones of one parent.
-  const seenBehaviorKeys = new Set<string>();
-  const distinctEntries: typeof rawEntries = [];
-  const duplicateEntries: typeof rawEntries = [];
-  for (const entry of rawEntries) {
-    const behaviorKey = `${entry.strategy.genome.asset}:${Math.round(entry.pct * 100)}:${entry.livePosition}`;
-    if (!seenBehaviorKeys.has(behaviorKey)) {
-      seenBehaviorKeys.add(behaviorKey);
-      distinctEntries.push(entry);
-    } else {
-      duplicateEntries.push(entry);
+  let selected: typeof rawEntries;
+  if (!isReplay) {
+    // Use shared single-source-of-truth public leader selector so #1/#2/#3 match Podium,
+    // Duel Bar, LIVE CALL, and Equity Race 100%.
+    const entryById = new Map(rawEntries.map((e) => [e.id, e]));
+    const unified = selectDistinctPublicLeaders({
+      strategies,
+      liveRankedIds,
+      metricsById,
+      liveAnchors,
+      focusAsset,
+      limit: cap,
+    });
+    selected = unified
+      .map((s) => entryById.get(s.genome.id))
+      .filter((e): e is (typeof rawEntries)[number] => e !== undefined);
+  } else {
+    const seenBehaviorKeys = new Set<string>();
+    const distinctEntries: typeof rawEntries = [];
+    const duplicateEntries: typeof rawEntries = [];
+    for (const entry of rawEntries) {
+      const behaviorKey = `${entry.strategy.genome.asset}:${Math.round(entry.pct * 100)}:${entry.livePosition}`;
+      if (!seenBehaviorKeys.has(behaviorKey)) {
+        seenBehaviorKeys.add(behaviorKey);
+        distinctEntries.push(entry);
+      } else {
+        duplicateEntries.push(entry);
+      }
     }
+    selected = [...distinctEntries, ...duplicateEntries].slice(0, cap);
   }
-  const selected = [...distinctEntries, ...duplicateEntries].slice(0, cap);
 
   const minRunnerPct = Math.min(0, ...selected.map((r) => r.pct));
   const maxRunnerPct = Math.max(0, ...selected.map((r) => r.pct));
@@ -355,6 +378,15 @@ export function ArenaRaceTrack({
 
   const { runners, startLinePct } = trackModel;
 
+  const duplicateRunnerNames = new Set<string>();
+  const runnerNameCounts = new Map<string, number>();
+  for (const r of runners) {
+    runnerNameCounts.set(r.name, (runnerNameCounts.get(r.name) ?? 0) + 1);
+  }
+  for (const [name, count] of runnerNameCounts) {
+    if (count > 1) duplicateRunnerNames.add(name);
+  }
+
   return (
     <div className="mt-4 select-none">
       {/* Subtle F1-Telemetry Track Calibration Strip */}
@@ -473,6 +505,10 @@ export function ArenaRaceTrack({
                   };
           const DirIcon = directionBadge.Icon;
 
+          const displayName = duplicateRunnerNames.has(runner.name)
+            ? `${runner.name} · ${shortGenomeTag(runner.id)}`
+            : runner.name;
+
           return (
             <button
               key={runner.id}
@@ -482,7 +518,7 @@ export function ArenaRaceTrack({
               onMouseLeave={() => onHighlightGenome?.(null)}
               onFocus={() => onHighlightGenome?.(runner.id)}
               onBlur={() => onHighlightGenome?.(null)}
-              aria-label={`Inspect ${runner.name}, rank #${runner.rank}, ${formattedPnl}, ${directionBadge.desktop}`}
+              aria-label={`Inspect ${displayName}, rank #${runner.rank}, ${formattedPnl}, ${directionBadge.desktop}`}
               className={`group relative w-full rounded-xl border text-left transition-all duration-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]/70 ${
                 isLeader
                   ? 'border-[#F5A623]/30 bg-gradient-to-r from-[#17161E]/95 via-[#0E1017]/95 to-[#15131B]/95 shadow-[inset_0_1px_0_rgba(255,209,102,0.16),0_10px_28px_-18px_rgba(245,166,35,0.45)] hover:border-[#F5A623]/55'
@@ -511,7 +547,7 @@ export function ArenaRaceTrack({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate font-display text-[12.5px] font-semibold tracking-tight text-[#F5F2EB] group-hover:text-[#FFD166]">
-                          {runner.name}
+                          {displayName}
                         </span>
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9.5px] leading-none text-[#8F98AD]">

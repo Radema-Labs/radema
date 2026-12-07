@@ -34,6 +34,7 @@ import {
   type LiveAgentMetrics,
 } from '@/lib/hooks/useLiveArenaMetrics';
 import { PANEL_VARIANTS, RADEMA_EASE } from '@/lib/motion';
+import { selectDistinctPublicLeaders } from '@/lib/arena-clarity';
 import {
   formatAssetPrice,
   formatSignedPct,
@@ -92,6 +93,8 @@ interface PlottedSeries {
   id: string;
   label: string;
   shortLabel: string;
+  duplicateTag: string | null;
+  baseName: string;
   asset: AssetSymbol;
   color: string;
   crestIndex: number;
@@ -101,6 +104,12 @@ interface PlottedSeries {
   liveDollarPnl: number;
   liveDollarValue: number;
   livePosition: -1 | 0 | 1;
+}
+
+function shortGenomeTag(id: string): string {
+  const seg = id.split('-').filter(Boolean).pop() ?? id;
+  const clean = seg.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return (clean.slice(-4) || id.slice(-4).toUpperCase()).trim();
 }
 
 const CHART_W = 860;
@@ -308,48 +317,34 @@ export function EquityCurveChart({
   );
 
   const chartModel = useMemo(() => {
-    const byId = new Map<string, PublicScoredStrategy>();
-    for (const s of strategies) {
-      if (s.simulation.equityCurve.length >= 2) {
-        byId.set(s.genome.id, s);
-      }
-    }
-
-    const orderedStrategies: PublicScoredStrategy[] = [];
-    for (const id of liveRankedIds) {
-      const match = byId.get(id);
-      if (match) orderedStrategies.push(match);
-    }
-    for (const s of strategies) {
-      if (s.simulation.equityCurve.length >= 2 && !orderedStrategies.some((x) => x.genome.id === s.genome.id)) {
-        orderedStrategies.push(s);
-      }
-    }
-
-    if (orderedStrategies.length === 0) {
+    const withCurve = strategies.filter((s) => s.simulation.equityCurve.length >= 2);
+    if (withCurve.length === 0) {
       return null;
     }
 
-    // Hard cap: Top 3 behaviorally distinct live agents + optional 4th (highlighted / selected / user's agent)
-    const plotted: PublicScoredStrategy[] = [];
-    const seenCurves = new Set<string>();
-    const skippedDuplicates: PublicScoredStrategy[] = [];
-    for (const strat of orderedStrategies) {
-      const live = metricsById[strat.genome.id];
-      const pct = live ? live.liveReturnPct : strat.simulation.netReturnPct;
-      const curveKey = `${strat.genome.asset}:${Math.round(pct * 100)}`;
-      if (!seenCurves.has(curveKey)) {
-        seenCurves.add(curveKey);
-        plotted.push(strat);
+    const byId = new Map<string, PublicScoredStrategy>();
+    for (const s of withCurve) {
+      byId.set(s.genome.id, s);
+    }
+
+    // Hard cap: Top 3 behaviorally distinct public leaders + optional 4th (highlighted / selected / user's agent)
+    const plotted: PublicScoredStrategy[] = selectDistinctPublicLeaders({
+      strategies: withCurve,
+      liveRankedIds,
+      metricsById,
+      limit: 3,
+    });
+    if (plotted.length === 0) {
+      for (const id of liveRankedIds) {
+        const match = byId.get(id);
+        if (match) plotted.push(match);
         if (plotted.length >= 3) break;
-      } else {
-        skippedDuplicates.push(strat);
+      }
+      if (plotted.length === 0) {
+        plotted.push(...withCurve.slice(0, 3));
       }
     }
-    for (const dup of skippedDuplicates) {
-      if (plotted.length >= 3) break;
-      plotted.push(dup);
-    }
+
     const extraCandidateIds = [highlightedGenomeId, selectedGenomeId, myUserAgentId];
     for (const extraId of extraCandidateIds) {
       if (plotted.length >= MAX_PLOTTED_AGENTS) break;
@@ -359,6 +354,11 @@ export function EquityCurveChart({
       if (match) {
         plotted.push(match);
       }
+    }
+
+    const nameCounts = new Map<string, number>();
+    for (const strat of plotted) {
+      nameCounts.set(strat.genome.name, (nameCounts.get(strat.genome.name) ?? 0) + 1);
     }
 
     const reference = plotted[0]!;
@@ -373,11 +373,18 @@ export function EquityCurveChart({
         .map((v) => (v - 1) * 100);
       const livePct = live ? live.liveReturnPct : (closedPct[closedPct.length - 1] ?? 0);
       const pctPoints = [...closedPct, livePct];
+      const duplicateTag =
+        (nameCounts.get(strat.genome.name) ?? 0) > 1 ? shortGenomeTag(strat.genome.id) : null;
+      const displayLabel = duplicateTag
+        ? `${strat.genome.name} · ${duplicateTag}`
+        : strat.genome.name;
 
       return {
         id: strat.genome.id,
-        label: strat.genome.name,
-        shortLabel: getAgentShortName(strat.genome.name, 9),
+        label: displayLabel,
+        shortLabel: getAgentShortName(displayLabel, 9),
+        duplicateTag,
+        baseName: strat.genome.name,
         asset: strat.genome.asset,
         color: getAgentAccentColor(strat.genome.id, idx),
         crestIndex: getAgentColorIndex(strat.genome.id, idx),
@@ -552,29 +559,12 @@ export function EquityCurveChart({
       };
     }
 
-    const byId = new Map(strategies.map((s) => [s.genome.id, s]));
-    const topTwo: PublicScoredStrategy[] = [];
-    let firstKey: string | null = null;
-    let firstFallback: PublicScoredStrategy | null = null;
-    for (const id of liveRankedIds) {
-      const s = byId.get(id);
-      if (!s) continue;
-      const m = metricsById[s.genome.id];
-      const pct = m ? m.liveReturnPct : s.simulation.netReturnPct;
-      const key = `${s.genome.asset}:${Math.round(pct * 100)}`;
-      if (topTwo.length === 0) {
-        topTwo.push(s);
-        firstKey = key;
-      } else if (key !== firstKey) {
-        topTwo.push(s);
-        break;
-      } else if (!firstFallback) {
-        firstFallback = s;
-      }
-    }
-    if (topTwo.length === 1 && firstFallback) {
-      topTwo.push(firstFallback);
-    }
+    const topTwo = selectDistinctPublicLeaders({
+      strategies,
+      liveRankedIds,
+      metricsById,
+      limit: 2,
+    });
     if (topTwo.length < 2) return null;
     const first = topTwo[0]!;
     const second = topTwo[1]!;
@@ -692,7 +682,9 @@ export function EquityCurveChart({
                 </span>
                 <AgentSigil strategyId={duelContenders.first.genome.id} index={0} size={22} />
                 <span className="truncate font-display text-xs font-semibold text-[#F5F2EB]">
-                  {getAgentShortName(duelContenders.first.genome.name, 14)}
+                  {duelContenders.first.genome.name === duelContenders.second.genome.name
+                    ? `${getAgentShortName(duelContenders.first.genome.name, 10)} · ${shortGenomeTag(duelContenders.first.genome.id)}`
+                    : getAgentShortName(duelContenders.first.genome.name, 14)}
                 </span>
                 <span
                   className={`shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums ${
@@ -771,7 +763,9 @@ export function EquityCurveChart({
               </span>
               <AgentSigil strategyId={duelContenders.second.genome.id} index={1} size={22} />
               <span className="truncate font-display text-xs font-semibold text-[#C5CCD9]">
-                {getAgentShortName(duelContenders.second.genome.name, 14)}
+                {duelContenders.first.genome.name === duelContenders.second.genome.name
+                  ? `${getAgentShortName(duelContenders.second.genome.name, 10)} · ${shortGenomeTag(duelContenders.second.genome.id)}`
+                  : getAgentShortName(duelContenders.second.genome.name, 14)}
               </span>
               <span
                 className={`shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums ${
@@ -1321,7 +1315,9 @@ export function EquityCurveChart({
                   const reservedValueWidth = Math.ceil(valueStr.length * 6.8) + 14;
                   const labelClipW = Math.max(40, PILL_W - 26 - reservedValueWidth);
                   const maxNameChars = Math.max(6, Math.min(9, Math.floor(labelClipW / 6.8)));
-                  const fittedName = getAgentShortName(series.label, maxNameChars);
+                  const fittedName = series.duplicateTag
+                    ? `${getAgentShortName(series.baseName, Math.max(4, maxNameChars - 5))}·${series.duplicateTag}`
+                    : getAgentShortName(series.label, maxNameChars);
 
                   return (
                     <g
@@ -1532,7 +1528,7 @@ export function EquityCurveChart({
                         className="h-2 w-2 rounded-full"
                         style={{ backgroundColor: s.color }}
                       />
-                      <span className="max-w-[120px] truncate">{s.label}</span>
+                      <span className="max-w-[160px] truncate">{s.label}</span>
                       <span
                         className={`tabular-nums font-semibold ${
                           shownPct >= 0 ? 'text-[#2EE59D]' : 'text-[#FF4D6D]'
