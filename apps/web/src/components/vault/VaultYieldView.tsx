@@ -14,8 +14,10 @@ import {
 import { formatEther, formatUnits, isAddress, parseUnits, type Address } from 'viem';
 import {
   AlertTriangle,
+  ArrowDownRight,
   ArrowUpRight,
   Award,
+  Calculator,
   CheckCircle2,
   Clock,
   Coins,
@@ -34,7 +36,8 @@ import type { VaultClaimsApiResponse } from '@/lib/api-types';
 import type { EpochProofPayoutEntry } from '@/lib/repo/types';
 import { ERC20_ABI, RADEMA_VAULT_ABI } from '@/lib/vault-abi';
 import { getActiveChain, getExplorerUrl, getMontraBuyUrl } from '@/lib/chains';
-import { formatCountdown, formatHypeWei, truncateAddress } from '@/lib/format';
+import { formatCountdown, formatHypeWei, formatUsdValue, truncateAddress } from '@/lib/format';
+import { simulateStakerYield } from '@/lib/vault-yield';
 import { NAV_PILL_SPRING, PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS, RADEMA_EASE } from '@/lib/motion';
 import { useTxToast } from '@/components/TxToastProvider';
 
@@ -68,6 +71,25 @@ const UNLOCK_THRESHOLD_RDMA = 10_000;
 const UNLOCK_THRESHOLD_WEI = 10_000n * 10n ** 18n;
 const CLAIMS_MULTICALL_CHUNK = 50; // 2 calls per epoch (claimed + epochs) => <= 100 calls per multicall
 const STREAM_PRECISION = 10n ** 18n;
+const SIM_PRESETS = [
+  { label: '1M $RDMA', value: '1000000' },
+  { label: '5M $RDMA', value: '5000000' },
+  { label: '10M $RDMA', value: '10000000' },
+  { label: '25M $RDMA', value: '25000000' },
+] as const;
+
+function formatSimPct(pct: number): string {
+  if (!Number.isFinite(pct) || pct <= 0) return '0.00%';
+  if (pct < 0.01) return '<0.01%';
+  return `${pct.toFixed(2)}%`;
+}
+
+function formatSimHype(hype: number): string {
+  if (!Number.isFinite(hype) || hype <= 0) return '0.0000';
+  if (hype < 0.0001) return '<0.0001';
+  if (hype >= 100) return hype.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return hype.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+}
 
 function safeBigInt(val: string | undefined | null): bigint {
   if (!val) return 0n;
@@ -129,10 +151,17 @@ function getReadableError(err: unknown): string {
   return 'Transaction failed';
 }
 
-export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
+export function VaultYieldView({
+  ctx,
+  hypePriceUsd = null,
+}: {
+  ctx: TerminalSlotContext;
+  hypePriceUsd?: number | null;
+}) {
   const { arena, vault, isVaultLoading, refreshAll } = ctx;
   const [mode, setMode] = useState<StakeMode>('stake');
   const [amountInput, setAmountInput] = useState<string>('');
+  const [simInput, setSimInput] = useState<string>('5000000');
   const [liveReads, setLiveReads] = useState<LiveWalletReads | null>(null);
   const [isSubmittingTx, setIsSubmittingTx] = useState<boolean>(false);
   const [justApproved, setJustApproved] = useState<boolean>(false);
@@ -142,6 +171,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const readSeqRef = useRef<number>(0);
+  const stakeInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeChain = useMemo(() => getActiveChain(), []);
   const explorerBase = useMemo(
@@ -174,7 +204,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
   useEffect(() => {
     setAmountInput('');
     setJustApproved(false);
-  }, [address, mode]);
+  }, [address]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -364,6 +394,58 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
   const streamRemainingMs = isPassiveStreamActive
     ? Math.max(0, streamPeriodFinishSec * 1000 - nowMs)
     : 0;
+
+  const resolvedHypePriceUsd = useMemo(() => {
+    if (typeof hypePriceUsd === 'number' && Number.isFinite(hypePriceUsd) && hypePriceUsd > 0) {
+      return hypePriceUsd;
+    }
+    const snap = (arena?.marketSnapshots ?? []).find((s) => s.asset === 'HYPE')?.lastPrice;
+    return typeof snap === 'number' && Number.isFinite(snap) && snap > 0 ? snap : null;
+  }, [arena?.marketSnapshots, hypePriceUsd]);
+
+  const simStakeRdma = useMemo(() => {
+    const cleaned = simInput.trim().replace(/,/g, '');
+    if (cleaned.length === 0) return 0;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }, [simInput]);
+
+  const simResult = useMemo(
+    () =>
+      simulateStakerYield({
+        stakeRdma: simStakeRdma,
+        currentTotalStakedWei: totalStakedWei,
+        rewardRateScaledWei: passiveRewardRateScaled,
+        streamPeriodFinishSec,
+        nowSec: mounted ? nowSec : streamPeriodFinishSec,
+        nextRoundPoolWei: ewmrReleasableWei,
+        hypePriceUsd: resolvedHypePriceUsd,
+      }),
+    [
+      ewmrReleasableWei,
+      mounted,
+      nowSec,
+      passiveRewardRateScaled,
+      resolvedHypePriceUsd,
+      simStakeRdma,
+      streamPeriodFinishSec,
+      totalStakedWei,
+    ],
+  );
+
+  const handleApplySimToStake = () => {
+    const cleaned = simInput.trim().replace(/,/g, '');
+    const parsed = Number(cleaned);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    setMode('stake');
+    setAmountInput(cleaned);
+    setJustApproved(false);
+    stakeInputRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
+    stakeInputRef.current?.focus({ preventScroll: true });
+  };
 
   // Live 1-second interpolated hold loyalty progress
   const liveMaturityPct = useMemo(() => {
@@ -1230,6 +1312,128 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
         </div>
       </motion.section>
 
+      {/* Interactive "If I Stake Now" Live Yield & Jackpot Simulator */}
+      <motion.section
+        variants={PANEL_VARIANTS}
+        className="radema-card-amber rounded-2xl p-5 sm:p-6"
+      >
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Calculator className="h-4 w-4 text-[#F5A623]" />
+              <h2 className="font-display text-base font-semibold text-[#F5F2EB]">
+                Simulate Your HYPE Yield
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-[#9FA8BE]">
+              Preview your estimated share of the live HYPE stream and 30-minute Jackpot before staking.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {SIM_PRESETS.map((preset) => {
+              const isSelected = simInput.trim().replace(/,/g, '') === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  onClick={() => setSimInput(preset.value)}
+                  className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors ${
+                    isSelected
+                      ? 'border-[#F5A623]/70 bg-[#F5A623]/20 text-[#FFD166]'
+                      : 'border-white/[0.08] bg-[#050608]/80 text-[#C5CCD9] hover:border-[#F5A623]/45 hover:text-[#FFD166]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-1 items-center gap-2 rounded-xl border border-white/[0.09] bg-[#050608]/85 px-3.5 py-2.5">
+            <label htmlFor="vault-sim-input" className="sr-only">
+              Simulated $RDMA stake amount
+            </label>
+            <input
+              id="vault-sim-input"
+              type="text"
+              inputMode="decimal"
+              value={simInput}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (/^[\d,]*\.?\d*$/.test(next)) {
+                  setSimInput(next);
+                }
+              }}
+              placeholder="5000000"
+              className="w-full bg-transparent font-mono text-lg font-semibold tabular-nums text-[#F5F2EB] placeholder:text-[#8F98AD]/40 focus:outline-none"
+            />
+            <span className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FFD166]">
+              $RDMA
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={simStakeRdma <= 0}
+            onClick={handleApplySimToStake}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#F5A623]/55 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-4 py-3 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_22px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            Use Amount in Stake Box
+            <ArrowDownRight className="h-3.5 w-3.5 shrink-0" />
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-white/[0.07] bg-[#050608]/80 px-4 py-3.5">
+            <div className="text-[11px] text-[#8F98AD]">Est. Pool Share</div>
+            <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#F5F2EB]">
+              {vaultConfigured ? formatSimPct(simResult.poolSharePct) : '—'}
+            </div>
+            <div className="mt-1 text-[11px] text-[#8F98AD]">
+              {vaultConfigured
+                ? totalStakedWei === 0n && simStakeRdma > 0
+                  ? 'First staker in pool'
+                  : `vs ${formatTokenAmount(totalStakedWei.toString())} $RDMA staked`
+                : 'Awaiting live vault state'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#2EE59D]/25 bg-[#050608]/80 px-4 py-3.5">
+            <div className="text-[11px] text-[#8F98AD]">Est. Passive HYPE / Day</div>
+            <div className="mt-1 whitespace-nowrap font-mono text-xl font-semibold tabular-nums text-[#2EE59D]">
+              {vaultConfigured ? `${formatSimHype(simResult.passiveHypePerDay)} HYPE` : '—'}
+            </div>
+            <div className="mt-1 truncate font-mono text-[11px] tabular-nums text-[#9FA8BE]">
+              {!vaultConfigured
+                ? 'Awaiting live stream'
+                : !simResult.isStreamActive
+                  ? 'Stream idle · Awaits fee pull'
+                  : simResult.passiveUsdPerDay !== null && simResult.passiveHypePerDay > 0
+                    ? `~${formatUsdValue(simResult.passiveUsdPerDay, simResult.passiveUsdPerDay >= 100 ? 0 : 2)}/day · +${formatSimHype(simResult.passiveHypePerHour)}/hr`
+                    : `+${formatSimHype(simResult.passiveHypePerHour)} HYPE/hr live`}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#F5A623]/25 bg-[#050608]/80 px-4 py-3.5">
+            <div className="text-[11px] text-[#FFD166]">30m Jackpot Win Odds</div>
+            <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#FFD166]">
+              {vaultConfigured ? formatSimPct(simResult.estimatedJackpotWinOddsPct) : '—'}
+            </div>
+            <div className="mt-1 truncate font-mono text-[11px] tabular-nums text-[#9FA8BE]">
+              Next 15% pool:{' '}
+              {vaultConfigured ? `${formatSimHype(simResult.nextJackpotPoolHype)} HYPE` : '—'}
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-3 text-[11px] leading-relaxed text-[#8F98AD]">
+          Based on live {streamDurationHours}h stream rate &amp; current total staked $RDMA; dwell weight matures linearly over 4h (0% → 100%).
+        </p>
+      </motion.section>
+
       {/* Main Two-Column Console */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left Column: Stake / Unstake $RDMA */}
@@ -1340,6 +1544,7 @@ export function VaultYieldView({ ctx }: { ctx: TerminalSlotContext }) {
 
             <div className="mt-2 flex items-center gap-2">
               <input
+                ref={stakeInputRef}
                 id="vault-amount-input"
                 type="text"
                 inputMode="decimal"
