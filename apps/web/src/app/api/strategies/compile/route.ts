@@ -100,6 +100,24 @@ export async function POST(request: NextRequest) {
       mode = requestedMode;
     }
 
+    if (sessionWallet && mode !== 'deterministic') {
+      const walletLimit = checkRateLimit(
+        'strategies:compile:llm',
+        `wallet:${sessionWallet.toLowerCase()}`,
+        12,
+        3_600_000,
+      );
+      if (!walletLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Wallet LLM compile rate limit exceeded (max 12 requests per hour)' },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(walletLimit.retryAfterSec) },
+          },
+        );
+      }
+    }
+
     const compiled = await compileThesisToStrategy({
       thesis,
       defaultAsset,

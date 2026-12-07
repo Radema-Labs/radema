@@ -144,6 +144,24 @@ export async function POST(request: NextRequest) {
       mode = requestedMode;
     }
 
+    if (sessionWallet && mode !== 'symbolic') {
+      const walletLimit = checkRateLimit(
+        'strategies:mutate:llm',
+        `wallet:${sessionWallet.toLowerCase()}`,
+        12,
+        3_600_000,
+      );
+      if (!walletLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Wallet LLM mutation rate limit exceeded (max 12 requests per hour)' },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(walletLimit.retryAfterSec) },
+          },
+        );
+      }
+    }
+
     const candidate = await mutateWithOptionalLLM({
       parents: fullParents,
       seed,
