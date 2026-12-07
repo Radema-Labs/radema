@@ -313,8 +313,18 @@ function generateRandomBytes32(): `0x${string}` {
 function getReadableError(err: unknown): string {
   if (err instanceof Error) {
     const shortMatch = err.message.match(/Details:\s*([^\n]+)/i);
-    if (shortMatch?.[1]) return shortMatch[1].trim().slice(0, 160);
-    return err.message.slice(0, 160);
+    const base = shortMatch?.[1] ? shortMatch[1].trim() : err.message;
+    const cleaned = base
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !/^Version:\s*/i.test(line) && !/^Docs:\s*/i.test(line))
+      .join(' ')
+      .replace(/\bVersion:\s*@?[\w/-]+@[\w.-]+/gi, '')
+      .trim();
+    if (/provider not found|no injected|connector not found/i.test(cleaned)) {
+      return 'No browser wallet detected — install Rabby or MetaMask to connect.';
+    }
+    return (cleaned || 'Unexpected error occurred').slice(0, 160);
   }
   return 'Unexpected error occurred';
 }
@@ -1318,11 +1328,14 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
   const handleConnectWallet = useCallback(() => {
     const injectedConnector = connectors[0];
-    if (!injectedConnector) {
+    const hasInjectedProvider =
+      typeof window !== 'undefined' &&
+      Boolean((window as Window & { ethereum?: unknown }).ethereum);
+    if (!injectedConnector || (connectors.length === 1 && injectedConnector.id === 'injected' && !hasInjectedProvider)) {
       pushToast({
         status: 'error',
-        title: 'No EVM Wallet Detected',
-        description: 'Install Rabby, MetaMask, or another injected wallet to connect on Elysium.',
+        title: 'No Browser Wallet Detected',
+        description: 'Install Rabby or MetaMask to commit agents on Elysium.',
       });
       return;
     }
@@ -1333,7 +1346,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           pushToast({
             status: 'error',
             title: 'Wallet Connection Declined',
-            description: err.message.slice(0, 140),
+            description: getReadableError(err),
           });
         },
       },
@@ -1628,7 +1641,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           />
           <button
             type="submit"
-            disabled={isCompiling || isPreviewing || thesisInput.trim().length === 0}
+            disabled={isCompiling || thesisInput.trim().length === 0}
             className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#F5A623]/60 bg-gradient-to-b from-[#F5A623] to-[#D9880F] px-5 py-2.5 font-display text-xs font-semibold text-[#050608] shadow-[0_8px_24px_-8px_rgba(245,166,35,0.65)] transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.04] disabled:bg-none disabled:text-[#8F98AD] disabled:shadow-none"
           >
             {isCompiling ? (
@@ -1645,21 +1658,26 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[#8F98AD]">
             Try:
           </span>
-          {THESIS_STARTER_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              disabled={isCompiling || isPreviewing}
-              onClick={() => {
-                setThesisInput(preset.thesis);
-                void handleCompileThesis(preset.thesis, preset.asset);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#050608]/70 px-2.5 py-1 text-[11px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:bg-[#F5A623]/10 hover:text-[#FFD166] disabled:opacity-45"
-            >
-              <span className="font-mono text-[9.5px] text-[#F5A623]">{preset.asset}</span>
-              <span>{preset.label}</span>
-            </button>
-          ))}
+          {THESIS_STARTER_PRESETS.map((preset) => {
+            const cleanLabel = preset.label.replace(new RegExp(`^${preset.asset}\\s+`, 'i'), '');
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={isCompiling}
+                onClick={() => {
+                  setThesisInput(preset.thesis);
+                  setAsset(preset.asset);
+                  onSelectAsset(preset.asset);
+                  void handleCompileThesis(preset.thesis, preset.asset);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#050608]/70 px-2.5 py-1 text-[11px] text-[#C5CCD9] transition-colors hover:border-[#F5A623]/45 hover:bg-[#F5A623]/10 hover:text-[#FFD166] disabled:opacity-45"
+              >
+                <span className="font-mono text-[9.5px] text-[#F5A623]">{preset.asset}</span>
+                <span>{cleanLabel}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Compiled Clause Chips */}

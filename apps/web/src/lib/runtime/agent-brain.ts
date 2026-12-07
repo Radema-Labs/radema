@@ -320,6 +320,12 @@ export function formatFeatureReading(
   }
 }
 
+const PRESERVED_UPPERCASE_TOKENS = /\b(btc|eth|sol|hype|vwap|ema|atr)\b/gi;
+
+function preserveTickersAndAcronyms(label: string): string {
+  return label.replace(PRESERVED_UPPERCASE_TOKENS, (token) => token.toUpperCase());
+}
+
 function describeFeaturePhrase(reading: BrainFeatureReading): string {
   const key = reading.key;
   if (key.startsWith('funding_z')) {
@@ -379,13 +385,7 @@ function describeFeaturePhrase(reading: BrainFeatureReading): string {
     if (reading.rawValue < -0.15) return `upper-wick rejection (${reading.displayValue})`;
     return `balanced wick skew (${reading.displayValue})`;
   }
-  if (key.startsWith('lead_ret')) {
-    return `${reading.label.toLowerCase()} (${reading.displayValue})`;
-  }
-  if (key.startsWith('beta_spread')) {
-    return `${reading.label.toLowerCase()} (${reading.displayValue})`;
-  }
-  return `${reading.label.toLowerCase()} (${reading.displayValue})`;
+  return `${preserveTickersAndAcronyms(reading.label)} (${reading.displayValue})`;
 }
 
 export function synthesizePlainThought(params: {

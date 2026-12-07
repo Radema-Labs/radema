@@ -570,8 +570,8 @@ export function GenomeInspectorDrawer({
                     )}
                   </button>
                 </div>
-                <pre className="mt-2 overflow-x-auto rounded-xl border border-white/[0.07] bg-[#050608]/90 p-3.5 font-mono text-xs leading-relaxed text-[#FFD166]">
-                  <code>{inspected.dsl}</code>
+                <pre className="mt-2 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-[#050608]/90 p-3.5 font-mono text-xs leading-relaxed text-[#FFD166]">
+                  <code className="whitespace-pre-wrap break-words">{inspected.dsl}</code>
                 </pre>
                 {(inspected.stopLossBps !== null || inspected.cooldownBars !== null) && (
                   <div className="mt-2 flex items-center gap-4 font-mono text-[11px] text-[#8F98AD]">
