@@ -795,13 +795,18 @@ export function TerminalShell({
                 </div>
 
                 {/* Tile 2: Live Passive Stream */}
-                <div className="flex flex-col rounded-xl border border-[#2EE59D]/20 bg-[#0B0D12]/82 px-3.5 py-2.5 backdrop-blur-sm">
+                <div className="flex min-w-0 flex-col rounded-xl border border-[#2EE59D]/20 bg-[#0B0D12]/82 px-3.5 py-2.5 backdrop-blur-sm">
                   <span className="text-[11px] font-medium text-[#8F98AD]">Live Passive Stream</span>
                   <div className="mt-1 whitespace-nowrap font-mono text-base leading-tight font-semibold tabular-nums text-[#2EE59D] sm:text-lg">
                     {vaultQuery.isLoading ? (
                       <span className="radema-shimmer inline-block h-5 w-28 rounded" />
                     ) : vault?.configured ? (
-                      `+${livePassiveHypePerHour.toFixed(4)} HYPE/hr`
+                      <>
+                        +{livePassiveHypePerHour.toFixed(4)}{' '}
+                        <span className="text-[11px] font-medium text-[#2EE59D]/85 sm:text-xs">
+                          HYPE/hr
+                        </span>
+                      </>
                     ) : (
                       '—'
                     )}
