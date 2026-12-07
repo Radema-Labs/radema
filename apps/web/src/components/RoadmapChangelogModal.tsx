@@ -36,10 +36,10 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     summary:
       'Real-time 30-minute paper-simulated agent battles on HyperCore perpetuals with full 4-layer red-team security hardening and public GitHub Actions CI.',
     items: [
-      'Arena Broadcast v5: 4-Market AI Pulse Radar, Live Race Narrator, 30m Replay Scrubber, Zero-Gas Pick\'em, All-Time Hall of Fame, and Obsidian Flex Cards',
+      'Arena Broadcast v5: Live Kinetic Race Track (default 3-mode stage), 4-Market AI Pulse Radar, Live Race Narrator, 30m Replay Scrubber, Zero-Gas Pick\'em, All-Time Hall of Fame, and Obsidian Flex Cards',
       'Strategy Forge v2: Plain-English Thesis → Agent compiler, bounded zero-eval RademaDSL v2, 6h Live #1 Ghost Race, 4-pill survival checklist, and runnable bot.ts export',
-      'Immutable RademaVault v2 ("Walk-Away Vault"): zero owner sweep, autonomous 30% on-chain passive HYPE stream, 1h optimistic veto guard, 3-way browser Merkle verifier, and 182 passing CI tests',
-      'Beginner-proof 2-path onboarding, EIP-6963 multi-wallet support, 2-step Approve→Stake UX, EIP-191 staker sessions, and strict mid-epoch user strategy sealing',
+      'Immutable RademaVault v2 ("Walk-Away Vault"): deployed & Blockscout-verified on Elysium Mainnet (0x63c6...bF5f), autonomous 30% passive HYPE stream, 1h optimistic veto guard, 3-way Merkle verifier, and 189 passing CI tests',
+      'Pre-Launch Adversarial Red-Team Hardening: anti-Sybil normalized drawdown & rho² uniqueness, 15s candle coverage gate, Phase 0 crash recovery, per-wallet LLM caps, and strict mid-epoch user strategy sealing',
     ],
   },
   {
@@ -49,10 +49,10 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     summary:
       'Public mainnet launch of $RDMA on Montra with permanent 70/30 FeeSplitter routing into RademaVault v2 on Elysium (Chain ID 99901).',
     items: [
-      'Deploy & Blockscout-verify RademaVault v2 on Elysium Mainnet (99901) with strict 3-wallet OPSEC separation (Owner, Hot Keeper, Treasury)',
-      'Launch $RDMA on Montra (2% fee tier) and permanently lock 70% Vault / 30% Team & Compute FeeSplitter on-chain',
+      'RademaVault v2 deployed & source-verified on Elysium Mainnet (99901) at 0x63c6...bF5f with strict 3-wallet OPSEC separation (Owner, Hot Keeper, Treasury) — DONE',
+      'Production terminal live on custom domain https://radema.trade with Railway Postgres, self-ticking 60s heartbeat, and flagship 1200x630 OpenGraph previews — DONE',
+      'Launch $RDMA on Montra (2% fee tier) and permanently lock 70% Vault / 30% Team & Compute FeeSplitter via configureMontra() + lockConfig()',
       'Activate 48 daily 30-minute native HYPE payout rounds across Passive Stream, Pure Skill, Stake-Backed, and HYPE Super-Draw Jackpot',
-      'Cut over production Railway terminal + Postgres + self-ticking 60s heartbeat to custom domain with live Mainnet verification proofs',
     ],
   },
   {
@@ -83,6 +83,17 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 ] as const;
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: 'v1.8.0',
+    tag: 'RACE TRACK & AUDIT HARDENING',
+    title: 'Live Kinetic Race Track, Flagship OG Previews & Pre-Launch Red-Team Hardening',
+    highlights: [
+      'Shipped the GPU-accelerated Live Kinetic Race Track as the default 3-mode broadcast stage (Race Track · Equity Race · Live Candles) with spring-animated lanes, $10K Start reference line, MM:SS Finish countdown, and full 30m Replay Scrubber sync.',
+      'Launched custom domain https://radema.trade with a bespoke 1200x630 flagship OpenGraph/Twitter link preview card and upgraded sculpted molten-amber SVG emblem on dynamic Agent Flex Cards.',
+      'Deployed & Blockscout source-verified immutable RademaVault v2 on Elysium Mainnet (99901) at 0x63c6...bF5f with strict 3-wallet OPSEC separation.',
+      'Completed a 10-commit Pre-Launch Adversarial Red-Team Hardening & Independent Verification pass (189/189 passing CI tests): scale-invariant normalized drawdown, post-entry rebalance gate, unit-vol MMC + rho² uniqueness, 15s/90% real-candle settlement gate, Phase 0 crash recovery, dwellWeightedAt staker discovery, per-wallet LLM caps, CF-Connecting-IP gating, and production AUTH_SESSION_SECRET isolation.',
+    ],
+  },
   {
     version: 'v1.7.0',
     tag: 'BEGINNER FUNNEL & CI',
