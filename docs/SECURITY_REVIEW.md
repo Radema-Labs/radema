@@ -1,13 +1,16 @@
 # RADEMA Security Review, Threat Model & External Dependency Audit
 
-> **Audit Status:** Completed multi-layer **Internal Adversarial Red-Team Security Reviews** (including a 10-commit Pre-Launch Hardening & Independent Verification pass at `48d9e1c`) verified by **189 automated tests** running publicly on GitHub Actions CI (`29` Solidity/Hardhat + `72` Engine/Quant + `88` Web/API/Auth). **An independent third-party smart contract audit has not yet been performed and is planned post-launch.**
+> **Audit Status:** Completed multi-layer **Internal Adversarial Red-Team Security Reviews** (including a 10-commit Pre-Launch Hardening & Independent Verification pass at `48d9e1c` plus live Mainnet E2E verification at `f38b003`) verified by **190 automated tests** running publicly on GitHub Actions CI (`29` Solidity/Hardhat + `72` Engine/Quant + `89` Web/API/Auth). **An independent third-party smart contract audit has not yet been performed and is planned post-launch.**
 
 ---
 
 ## 1. Smart Contract Threat Model (`contracts/contracts/RademaVault.sol`)
 
 - **Compiler & Target:** Solidity `0.8.24`, EVM target `paris`, OpenZeppelin Contracts `5.1.0` (`Ownable2Step`, `ReentrancyGuard`, `SafeERC20`, `MerkleProof`).
-- **Verified Mainnet Deployment (Elysium L2 · `99901`):** [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) (Source Verified ✓ on Blockscout · Block `18711827` · Tx `0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5`).
+- **Verified Mainnet Deployment (Elysium L2 · `99901`):**
+  - **`RademaVault v2`:** [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) (**Source Verified & Permanently Locked `configLocked = true` ✓** · Block `18711827` · Tx `0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5`).
+  - **`$RDMA` Token (Montra):** [`0x8df2ca4614E00F598833ea486cC9040d4ffcc774`](https://elysium.kinetiq.xyz/explorer/address/0x8df2ca4614E00F598833ea486cC9040d4ffcc774) (Block `19552147` · `3%` fee tier · Native `HYPE` pair).
+  - **Montra `FeeSplitter` (`70/30`):** [`0x68AfB881C76cD0B1df8623b99faA140F6f13e238`](https://elysium.kinetiq.xyz/explorer/address/0x68AfB881C76cD0B1df8623b99faA140F6f13e238) (`7000 bps` Vault / `3000 bps` Treasury · immutable).
 - **Deployed Runtime Size:** `18,672` bytes (comfortably under the `24,576`-byte EIP-170 limit).
 - **Automated Contract Suite:** `29` Hardhat tests in [`contracts/test/RademaVault.test.ts`](../contracts/test/RademaVault.test.ts).
 
@@ -45,7 +48,8 @@ The following issues were discovered during internal red-team audits and resolve
 | **Engine (Pre-Launch Red-Team)** | Tiny-position scaling (`0.05` / `0.049` dust bars) bypassed `5%` MDD, static `0.1` mirrors passed with 1 entry bar, failing user Sybils could skew unweighted `rMeanPeer` MMC, and `rho^4` uniqueness allowed `4x+` Sybil amplification. | Added position-normalized MDD across all non-flat bars (`\|pos\| >= 1e-6`), enforced post-entry `rebalanceBars >= 2` (`k > 0`) & `meanAbsPosition >= 0.15`, restricted Pass 2 MMC to protocol + passing peers with unit-vol normalization, and tightened uniqueness to `rho^2` (`278efec`). | `packages/engine` (`72` tests) |
 | **Engine / Settlement (Pre-Launch Red-Team)** | Missing closing Hyperliquid candles at `:00`/`:30` could be silently forward-filled as flat `0%` bars during immediate settlement. | Tracked `matchedEvalBars` & `hasFinalEvalBar` in `hypercore.ts` (`7abfa63`) and enforced a `15s` settlement grace window plus `hasFinalEvalBar === true` and `>= 90%` real-bar coverage before `settleCompletedEpoch` (`48d9e1c`). | `packages/engine` + `apps/web` (`189` tests) |
 | **Backend / Security (Pre-Launch Red-Team)** | Unconditional `CF-Connecting-IP` trust bypassed Railway rate limits; LLM endpoints lacked per-wallet limits & output token caps; `AUTH_SESSION_SECRET` fell back to `CRON_SECRET`; Pick'em HoF queries risked cross-epoch/intra-epoch eviction. | Gated `CF-Connecting-IP` behind `TRUST_CF_CONNECTING_IP=1` (`fa9e084`), added 12/hr per-wallet LLM caps (`e58a314`) + `512` token caps (`a6c676b`), isolated production `AUTH_SESSION_SECRET >= 32` chars (`3dcb1c9`), switched HoF Pick'em to a single SQL `ROW_NUMBER() OVER (PARTITION BY epoch_id ORDER BY created_at_ms ASC)` query (`5c75254`), rate-limited + LRU-cached `/proof` (`8b82267`), and capped commits at `256/epoch` with chain-head clock check (`96e133e`). | `apps/web` (`88` tests) |
-| **Settlement / Privacy (Pre-Launch Red-Team)** | Zero-lockup stakers entering/exiting during catch-up could be pruned before the next epoch; post-broadcast crash recovery for historical `PENDING` proofs was unreachable; `!unlocked` `liveAnchors`/`agentBrains` leaked continuous `positionWeight`/`conviction`; Railway without `DATABASE_URL` wasn't flagged ephemeral. | Switched staker discovery to `dwellWeightedAt` (`lastUpdateTime > epochEndSec`) + pinned `scannedToBlock` to `pinnedBlockNumber`, added Phase 0 `listPendingEpochProofs()` reconciliation (non-bricking on vetoed history), `confirmations: 2`, `>4,800`-bar empty catch-up, `!unlocked` quantization (`positionWeight`, `conviction`, `plainThought`, `tradeMarkers`), sealed user telemetry zeroing, `400`-batch `6x` concurrent multicall, 12-peer `/preview` cache, and `RAILWAY_ENVIRONMENT` ephemeral guard (`5c75254`, `48d9e1c`). | `apps/web` (`88` tests) + live `radema.trade` check |
+| **Settlement / Privacy (Pre-Launch Red-Team)** | Zero-lockup stakers entering/exiting during catch-up could be pruned before the next epoch; post-broadcast crash recovery for historical `PENDING` proofs was unreachable; `!unlocked` `liveAnchors`/`agentBrains` leaked continuous `positionWeight`/`conviction`; Railway without `DATABASE_URL` wasn't flagged ephemeral. | Switched staker discovery to `dwellWeightedAt` (`lastUpdateTime > epochEndSec`) + pinned `scannedToBlock` to `pinnedBlockNumber`, added Phase 0 `listPendingEpochProofs()` reconciliation (non-bricking on vetoed history), `confirmations: 2`, `>4,800`-bar empty catch-up, `!unlocked` quantization (`positionWeight`, `conviction`, `plainThought`, `tradeMarkers`), sealed user telemetry zeroing, `400`-batch `6x` concurrent multicall, 12-peer `/preview` cache, and `RAILWAY_ENVIRONMENT` ephemeral guard (`5c75254`, `48d9e1c`). | `apps/web` (`89` tests) + live `radema.trade` check |
+| **Evolution / UI QA (Pre-Launch Live Audit)** | Saturated constant-signal mutations (`tanh(... - 14)`) caused single-asset HYPE clone clustering and Podium vs Race Track rank divergence; missing wallet extension exposed raw `@wagmi/core` error strings. | Added automatic degenerate-clone pruning & `5`-bot per-asset cap in `tick-service.ts`, unified `#1–#3` leader selection across Podium/Duel Bar/LIVE CALL/Race Track (`selectDistinctPublicLeaders`), ranked positive-return champions first in Hall of Fame, fixed neutral AI Signals badge, and added clean `Install a Browser Wallet` fallback modal (`da5fb34` → `f38b003`). | `apps/web` (`89` tests) + Desktop/Mobile E2E QA |
 
 ---
 
@@ -72,7 +76,7 @@ Every outbound network dependency across the entire monorepo (`contracts/`, `pac
 
 ## 4. Independent Verification & Reproducibility
 
-Anyone can audit dependencies, OPSEC hygiene, static types, and all 189 automated tests locally in under 60 seconds:
+Anyone can audit dependencies, OPSEC hygiene, static types, and all 190 automated tests locally in under 60 seconds:
 
 ```bash
 # 1. Install locked workspace dependencies
@@ -81,7 +85,7 @@ pnpm install --frozen-lockfile
 # 2. Verify zero leaked keys, paths, or credentials across tracked files
 pnpm opsec
 
-# 3. Run all 189 automated tests (29 Hardhat + 72 Engine + 88 Web)
+# 3. Run all 190 automated tests (29 Hardhat + 72 Engine + 89 Web)
 pnpm test
 
 # 4. Run full TypeScript strict checks across all 3 packages

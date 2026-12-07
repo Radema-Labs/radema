@@ -187,7 +187,7 @@ pnpm --filter @radema/contracts test
 # 2. Quantitative engine & settlement invariants (72/72)
 pnpm --filter @radema/engine test
 
-# 3. API routes, repository & stream tests (88/88)
+# 3. API routes, repository & stream tests (89/89)
 pnpm --filter @radema/web test
 
 # 4. Strict TypeScript & Next.js production build
@@ -198,13 +198,13 @@ pnpm --filter @radema/web build
 pnpm opsec
 ```
 
-### Final Go-Live Sign-Off
-- [ ] `RademaVault` verified on Elysium Blockscout (`99901`).
-- [ ] `configLocked() == true` confirmed after `configureMontra()`.
-- [ ] `7000 / 3000` Montra `FeeSplitter` recipients verified on-chain.
-- [ ] `KEEPER_PRIVATE_KEY` holds gas-only `HYPE` and is distinct from `INITIAL_OWNER` and `TEAM_TREASURY`.
-- [ ] `AUTH_SESSION_SECRET` (`>= 32` chars, distinct from `CRON_SECRET`) verified in production env and `TRUST_CF_CONNECTING_IP` left unset unless origin-locked to Cloudflare.
-- [ ] `DATABASE_URL` verified persistent (`ephemeral: false` in `GET /api/arena`).
-- [ ] 24/7 `EpochFinalized` watchtower / alerting configured for the 1-hour optimistic veto window.
-- [ ] GitHub Actions 5m cron returns `200 OK`.
-- [ ] `pnpm opsec` passes with `0` violations.
+### Final Go-Live Sign-Off (Elysium Mainnet `99901` — Live)
+- [x] `RademaVault v2` verified on Elysium Blockscout (`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`, Block `18711827`).
+- [x] `configLocked() == true` confirmed after `configureMontra(0x68AfB881C76cD0B1df8623b99faA140F6f13e238)`.
+- [x] `7000 / 3000` Montra `FeeSplitter` recipients & Native `HYPE` quote verified on-chain for `$RDMA` (`0x8df2ca4614E00F598833ea486cC9040d4ffcc774`).
+- [x] `KEEPER_PRIVATE_KEY` holds gas-only `HYPE` (`0x67ab...33C8`) and is distinct from `INITIAL_OWNER` (`0x3C39...9a3E`) and `TEAM_TREASURY` (`0xedC8...b8df`).
+- [x] `AUTH_SESSION_SECRET` (`>= 32` chars, distinct from `CRON_SECRET`) verified in production env and `TRUST_CF_CONNECTING_IP` left unset unless origin-locked to Cloudflare.
+- [x] `DATABASE_URL` verified persistent (`ephemeral: false` in `GET /api/arena`).
+- [ ] 24/7 `EpochFinalized` watchtower / alerting configured for the 1-hour optimistic veto window *(post-launch ops hardening)*.
+- [x] Live Mainnet `pullMontraFees()`, `$RDMA` staking + autonomous 6h passive `HYPE` stream, and on-chain `commitStrategy()` verified end-to-end on `https://radema.trade`.
+- [x] `pnpm opsec` passes with `0` violations (`190/190` tests green).
