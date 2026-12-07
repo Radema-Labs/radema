@@ -180,17 +180,27 @@ function FlexCardCanvas({ card }: { card: FlexCardData }) {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  border: '1px solid rgba(245, 166, 35, 0.55)',
-                  backgroundColor: 'rgba(245, 166, 35, 0.16)',
-                  color: '#FFD166',
-                  fontSize: 18,
-                  fontWeight: 800,
+                  width: 38,
+                  height: 38,
+                  borderRadius: 11,
+                  border: '1px solid rgba(245, 166, 35, 0.5)',
+                  backgroundColor: '#050608',
                 }}
               >
-                R
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M3 17.5C6.4 17.5 8.4 6.5 12 6.5C15.6 6.5 17.6 17.5 21 17.5"
+                    stroke="#FFD166"
+                    strokeWidth="2.3"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M6.2 18.5C8.9 18.5 10.2 11.8 12.8 11.8C15.4 11.8 16.8 18.5 19.6 18.5"
+                    stroke="#F5A623"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <div

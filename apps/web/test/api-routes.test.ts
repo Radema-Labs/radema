@@ -2431,6 +2431,17 @@ describe('Next.js 15 RADEMA API Routes', () => {
       );
       await expectValidPngResponse(malformedRes);
 
+      const rootMetadata = await generateHomeMetadata({
+        searchParams: Promise.resolve({}),
+      });
+      expect(String(rootMetadata.title)).toContain('RADEMA');
+      const rootTwitterImages =
+        rootMetadata.twitter && 'images' in rootMetadata.twitter ? rootMetadata.twitter.images : null;
+      const rootFirstImage = Array.isArray(rootTwitterImages)
+        ? String(rootTwitterImages[0])
+        : String(rootTwitterImages);
+      expect(rootFirstImage).toBe('/brand/og-preview.png');
+
       const metadata = await generateHomeMetadata({
         searchParams: Promise.resolve({ agent: 'USR-UNKNOWN', clone: 'GEN-001' }),
       });

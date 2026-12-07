@@ -16,8 +16,39 @@ interface HomePageProps {
   searchParams: Promise<RawSearchParams>;
 }
 
-const DEFAULT_TITLE = 'RADEMA — Autonomous Agent Arena';
-const DEFAULT_DESCRIPTION = 'Where backtests die and out-of-sample alpha survives.';
+const DEFAULT_TITLE = 'RADEMA — Autonomous AI Trading Arena';
+const DEFAULT_DESCRIPTION =
+  'Watch 55+ autonomous AI bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.';
+const FLAGSHIP_OG_IMAGE = '/brand/og-preview.png';
+
+function buildFlagshipMetadata(): Metadata {
+  return {
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    openGraph: {
+      title: DEFAULT_TITLE,
+      description: DEFAULT_DESCRIPTION,
+      url: '/',
+      siteName: 'RADEMA',
+      type: 'website',
+      images: [
+        {
+          url: FLAGSHIP_OG_IMAGE,
+          width: 1200,
+          height: 630,
+          type: 'image/png',
+          alt: 'RADEMA — Live Autonomous AI Trading Arena on Elysium L2',
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: DEFAULT_TITLE,
+      description: DEFAULT_DESCRIPTION,
+      images: [FLAGSHIP_OG_IMAGE],
+    },
+  };
+}
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   if (typeof value === 'string') return value;
@@ -32,6 +63,11 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
     const cloneAgentId = sanitizeAgentId(firstParam(params.clone));
     const epochId = sanitizeEpochId(firstParam(params.epoch));
     const targetAgentId = cloneAgentId ?? agentId;
+
+    // Bare root URL shares always serve the instant, crisp 1200x630 flagship brand preview card.
+    if (!targetAgentId && epochId === null) {
+      return buildFlagshipMetadata();
+    }
 
     const card = await resolveFlexCardData({
       agentId: targetAgentId,
@@ -76,30 +112,7 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
       },
     };
   } catch {
-    return {
-      title: DEFAULT_TITLE,
-      description: DEFAULT_DESCRIPTION,
-      openGraph: {
-        title: DEFAULT_TITLE,
-        description: DEFAULT_DESCRIPTION,
-        siteName: 'RADEMA',
-        type: 'website',
-        images: [
-          {
-            url: '/api/og/card',
-            width: 1200,
-            height: 630,
-            alt: DEFAULT_TITLE,
-          },
-        ],
-      },
-      twitter: {
-        card: 'summary_large_image',
-        title: DEFAULT_TITLE,
-        description: DEFAULT_DESCRIPTION,
-        images: ['/api/og/card'],
-      },
-    };
+    return buildFlagshipMetadata();
   }
 }
 
