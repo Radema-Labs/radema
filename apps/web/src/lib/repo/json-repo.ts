@@ -49,7 +49,10 @@ export class JsonFileRepository implements StateRepository {
       this.ephemeral = true;
     } else {
       this.filePath = path.join(process.cwd(), 'data', 'radema-state.json');
-      this.ephemeral = false;
+      this.ephemeral =
+        process.env.VERCEL === '1' ||
+        Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+        (process.env.NODE_ENV === 'production' && !process.env.VITEST);
     }
   }
 
@@ -199,6 +202,13 @@ export class JsonFileRepository implements StateRepository {
     return proofs;
   }
 
+  async listPendingEpochProofs(): Promise<EpochProofSnapshot[]> {
+    const doc = await this.readDocument();
+    return Object.values(doc.epochProofs)
+      .filter((proof) => proof.status === 'PENDING')
+      .sort((a, b) => a.epochId - b.epochId);
+  }
+
   async listEpochIds(): Promise<number[]> {
     const doc = await this.readDocument();
     return Object.entries(doc.epochProofs)
@@ -302,15 +312,29 @@ export class JsonFileRepository implements StateRepository {
   async listPickemPicksForEpochs(
     epochIds: number[],
     limit = 5_000,
+    perEpochLimit?: number,
   ): Promise<StoredPickemRecord[]> {
     const idSet = new Set(epochIds.filter((id) => Number.isInteger(id) && id > 0));
     if (idSet.size === 0) return [];
     const doc = await this.readDocument();
     const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    return (doc.pickemPicks ?? [])
+    const sorted = (doc.pickemPicks ?? [])
       .filter((item) => idSet.has(item.epochId))
-      .sort((a, b) => b.epochId - a.epochId || b.createdAtMs - a.createdAtMs)
-      .slice(0, safeLimit);
+      .sort((a, b) => b.epochId - a.epochId || a.createdAtMs - b.createdAtMs);
+    if (perEpochLimit !== undefined && Number.isFinite(perEpochLimit) && perEpochLimit > 0) {
+      const safePerEpoch = Math.max(1, Math.min(5_000, Math.floor(perEpochLimit)));
+      const perEpochCounts = new Map<number, number>();
+      const bounded: StoredPickemRecord[] = [];
+      for (const item of sorted) {
+        const count = perEpochCounts.get(item.epochId) ?? 0;
+        if (count >= safePerEpoch) continue;
+        perEpochCounts.set(item.epochId, count + 1);
+        bounded.push(item);
+        if (bounded.length >= safeLimit) break;
+      }
+      return bounded;
+    }
+    return sorted.slice(0, safeLimit);
   }
 
   async getPickemEpochCounts(epochId: number): Promise<Record<string, number>> {

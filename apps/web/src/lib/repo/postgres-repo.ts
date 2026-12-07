@@ -337,6 +337,19 @@ export class PostgresRepository implements StateRepository {
     }));
   }
 
+  async listPendingEpochProofs(): Promise<EpochProofSnapshot[]> {
+    await this.ensureSchema();
+    const res = await this.pool.query<{ payload: EpochProofSnapshot }>(
+      `SELECT payload FROM radema_epoch_proofs
+       WHERE status = 'PENDING'
+       ORDER BY epoch_id ASC`,
+    );
+    return res.rows.map((row) => ({
+      ...row.payload,
+      status: 'PENDING',
+    }));
+  }
+
   async listEpochIds(): Promise<number[]> {
     await this.ensureSchema();
     const res = await this.pool.query<{ epoch_id: number }>(
@@ -448,6 +461,7 @@ export class PostgresRepository implements StateRepository {
   async listPickemPicksForEpochs(
     epochIds: number[],
     limit = 5_000,
+    perEpochLimit?: number,
   ): Promise<StoredPickemRecord[]> {
     const uniqueIds = Array.from(
       new Set(epochIds.filter((id) => Number.isInteger(id) && id > 0)),
@@ -455,11 +469,28 @@ export class PostgresRepository implements StateRepository {
     if (uniqueIds.length === 0) return [];
     await this.ensureSchema();
     const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
+    if (perEpochLimit !== undefined && Number.isFinite(perEpochLimit) && perEpochLimit > 0) {
+      const safePerEpoch = Math.max(1, Math.min(5_000, Math.floor(perEpochLimit)));
+      const res = await this.pool.query<PickemRow>(
+        `SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
+         FROM (
+           SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms,
+                  ROW_NUMBER() OVER (PARTITION BY epoch_id ORDER BY created_at_ms ASC) AS rn
+           FROM radema_pickem_picks
+           WHERE epoch_id = ANY($1::int[])
+         ) ranked
+         WHERE rn <= $2
+         ORDER BY epoch_id DESC, created_at_ms ASC
+         LIMIT $3`,
+        [uniqueIds, safePerEpoch, safeLimit],
+      );
+      return res.rows.map(rowToPickemRecord);
+    }
     const res = await this.pool.query<PickemRow>(
       `SELECT spectator_id, epoch_id, strategy_id, strategy_name, asset, created_at_ms
        FROM radema_pickem_picks
        WHERE epoch_id = ANY($1::int[])
-       ORDER BY epoch_id DESC, created_at_ms DESC
+       ORDER BY epoch_id DESC, created_at_ms ASC
        LIMIT $2`,
       [uniqueIds, safeLimit],
     );

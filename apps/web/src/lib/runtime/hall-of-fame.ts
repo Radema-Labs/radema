@@ -172,12 +172,14 @@ export async function buildHallOfFameAggregate(
   const allEpochIdSet = new Set(sortedEpochIdsDesc);
 
   const agentEpochIds = sortedEpochIdsDesc.slice(0, MAX_HOF_EPOCHS);
-  // Restrict Pick'em queries strictly to FINALIZED epochs so Sybil floods into active/next rounds never wipe topPredictors.
+  // Restrict Pick'em queries strictly to FINALIZED epochs via a single bounded window query
+  // (per-epoch ASC cap prevents both cross-epoch and late-window intra-epoch Sybil eviction).
   const pickemEpochIds = sortedEpochIdsDesc.slice(0, MAX_PICKEM_PROOF_EPOCHS);
+  const perEpochPickCap = Math.min(250, Math.ceil(5_000 / Math.max(1, pickemEpochIds.length)));
 
   const [picks, rawAgentProofs] = await Promise.all([
     pickemEpochIds.length > 0
-      ? repo.listPickemPicksForEpochs(pickemEpochIds, 5_000)
+      ? repo.listPickemPicksForEpochs(pickemEpochIds, 5_000, perEpochPickCap)
       : Promise.resolve<StoredPickemRecord[]>([]),
     agentEpochIds.length > 0
       ? repo.getEpochProofsBatch(agentEpochIds)

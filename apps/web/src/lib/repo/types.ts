@@ -281,12 +281,17 @@ export interface StateRepository {
   saveEpochProof(proof: EpochProofSnapshot): Promise<void>;
   getEpochProof(epochId: number): Promise<EpochProofSnapshot | null>;
   getEpochProofsBatch(epochIds: number[]): Promise<EpochProofSnapshot[]>;
+  listPendingEpochProofs(): Promise<EpochProofSnapshot[]>;
   listEpochIds(): Promise<number[]>;
   listEpochProofsForWallet(wallet: `0x${string}`): Promise<WalletClaimRecord[]>;
   savePickemPick(record: StoredPickemRecord): Promise<{ created: boolean; record: StoredPickemRecord }>;
   listPickemPicksBySpectator(spectatorId: string, limit?: number): Promise<StoredPickemRecord[]>;
   listRecentPickemPicks(limit?: number): Promise<StoredPickemRecord[]>;
-  listPickemPicksForEpochs(epochIds: number[], limit?: number): Promise<StoredPickemRecord[]>;
+  listPickemPicksForEpochs(
+    epochIds: number[],
+    limit?: number,
+    perEpochLimit?: number,
+  ): Promise<StoredPickemRecord[]>;
   getPickemEpochCounts(epochId: number): Promise<Record<string, number>>;
   withTickLock?<T>(fn: () => Promise<T>): Promise<T | null>;
   isEphemeral(): boolean;
