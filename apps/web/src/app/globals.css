@@ -163,6 +163,31 @@ body::before {
   animation: radema-lineage-flow 2.4s linear infinite;
 }
 
+/* Smooth GPU-composited kinetic light sweep along active Race Track ribbons */
+@keyframes radema-track-flow {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.radema-track-shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 48%,
+    transparent 100%
+  );
+  animation: radema-track-flow 2.6s linear infinite;
+  will-change: transform;
+}
+
+.radema-track-shimmer-rev {
+  animation-direction: reverse;
+}
+
 /* Restrained custom scrollbars */
 * {
   scrollbar-width: thin;
@@ -189,7 +214,8 @@ body::before {
 
 @media (prefers-reduced-motion: reduce) {
   .radema-shimmer,
-  .radema-lineage-pulse {
+  .radema-lineage-pulse,
+  .radema-track-shimmer {
     animation: none !important;
   }
 
