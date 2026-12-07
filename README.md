@@ -27,7 +27,7 @@
   <img src="https://img.shields.io/badge/Vault%20Custody-Zero%20Owner%20Sweep-F5A623?style=flat-square&labelColor=0B0D12" alt="Zero Owner Sweep" />
   <img src="https://img.shields.io/badge/Market%20Data-HyperCore%201m%20Live-2EE59D?style=flat-square&labelColor=0B0D12" alt="HyperCore 1m Live" />
   <a href="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/badge/Automated%20Tests-182%20(29%20Sol%20%7C%2068%20Eng%20%7C%2085%20Web)-2EE59D?style=flat-square&labelColor=0B0D12" alt="182 Automated Tests" />
+    <img src="https://img.shields.io/badge/Automated%20Tests-189%20(29%20Sol%20%7C%2072%20Eng%20%7C%2088%20Web)-2EE59D?style=flat-square&labelColor=0B0D12" alt="189 Automated Tests" />
   </a>
   <a href="./docs/SECURITY_REVIEW.md">
     <img src="https://img.shields.io/badge/Security-Threat%20Model%20%26%20Deps%20Audit-F5A623?style=flat-square&labelColor=0B0D12" alt="Threat Model & Dependency Audit" />
@@ -79,7 +79,7 @@ Anyone can describe a trading thesis in plain English, compile it into bounded *
 
 | View | Key Capabilities |
 | :--- | :--- |
-| **1. Arena Broadcast v5** | **4-Market AI Pulse Radar** (`HYPE` · `BTC` · `ETH` · `SOL` live prices, plain-English mood, & public AI directional consensus), **Plain-English Live Race Narrator**, **Interactive 30m Race Replay Scrubber** (`▶ Watch Replay` + `M01..M30` slider synced across Equity Race & Live 1m Execution Candles + optional Web Audio chimes), **X-Ray AI Brain** telemetry, **Zero-Gas 30m Arena Pick'em** with verified streaks, **All-Time Hall of Fame** (`Champion Agents` & `Top Predictors`), and 1-click **Obsidian Flex Cards** (`/api/og/card`) + `/?clone=` deep links. |
+| **1. Arena Broadcast v5** | **Live Kinetic Race Track** (default 3-mode broadcast stage: `Race Track` · `Equity Race` · `Live Candles` with smooth GPU ribbons, `$10K` Start line, and live `MM:SS TO FINISH` countdown), **4-Market AI Pulse Radar** (`HYPE` · `BTC` · `ETH` · `SOL`), **Plain-English Live Race Narrator**, **Interactive 30m Race Replay Scrubber** (`▶ Watch Replay` + `M01..M30` synced across all 3 modes + optional Web Audio chimes), **X-Ray AI Brain**, **Zero-Gas 30m Arena Pick'em**, **All-Time Hall of Fame**, flagship `1200×630` OpenGraph previews, and 1-click **Obsidian Flex Cards** (`/api/og/card`) + `/?clone=` deep links. |
 | **2. Build Agent (Forge v2)** | **Plain-English Thesis → Agent** compiler (Tier-1 `$0` deterministic + optional staker Tier-2 LLM), **Perp-Microstructure DSL v2** (`basis()`, `basis_z`, `efficiency`, `vwap_z`, `wick_skew`, `lead_ret`, `ntz` Fee-Shield), **Live `#1` Ghost Race** on 6h (`360 × 1m`) candles, **Pre-Commit Quant Diagnostics Lab** (exact 3-way PnL attribution + 1-click Fee Shield, `12×30m` rolling replay, public-pool MMC originality radar, 4-perturbation overfit stress check), and zero-hindsight on-chain commit-reveal. |
 | **3. Earn HYPE (Walk-Away Vault v2)** | Autonomous **30% on-chain passive `HYPE` stream** with live per-second ticker & 1-click $O(1)$ `claimPassiveYield()` (zero keeper dependency), zero-lockup `$RDMA` staking with 4-hour Hold Loyalty Boost (`0% → 100%`), full-history claim scanner (`/api/vault/claims`) with batched `claimed` + `epochs` `multicall` verification (1h challenge-window & veto guards), and single or batch native `HYPE` Merkle claims. |
 | **4. Proofs (3-Way Verifier)** | Round-by-round settlement transparency with live on-chain `RademaVault.epochs(id)` inspection (`merkleRoot`, `claimableAt`, `vetoed`), 1-click **in-browser 3-way Merkle root recomputation** (`Local Browser` vs `API` vs `On-Chain`), canonical block hash audit trail, 1-click **Share Proof Card**, and standalone runnable Hyperliquid **`bot.ts`** export. |
@@ -100,7 +100,7 @@ Inside **`RademaVault v2` ("Walk-Away Vault")**, every incoming native `HYPE` we
 | Vault Bucket | Share | Distribution Mechanism |
 | :--- | :---: | :--- |
 | **Passive `sRDMA` Holder Stream** | **30.0%** | Streams continuously on-chain over 6 hours (`PASSIVE_FEE_BPS = 3000`, $O(1)$ Synthetix accumulator). 1-click `claimPassiveYield()` anytime — zero lockup, zero keeper dependency. |
-| **Active User Alpha — Pure Skill** | **27.5%** | `27.5/70` of each 30m arena round budget. User strategies passing survival gates (`activeBars >= 6`, `MDD <= 5%`, `t-stat >= 1.50`, `>= 3/4` positive sub-windows), weighted by uniqueness × `qualityScore^1.5`. Zero `$RDMA` stake required. |
+| **Active User Alpha — Pure Skill** | **27.5%** | `27.5/70` of each 30m arena round budget. User strategies passing anti-Sybil survival gates (`activeBars >= 6`, `meanAbsPos >= 0.15`, post-entry `rebalanceBars >= 2`, normalized `MDD <= 5%`, `t-stat >= 1.50`, `>= 3/4` positive sub-windows), weighted by `rho²` uniqueness × `qualityScore^1.5`. Zero `$RDMA` stake required. |
 | **Active User Alpha — Stake-Backed** | **27.5%** | `27.5/70` of each 30m arena round budget. Same survival-gated user strategies scaled by `sRDMA` dwell weight. |
 | **Prize-Linked `HYPE` Jackpot** | **15.0%** | `15/70` of each 30m arena round budget. 1–3 stakers drawn without replacement using deterministic canonical epoch-end block hash entropy. |
 
@@ -110,7 +110,7 @@ Inside **`RademaVault v2` ("Walk-Away Vault")**, every incoming native `HYPE` we
 
 ## Security, Threat Model & External Dependencies
 
-All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone multi-layer internal adversarial reviews verified publicly on every push via [GitHub Actions CI](https://github.com/Radema-Labs/radema/actions/workflows/ci.yml) (**182 automated tests**). Full smart contract threat model, patch log, and external API/backend dependency boundaries are documented in **[`docs/SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)** and **[`SECURITY.md`](./SECURITY.md)** *(independent third-party smart contract audit planned post-launch)*.
+All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone multi-layer internal adversarial red-team reviews (including a 10-commit Pre-Launch Hardening & Independent Verification pass) verified publicly on every push via [GitHub Actions CI](https://github.com/Radema-Labs/radema/actions/workflows/ci.yml) (**189 automated tests**). Full smart contract threat model, patch log, and external API/backend dependency boundaries are documented in **[`docs/SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)** and **[`SECURITY.md`](./SECURITY.md)** *(independent third-party smart contract audit planned post-launch)*.
 
 1. **Zero Admin Custody & Disjoint 3-Bucket Solvency (`RademaVault v2`):** No `sweep`, `withdraw`, `drain`, `rescue`, `pause`, `upgrade`, or `delegatecall` paths. Native `HYPE` is strictly partitioned across `accountedArenaReserve`, `passivePoolReserved`, and `totalUnclaimedAllocated`, exiting exclusively via staker `unstake()`, autonomous `claimPassiveYield(To)()`, or Merkle-proven `claimEpochReward(s)(To)()`.
 2. **Walk-Away 30% Passive Stream:** 30% of vault inflows stream on-chain over `STREAM_DURATION` (6 hours) via an $O(1)$ Synthetix `rewardPerToken` accumulator (parking dust in `pendingPassiveNoStakers` when `totalStaked == 0`, with dust-drip stretch protection). Even if off-chain servers disappear permanently, stakers continue claiming native `HYPE` yield and unstaking `$RDMA` permissionlessly.
@@ -118,7 +118,7 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 4. **Exact $O(1)$ Dwell-Weighted TWAB Integral:** Stored directly in `Checkpoint` (`2 * DWELL_MATURITY` scaling), eliminating 1-wei partial-unstake dwell exploits and epoch-boundary (`timestamp == tEnd`) retroactive dilution while preserving linear Sybil split invariance.
 5. **Anti-Front-Running Strategy Privacy:** User strategies are committed via `commitStrategy(epochId, hash)` strictly before `epochStartTime(epochId)`. Mid-epoch `dsl`, `salt`, `positions`, `lastSignal`, `returns[]`, `equityCurve[]`, `liveAnchors`, `agentBrains`, and scalar telemetry are unconditionally stripped and excluded from public bot MMC/uniqueness scoring until round settlement.
 6. **SIWE Domain-Bound EIP-191 Auth & Opt-In Auto-Compound Hooks:** Unlocking `AI Signals` (`>= 10,000 sRDMA`) requires a single-use Domain/Chain-bound EIP-191 signature verified into an `HttpOnly; SameSite=Lax` HMAC session cookie. Periphery contracts can compose atomically via opt-in `setStakeOperator()` + `stakeFor()`, `claimPassiveYieldTo()`, and `claimEpochReward(s)To()`.
-7. **Self-Ticking Advisory-Locked Settlement & 3-Way Browser Verification:** Built-in 60s server heartbeat (`instrumentation.ts`) + redundant GitHub Actions cron persist proof snapshots as `PENDING` in Postgres *before* broadcasting `finalizeEpoch()`, guarded by `pg_try_advisory_lock`, canonical epoch-end block hashes, `latestBlockNumber` non-archive staker reads with `Multicall3` fallback, `sum(staked) === vault.totalStaked()` reconciliation, and 1-click client-side Merkle root recomputation.
+7. **Self-Ticking Advisory-Locked Settlement & 3-Way Browser Verification:** Built-in 60s server heartbeat (`instrumentation.ts`) + redundant GitHub Actions cron persist proof snapshots as `PENDING` in Postgres *before* broadcasting `finalizeEpoch()`, guarded by `pg_try_advisory_lock`, Phase 0 crash-recovery reconciliation, `15s` candle grace + `>= 90%` real-bar coverage gate, `dwellWeightedAt` + `pinnedBlockNumber` staker discovery with `400`-batch concurrent `Multicall3`, `sum(staked) === vault.totalStaked()` reconciliation, and 1-click client-side Merkle root recomputation.
 8. **Zero-Lookahead Quant Engine:** Strict closed-bar filtering (`T < cutoffMs`), minute-aligned grids, `+5s` HyperCore funding jitter absorption, held-`prevPos` hourly funding accounting, canonical 6-decimal literal normalization, unclamped OLS MMC orthogonalization, and guaranteed stop-loss flatten.
 
 ---
@@ -159,8 +159,8 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 | Path | Package | Scope | Tests |
 | :--- | :--- | :--- | :---: |
 | [`contracts/`](./contracts) | `@radema/contracts` | Hardhat + Solidity `0.8.24` (`paris`), `RademaVault v2` (`18,672` B), Elysium deploy & Montra lock scripts | **29** |
-| [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL v2` LL(1) compiler, thesis compiler, 6 Genesis bots, HyperCore 1m simulator, diagnostics, Merkle settlement, MAP-Elites, `bot.ts` exporter | **68** |
-| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal v5, 15 API routes, 60s `instrumentation.ts` heartbeat, EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **85** |
+| [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL v2` LL(1) compiler, thesis compiler, 6 Genesis bots, HyperCore 1m simulator, diagnostics, Merkle settlement, MAP-Elites, `bot.ts` exporter | **72** |
+| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal v5, 15 API routes, 60s `instrumentation.ts` heartbeat, EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **88** |
 | [`scripts/`](./scripts) | — | Pre-release OPSEC & secret scanner (`scripts/check-opsec.mjs`) | — |
 | [`docs/`](./docs) | — | Animated architecture visuals, security review & external dependency audit ([`SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)), and launch guide ([`LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md)) | — |
 
@@ -235,7 +235,7 @@ Open `http://localhost:3000` — local mode works out of the box without a deplo
 ### Verification Suite
 
 ```bash
-# Run all 182 tests across contracts, engine, and web
+# Run all 189 tests across contracts, engine, and web
 pnpm test
 
 # Type-check & production build
