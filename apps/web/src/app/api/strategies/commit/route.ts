@@ -31,6 +31,7 @@ const ASSET_SET: ReadonlySet<string> = new Set(ASSETS);
 const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/;
 const ZERO_BYTES32 = `0x${'00'.repeat(32)}`;
 const MAX_PG_INT32 = 2_147_483_647;
+const MAX_USER_STRATEGIES_PER_EPOCH = 256;
 
 interface CommitBody {
   epochId?: unknown;
@@ -167,7 +168,7 @@ export async function POST(request: NextRequest) {
   if (vaultAddress) {
     try {
       const client = createElysiumPublicClient();
-      const [epochStartSec, onChainHash] = await Promise.all([
+      const [epochStartSec, onChainHash, latestBlock] = await Promise.all([
         client.readContract({
           address: vaultAddress,
           abi: RADEMA_VAULT_ABI,
@@ -180,10 +181,21 @@ export async function POST(request: NextRequest) {
           functionName: 'commitments',
           args: [BigInt(epochId), wallet],
         }),
+        client.getBlock({ blockTag: 'latest' }).catch(() => null),
       ]);
 
-      // Reject preimage submissions once the target epoch has opened (eliminates selective-reveal hindsight gaming).
-      if (Math.floor(Date.now() / 1000) >= Number(epochStartSec)) {
+      const wallNowSec = Math.floor(Date.now() / 1000);
+      const chainNowSec =
+        latestBlock && typeof latestBlock.timestamp === 'bigint'
+          ? Number(latestBlock.timestamp)
+          : 0;
+      const effectiveNowSec = Math.max(
+        wallNowSec,
+        Number.isFinite(chainNowSec) ? chainNowSec : 0,
+      );
+
+      // Reject preimage submissions once the target epoch has opened on either wall clock or chain head.
+      if (effectiveNowSec >= Number(epochStartSec)) {
         return NextResponse.json(
           {
             error: `Epoch ${epochId} has already opened; preimage registration closed before round start`,
@@ -235,6 +247,36 @@ export async function POST(request: NextRequest) {
 
   try {
     const repo = getRepository();
+    const existingEntries = await repo.getUserStrategies(epochId);
+    const existing = existingEntries.find((item) => item.wallet.toLowerCase() === wallet);
+    if (existing) {
+      if (existing.commitmentHash.toLowerCase() === commitmentHash.toLowerCase()) {
+        return NextResponse.json(
+          {
+            ok: true,
+            idempotent: true,
+            commitmentHash,
+            canonicalDSL: existing.dsl,
+            strategy: existing,
+          },
+          { status: 200, headers: PRIVATE_NO_STORE },
+        );
+      }
+      return NextResponse.json(
+        { error: `Wallet ${wallet} has already committed a strategy for epoch ${epochId}` },
+        { status: 409, headers: PRIVATE_NO_STORE },
+      );
+    }
+
+    if (existingEntries.length >= MAX_USER_STRATEGIES_PER_EPOCH) {
+      return NextResponse.json(
+        {
+          error: `Epoch ${epochId} strategy queue is full (max ${MAX_USER_STRATEGIES_PER_EPOCH} user strategies per epoch)`,
+        },
+        { status: 429, headers: PRIVATE_NO_STORE },
+      );
+    }
+
     await repo.addUserStrategy(entry);
     return NextResponse.json(
       {
