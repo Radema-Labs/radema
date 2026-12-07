@@ -4,11 +4,16 @@ export const ANNUALIZED_BARS = 525_600;
 export const BARS_PER_YEAR = ANNUALIZED_BARS;
 export const MIN_ACTIVE_BARS = 6;
 export const MIN_TOTAL_TURNOVER = 0.1;
+export const MIN_MEAN_ABS_POSITION = 0.15;
+export const MIN_REBALANCE_BARS = 2;
 export const MAX_ALLOWED_DRAWDOWN = 0.05;
 export const MIN_SUB_WINDOWS_POSITIVE = 3;
 export const MIN_T_STAT = 1.5;
 
 const STD_EPS = 1e-9;
+const PEER_STD_FLOOR = 1e-6;
+const ACTIVE_POS_THRESHOLD = 0.05;
+const REBALANCE_POS_EPS = 1e-12;
 const NORM_SQ_EPS = 1e-18;
 const CORR_NORM_EPS = 1e-12;
 const SQRT_ANNUAL = Math.sqrt(ANNUALIZED_BARS);
@@ -68,12 +73,12 @@ function computeSubWindowsPositive(returns: readonly number[]): number {
   return positiveCount;
 }
 
-function computeMaxDrawdown(returns: readonly number[]): number {
+function computeMaxDrawdown(returns: readonly number[], scale = 1): number {
   let eq = 1;
   let peak = 1;
   let mdd = 0;
   for (let k = 0; k < returns.length; k += 1) {
-    eq = Math.max(0, eq * (1 + returns[k]!));
+    eq = Math.max(0, eq * (1 + returns[k]! * scale));
     if (eq > peak) {
       peak = eq;
     }
@@ -85,6 +90,65 @@ function computeMaxDrawdown(returns: readonly number[]): number {
     }
   }
   return sanitize(mdd);
+}
+
+function derivePositionMetrics(
+  simulation: SimulationResult,
+  returns: readonly number[],
+): {
+  meanAbsPosition: number;
+  rebalanceBars: number;
+  normalizedMaxDrawdown: number;
+} {
+  let meanAbsPosition = simulation.meanAbsPosition;
+  let rebalanceBars = simulation.rebalanceBars;
+
+  if (
+    meanAbsPosition === undefined ||
+    !Number.isFinite(meanAbsPosition) ||
+    rebalanceBars === undefined ||
+    !Number.isFinite(rebalanceBars)
+  ) {
+    const positions = simulation.positions;
+    let nonFlatSum = 0;
+    let nonFlatCount = 0;
+    let rebal = 0;
+    let prevPos = 0;
+    for (let k = 0; k < positions.length; k += 1) {
+      const pos = sanitize(positions[k]!);
+      if (k > 0 && Math.abs(pos - prevPos) >= ACTIVE_POS_THRESHOLD - REBALANCE_POS_EPS) {
+        rebal += 1;
+      }
+      if (Math.abs(pos) >= 1e-6) {
+        nonFlatSum += Math.abs(pos);
+        nonFlatCount += 1;
+      }
+      prevPos = pos;
+    }
+    if (meanAbsPosition === undefined || !Number.isFinite(meanAbsPosition)) {
+      meanAbsPosition = nonFlatCount > 0 ? sanitize(nonFlatSum / nonFlatCount) : 0;
+    }
+    if (rebalanceBars === undefined || !Number.isFinite(rebalanceBars)) {
+      rebalanceBars = rebal;
+    }
+  }
+
+  const cleanMeanAbsPos = sanitize(meanAbsPosition);
+  const normScale =
+    cleanMeanAbsPos > 0 && cleanMeanAbsPos < 1
+      ? 1 / Math.max(cleanMeanAbsPos, ACTIVE_POS_THRESHOLD)
+      : 1;
+  const normalizedMaxDrawdown =
+    simulation.normalizedMaxDrawdown !== undefined &&
+    Number.isFinite(simulation.normalizedMaxDrawdown)
+      ? sanitize(simulation.normalizedMaxDrawdown)
+      : computeMaxDrawdown(returns, normScale);
+
+  return {
+    meanAbsPosition: cleanMeanAbsPos,
+    rebalanceBars: Math.max(0, Math.trunc(rebalanceBars)),
+    normalizedMaxDrawdown,
+  };
 }
 
 interface StrategyStats {
@@ -114,7 +178,7 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
   const passingIndices: number[] = [];
 
   for (let i = 0; i < count; i += 1) {
-    const { simulation } = inputs[i]!;
+    const { genome, simulation } = inputs[i]!;
     const rawReturns = simulation.returns;
     const T = rawReturns.length;
     const returns = new Array<number>(T);
@@ -136,13 +200,19 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
 
     const subWinPos = computeSubWindowsPositive(returns);
     const maxDrawdown = computeMaxDrawdown(returns);
-    const passedMaxDrawdown = maxDrawdown <= MAX_ALLOWED_DRAWDOWN;
+    const { meanAbsPosition, rebalanceBars, normalizedMaxDrawdown } = derivePositionMetrics(
+      simulation,
+      returns,
+    );
+    const passedMaxDrawdown = Math.max(maxDrawdown, normalizedMaxDrawdown) <= MAX_ALLOWED_DRAWDOWN;
     const passedSubWindows = subWinPos >= MIN_SUB_WINDOWS_POSITIVE;
     const passedTStat = T >= 4 && std >= STD_EPS && tStat >= MIN_T_STAT;
     const passedGate =
       T >= 4 &&
       simulation.activeBars >= MIN_ACTIVE_BARS &&
       simulation.totalTurnover >= MIN_TOTAL_TURNOVER &&
+      meanAbsPosition >= MIN_MEAN_ABS_POSITION &&
+      rebalanceBars >= MIN_REBALANCE_BARS &&
       std >= STD_EPS &&
       passedMaxDrawdown &&
       passedSubWindows &&
@@ -163,7 +233,12 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
       passedGate,
     };
 
-    if (simulation.activeBars >= 1 && T >= 4) {
+    // Only protocol bots or gate-passing strategies enter the MMC peer reference pool so failing user Sybils cannot perturb rMeanPeer.
+    if (
+      T >= 4 &&
+      std >= STD_EPS &&
+      ((genome.origin !== 'user' && simulation.activeBars >= 1) || passedGate)
+    ) {
       activePeerIndices.push(i);
     }
     if (passedGate) {
@@ -193,9 +268,10 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
       if (rj.length !== T) {
         continue;
       }
+      const invPeerStd = 1 / Math.max(stats[j]!.std, PEER_STD_FLOOR);
       peerCount += 1;
       for (let k = 0; k < T; k += 1) {
-        peerSum[k] = peerSum[k]! + rj[k]!;
+        peerSum[k] = peerSum[k]! + rj[k]! * invPeerStd;
       }
     }
 
@@ -271,8 +347,7 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
         }
         const rho = clamp(dot / (normA * normB), -1, 1);
         if (rho > 0) {
-          const rho2 = rho * rho;
-          kSum += rho2 * rho2;
+          kSum += rho * rho;
         }
       }
 

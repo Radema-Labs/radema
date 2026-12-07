@@ -63,6 +63,8 @@ export interface AlignedAssetSeries {
   fundingGridStartMs: number;
   evalStartIndex: number;
   evalBars: number;
+  matchedEvalBars?: number;
+  hasFinalEvalBar?: boolean;
 }
 
 export interface AlignedMarketBundle {
@@ -104,6 +106,9 @@ export interface SimulationResult {
   feeDragPct: number;
   fundingPnlPct: number;
   maxDrawdown: number;
+  meanAbsPosition?: number;
+  rebalanceBars?: number;
+  normalizedMaxDrawdown?: number;
   realizedVol: number;
   stopLossTriggers: number;
   lastSignal: number;

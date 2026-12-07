@@ -6,11 +6,21 @@ import {
   ANNUALIZED_BARS,
   MAX_ALLOWED_DRAWDOWN,
   MIN_ACTIVE_BARS,
+  MIN_MEAN_ABS_POSITION,
+  MIN_REBALANCE_BARS,
   MIN_SUB_WINDOWS_POSITIVE,
   MIN_T_STAT,
   scoreEpochStrategies,
   type EpochScoringInput,
 } from '../src/scoring/metrics.js';
+import {
+  BAR_MS,
+  WARMUP_BARS,
+  alignCandlesAndFunding,
+} from '../src/market/hypercore.js';
+import { evaluateStrategy } from '../src/eval/simulator.js';
+import { parseRademaDSL } from '../src/dsl/parser.js';
+import { ASSETS, type AlignedAssetSeries, type AlignedMarketBundle, type AssetSymbol } from '../src/types.js';
 import {
   ARENA_SPLIT_DENOM,
   EPOCH_RELEASE_BPS,
@@ -49,7 +59,18 @@ function makeGenome(overrides: Partial<StrategyGenome> & { id: string }): Strate
 
 function makeSimulation(
   returns: number[],
-  overrides?: Partial<Pick<SimulationResult, 'activeBars' | 'totalTurnover' | 'lastSignal'>>,
+  overrides?: Partial<
+    Pick<
+      SimulationResult,
+      | 'activeBars'
+      | 'totalTurnover'
+      | 'lastSignal'
+      | 'positions'
+      | 'meanAbsPosition'
+      | 'rebalanceBars'
+      | 'normalizedMaxDrawdown'
+    >
+  >,
 ): SimulationResult {
   const equityCurve: number[] = [];
   let eq = 1;
@@ -65,19 +86,28 @@ function makeSimulation(
   const mean = returns.reduce((a, b) => a + b, 0) / Math.max(1, returns.length);
   const variance =
     returns.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / Math.max(1, returns.length);
+  const activeBars = overrides?.activeBars ?? returns.length;
+  const positions =
+    overrides?.positions ??
+    (activeBars > 0
+      ? returns.map((_, i) => (i % 2 === 0 ? 0.5 : 0.6))
+      : returns.map(() => 0));
 
   return {
     returns,
-    positions: returns.map(() => 0.5),
+    positions,
     equityCurve,
     timestamps: returns.map((_, i) => 1_700_000_000_000 + i * 60_000),
-    activeBars: overrides?.activeBars ?? returns.length,
+    activeBars,
     totalTurnover: overrides?.totalTurnover ?? 2.4,
     netReturnPct: (eq - 1) * 100,
     grossReturnPct: (eq - 1) * 100,
     feeDragPct: 0,
     fundingPnlPct: 0,
     maxDrawdown: mdd,
+    meanAbsPosition: overrides?.meanAbsPosition,
+    rebalanceBars: overrides?.rebalanceBars,
+    normalizedMaxDrawdown: overrides?.normalizedMaxDrawdown,
     realizedVol: Math.sqrt(variance),
     stopLossTriggers: 0,
     lastSignal: overrides?.lastSignal ?? 0.5,
@@ -306,6 +336,233 @@ describe('OOS Quant Scorer (metrics.ts)', () => {
     expect(clone10x.epochMmc).toBe(0);
     expect(clone10x.annualizedMmc).toBe(0);
     expect(peer.epochMmc).toBe(0);
+  });
+
+  it('defeats tiny-position scale-invariant MDD bypass and constant-hold 0.1 mirror farming', () => {
+    expect(MIN_MEAN_ABS_POSITION).toBe(0.15);
+    expect(MIN_REBALANCE_BARS).toBe(2);
+
+    const evalBars = 30;
+    const evalStartMs = Date.UTC(2026, 5, 1, 12, 0, 0, 0);
+    const evalEndMs = evalStartMs + evalBars * BAR_MS;
+    const gridStartMs = evalStartMs - WARMUP_BARS * BAR_MS;
+    const totalBars = WARMUP_BARS + evalBars;
+
+    // Construct a trending market with one sharp -8% dip on eval bar k=10 (so full-size long has ~8% MDD > 5%)
+    const buildCandles = (withShock: boolean) => {
+      const out = [];
+      let price = 100;
+      for (let i = 0; i < totalBars; i += 1) {
+        const t = gridStartMs + i * BAR_MS;
+        if (i >= WARMUP_BARS) {
+          const k = i - WARMUP_BARS;
+          if (withShock && k === 10) {
+            price *= 0.92; // -8% shock
+          } else if (withShock && k === 11) {
+            price *= 1.11; // rebound
+          } else {
+            price *= k % 2 === 0 ? 1.004 : 1.001;
+          }
+        } else {
+          price *= i % 2 === 0 ? 1.001 : 0.9995;
+        }
+        out.push({ t, T: t + BAR_MS - 1, o: price, h: price * 1.001, l: price * 0.999, c: price, v: 500 });
+      }
+      return out;
+    };
+
+    const makeBundle = (withShock: boolean): AlignedMarketBundle => {
+      const rawCandles = buildCandles(withShock);
+      const series = {} as Record<AssetSymbol, AlignedAssetSeries>;
+      for (const asset of ASSETS) {
+        series[asset] = alignCandlesAndFunding({
+          asset,
+          rawCandles,
+          rawFunding: [],
+          evalStartMs,
+          evalEndMs,
+          cutoffMs: evalEndMs,
+        });
+      }
+      return { fetchedAtMs: evalEndMs, cutoffMs: evalEndMs, evalStartMs, evalEndMs, series };
+    };
+
+    const shockBundle = makeBundle(true);
+    // Dynamic expression scaled down to 0.05x (raw MDD ~0.4% < 5%, normalized MDD ~8% > 5%)
+    const tinySim = evaluateStrategy({
+      ast: parseRademaDSL('0.05 * (0.8 + 0.2 * sign(ret(2)))').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: shockBundle,
+      evalBars,
+    });
+    expect(tinySim.maxDrawdown).toBeLessThan(0.05);
+    expect(tinySim.normalizedMaxDrawdown).toBeGreaterThan(0.05);
+
+    // Partial-scale 0.25x strategy (meanAbsPosition >= 0.15, rebalanceBars >= 2, raw MDD ~2% < 5%, normalized MDD ~8% > 5%)
+    const partialSim = evaluateStrategy({
+      ast: parseRademaDSL('0.25 * (0.8 + 0.2 * sign(ret(2)))').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: shockBundle,
+      evalBars,
+    });
+    expect(partialSim.meanAbsPosition).toBeGreaterThanOrEqual(MIN_MEAN_ABS_POSITION);
+    expect(partialSim.maxDrawdown).toBeLessThan(0.05);
+    expect(partialSim.normalizedMaxDrawdown).toBeGreaterThan(0.05);
+
+    // Smooth uptrend with constant 0.1 hold (and constant 1.0 hold): high t-stat, 4/4 positive quarters, but rebalanceBars === 1
+    const smoothBundle = makeBundle(false);
+    const constTinySim = evaluateStrategy({
+      ast: parseRademaDSL('0.1').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: smoothBundle,
+      evalBars,
+    });
+    const constFullSim = evaluateStrategy({
+      ast: parseRademaDSL('1').ast,
+      asset: 'HYPE',
+      stopLossBps: 0,
+      cooldownBars: 0,
+      bundle: smoothBundle,
+      evalBars,
+    });
+    expect(constTinySim.rebalanceBars).toBe(0);
+    expect(constTinySim.meanAbsPosition).toBeCloseTo(0.1, 9);
+    expect(constFullSim.rebalanceBars).toBe(0);
+
+    const [tinyScored, partialScored, constTinyScored, constFullScored] = scoreEpochStrategies([
+      { genome: makeGenome({ id: 'TINY-SCALE', wallet: makeAddr(1) }), simulation: tinySim },
+      { genome: makeGenome({ id: 'PARTIAL-SCALE', wallet: makeAddr(2) }), simulation: partialSim },
+      { genome: makeGenome({ id: 'CONST-01', wallet: makeAddr(3) }), simulation: constTinySim },
+      { genome: makeGenome({ id: 'CONST-10', wallet: makeAddr(4) }), simulation: constFullSim },
+    ]);
+
+    expect(tinyScored!.passedMaxDrawdown).toBe(false);
+    expect(tinyScored!.passedGate).toBe(false);
+    expect(partialScored!.passedMaxDrawdown).toBe(false);
+    expect(partialScored!.passedGate).toBe(false);
+    expect(constTinyScored!.passedGate).toBe(false);
+    expect(constFullScored!.passedGate).toBe(false);
+
+    // Sub-threshold 0.049 dust bars + 6 quiet 1.0 bars MUST still be drawdown-normalized across all non-flat bars
+    const dustMixPositions = Array.from({ length: 30 }, (_, k) => (k < 6 ? 1.0 : 0.049));
+    const dustMixReturns = Array.from({ length: 30 }, (_, k) => {
+      if (k < 6) return 0.0004;
+      if (k === 10 || k === 11) return -0.008; // raw DD ~1.6%, normalized by 1/0.2392 = 4.18x => ~6.7% > 5%
+      return 0.0025;
+    });
+    // Single post-entry wiggle (0.15 on bar 0, 0.20 on bars 1..29) only yields 1 post-entry rebalance (< 2)
+    const singleWigglePositions = Array.from({ length: 30 }, (_, k) => (k === 0 ? 0.15 : 0.2));
+    const singleWiggleReturns = Array.from({ length: 30 }, (_, k) => (k % 5 === 0 ? -0.0002 : 0.001));
+
+    const [dustScored, wiggleScored] = scoreEpochStrategies([
+      {
+        genome: makeGenome({ id: 'DUST-MIX', origin: 'user', wallet: makeAddr(41) }),
+        simulation: makeSimulation(dustMixReturns, { positions: dustMixPositions, totalTurnover: 2.0 }),
+      },
+      {
+        genome: makeGenome({ id: 'SINGLE-WIGGLE', origin: 'user', wallet: makeAddr(42) }),
+        simulation: makeSimulation(singleWiggleReturns, { positions: singleWigglePositions, totalTurnover: 0.2 }),
+      },
+    ]);
+    expect(dustScored!.passedMaxDrawdown).toBe(false);
+    expect(dustScored!.passedGate).toBe(false);
+    expect(wiggleScored!.passedGate).toBe(false);
+  });
+
+  it('prevents 10 failing user Sybils from perturbing epochMmc and normalizes peer volatility', () => {
+    const T = 30;
+    const waveA = Array.from({ length: T }, (_, k) => Math.cos((2 * Math.PI * k) / 6));
+    const waveB = Array.from({ length: T }, (_, k) => Math.sin((2 * Math.PI * k) / 6));
+    const botReturns = waveA.map((v) => 0.0005 + 0.001 * v);
+    const userReturns = waveB.map((v) => 0.0008 + 0.001 * v);
+
+    const baseline = scoreEpochStrategies([
+      { genome: GENESIS_GENOMES[0]!, simulation: makeSimulation(botReturns) },
+      { genome: makeGenome({ id: 'HONEST-USER', origin: 'user', wallet: makeAddr(1) }), simulation: makeSimulation(userReturns) },
+    ]);
+
+    // Inject 10 failing full-size dummy user Sybils with huge volatility and adversarial returns
+    const sybils: EpochScoringInput[] = Array.from({ length: 10 }, (_, idx) => {
+      const badReturns = waveB.map((v, k) => -0.005 - 0.04 * v * (k % 2 === 0 ? 1 : -1));
+      return {
+        genome: makeGenome({ id: `SYBIL-FAIL-${idx}`, origin: 'user', wallet: makeAddr(50 + idx) }),
+        simulation: makeSimulation(badReturns, {
+          positions: badReturns.map((_, k) => (k % 2 === 0 ? 1 : -1)),
+          totalTurnover: 50,
+        }),
+      };
+    });
+
+    const underAttack = scoreEpochStrategies([
+      { genome: GENESIS_GENOMES[0]!, simulation: makeSimulation(botReturns) },
+      { genome: makeGenome({ id: 'HONEST-USER', origin: 'user', wallet: makeAddr(1) }), simulation: makeSimulation(userReturns) },
+      ...sybils,
+    ]);
+
+    for (let s = 2; s < underAttack.length; s += 1) {
+      expect(underAttack[s]!.passedGate).toBe(false);
+    }
+    expect(underAttack[1]!.passedGate).toBe(true);
+    expect(underAttack[1]!.epochMmc).toBeCloseTo(baseline[1]!.epochMmc, 12);
+    expect(underAttack[1]!.annualizedMmc).toBeCloseTo(baseline[1]!.annualizedMmc, 12);
+    expect(underAttack[1]!.qualityScore).toBeCloseTo(baseline[1]!.qualityScore, 12);
+
+    // Peer vol-normalization check: scaling Peer C's returns by 5x leaves Target A's epochMmc invariant
+    const peerBReturns = waveA.map((v) => 0.0007 + 0.0008 * v);
+    const peerCLowVol = waveB.map((v) => 0.0007 + 0.0008 * v);
+    const peerCHighVol = peerCLowVol.map((r) => r * 5); // 5x higher vol, still passes MDD
+    const targetReturns = waveA.map((v, k) => 0.0008 + 0.0006 * v + 0.0006 * waveB[k]!);
+
+    const balanced = scoreEpochStrategies([
+      { genome: makeGenome({ id: 'TARGET', wallet: makeAddr(1) }), simulation: makeSimulation(targetReturns) },
+      { genome: makeGenome({ id: 'PEER-B', wallet: makeAddr(2) }), simulation: makeSimulation(peerBReturns) },
+      { genome: makeGenome({ id: 'PEER-C', wallet: makeAddr(3) }), simulation: makeSimulation(peerCLowVol) },
+    ]);
+    const skewedVol = scoreEpochStrategies([
+      { genome: makeGenome({ id: 'TARGET', wallet: makeAddr(1) }), simulation: makeSimulation(targetReturns) },
+      { genome: makeGenome({ id: 'PEER-B', wallet: makeAddr(2) }), simulation: makeSimulation(peerBReturns) },
+      { genome: makeGenome({ id: 'PEER-C-5X', wallet: makeAddr(3) }), simulation: makeSimulation(peerCHighVol) },
+    ]);
+    expect(skewedVol[2]!.passedGate).toBe(true);
+    expect(skewedVol[0]!.epochMmc).toBeCloseTo(balanced[0]!.epochMmc, 10);
+  });
+
+  it('uses exact rho^2 uniqueness kernel for positive pairwise correlations (limiting rho=0.7 Sybil gain)', () => {
+    const T = 30;
+    const rawU = Array.from({ length: T }, (_, k) => Math.cos((2 * Math.PI * k) / 6));
+    const rawV = Array.from({ length: T }, (_, k) => Math.sin((2 * Math.PI * k) / 6));
+    const normalize = (arr: number[]) => {
+      const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+      const c = arr.map((x) => x - m);
+      const norm = Math.sqrt(c.reduce((acc, x) => acc + x * x, 0));
+      return c.map((x) => x / norm);
+    };
+    const u = normalize(rawU);
+    const v = normalize(rawV);
+
+    const rho = 0.7;
+    const orthoFactor = Math.sqrt(1 - rho * rho);
+    const mean = 0.0012;
+    const amp = 0.004;
+    const retA = u.map((x) => mean + amp * x);
+    const retB = u.map((x, k) => mean + amp * (rho * x + orthoFactor * v[k]!));
+
+    const [scoredA, scoredB] = scoreEpochStrategies([
+      { genome: makeGenome({ id: 'CORR-A', wallet: makeAddr(1) }), simulation: makeSimulation(retA) },
+      { genome: makeGenome({ id: 'CORR-B', wallet: makeAddr(2) }), simulation: makeSimulation(retB) },
+    ]);
+
+    expect(scoredA!.passedGate).toBe(true);
+    expect(scoredB!.passedGate).toBe(true);
+    const expectedUniqueness = 1 / (1 + rho * rho); // 1 / 1.49 = 0.6711409396...
+    expect(scoredA!.uniqueness).toBeCloseTo(expectedUniqueness, 9);
+    expect(scoredB!.uniqueness).toBeCloseTo(expectedUniqueness, 9);
   });
 });
 

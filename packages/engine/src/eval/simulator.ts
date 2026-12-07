@@ -12,6 +12,7 @@ export const TURNOVER_COST = 0.0007;
 const PRICE_EPS = 1e-9;
 const FLAT_POS_EPS = 1e-6;
 const ACTIVE_POS_THRESHOLD = 0.05;
+const REBALANCE_POS_EPS = 1e-12;
 const MIN_BAR_RET = -0.99;
 const MAX_BAR_RET = 10.0;
 
@@ -31,7 +32,13 @@ function clamp(value: number, lo: number, hi: number): number {
   return value < lo ? lo : value > hi ? hi : value;
 }
 
-export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResult {
+export function evaluateStrategy(
+  params: EvaluateStrategyParams,
+): SimulationResult & {
+  meanAbsPosition: number;
+  rebalanceBars: number;
+  normalizedMaxDrawdown: number;
+} {
   const {
     ast,
     asset,
@@ -83,6 +90,9 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
   let peakEquity = 1;
   let maxDrawdown = 0;
   let activeBars = 0;
+  let nonFlatBars = 0;
+  let nonFlatAbsPosSum = 0;
+  let rebalanceBars = 0;
   let totalTurnover = 0;
   let stopLossTriggers = 0;
   let grossEquityDelta = 0;
@@ -105,7 +115,11 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     }
 
     // Step 2 (Friction): 5 bps taker + 2 bps slippage on turnover, scaled by frictionMultiplier.
+    // Count only post-entry rebalances (k > 0) so initial entry + 1 tiny wiggle cannot spoof dynamic trading.
     const turnover = Math.abs(pos - prevPos);
+    if (k > 0 && turnover >= ACTIVE_POS_THRESHOLD - REBALANCE_POS_EPS) {
+      rebalanceBars += 1;
+    }
     const feeCost = TURNOVER_COST * effectiveFriction * turnover;
     totalTurnover += turnover;
 
@@ -164,6 +178,10 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     }
 
     // Step 7: commit bar outputs.
+    if (Math.abs(pos) >= FLAT_POS_EPS) {
+      nonFlatBars += 1;
+      nonFlatAbsPosSum += Math.abs(pos);
+    }
     if (Math.abs(pos) >= ACTIVE_POS_THRESHOLD) {
       activeBars += 1;
     }
@@ -172,6 +190,25 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     equityCurve[k] = equity;
     timestamps[k] = barTs;
     prevPos = pos;
+  }
+
+  const meanAbsPosition = nonFlatBars > 0 ? sanitizeNumber(nonFlatAbsPosSum / nonFlatBars) : 0;
+  const normScale =
+    meanAbsPosition > 0 && meanAbsPosition < 1
+      ? 1 / Math.max(meanAbsPosition, ACTIVE_POS_THRESHOLD)
+      : 1;
+  let normEquity = 1;
+  let normPeak = 1;
+  let normalizedMaxDrawdown = 0;
+  for (let k = 0; k < evalBars; k += 1) {
+    normEquity = Math.max(0, normEquity * (1 + returns[k]! * normScale));
+    if (normEquity > normPeak) {
+      normPeak = normEquity;
+    }
+    const normDd = normPeak > 0 ? 1 - normEquity / normPeak : 0;
+    if (normDd > normalizedMaxDrawdown) {
+      normalizedMaxDrawdown = normDd;
+    }
   }
 
   let realizedVol = 0;
@@ -207,6 +244,9 @@ export function evaluateStrategy(params: EvaluateStrategyParams): SimulationResu
     feeDragPct: sanitizeNumber(feeEquityDelta * 100),
     fundingPnlPct: sanitizeNumber(fundingEquityDelta * 100),
     maxDrawdown: sanitizeNumber(maxDrawdown),
+    meanAbsPosition,
+    rebalanceBars,
+    normalizedMaxDrawdown: sanitizeNumber(normalizedMaxDrawdown),
     realizedVol,
     stopLossTriggers,
     lastSignal,
