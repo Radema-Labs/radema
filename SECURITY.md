@@ -28,6 +28,8 @@ We target an initial acknowledgment within **48 hours** and coordinated disclosu
 ## Verified Mainnet Deployment (Elysium L2 · Chain ID 99901)
 
 - **`RademaVault v2` (Source Verified & Immutable):** [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) (Block `18711827` · `18,672` bytes · Tx [`0x6d23...77a5`](https://elysium.kinetiq.xyz/explorer/tx/0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5))
+- **`$RDMA` Token (Elysium Mainnet · Montra):** [`0x8df2ca4614E00F598833ea486cC9040d4ffcc774`](https://elysium.kinetiq.xyz/explorer/address/0x8df2ca4614E00F598833ea486cC9040d4ffcc774) (Block `19552147` · Tx [`0xc169...d7c8`](https://elysium.kinetiq.xyz/explorer/tx/0xc1690b50b86c4494b19ebfc74ef7edffa553d0c809e954c33de2a9757dabd7c8))
+- **Montra `FeeSplitter` (`70/30` Immutable):** [`0x68afb881c76cd0b1df8623b99faa140f6f13e238`](https://elysium.kinetiq.xyz/explorer/address/0x68afb881c76cd0b1df8623b99faa140f6f13e238) (`7000 bps` Vault / `3000 bps` Treasury · Native `HYPE`)
 - **3-Wallet OPSEC Separation:** Owner (`0x3C39...9a3E`) ≠ Hot Keeper (`0x67ab...33C8`) ≠ Team Treasury (`0xedC8...b8df`).
 
 ## Core On-Chain Safety Guarantees (`RademaVault.sol`)

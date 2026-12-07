@@ -91,7 +91,7 @@ Anyone can describe a trading thesis in plain English, compile it into bounded *
 
 ## Tokenomics & Walk-Away Vault v2 Economics
 
-`$RDMA` launches on **Montra** (`2%` fee tier: `0.40%` Montra protocol fee + `1.60%` creator side in native `HYPE`), split immutably via Montra's ownerless `FeeSplitter`:
+`$RDMA` (`0x8df2ca4614E00F598833ea486cC9040d4ffcc774`) is live on **Montra** (`3%` fee tier: `0.40%` Montra protocol fee + `2.60%` creator side in native `HYPE`), split immutably via Montra's ownerless `FeeSplitter` (`0x68afb881c76cd0b1df8623b99faa140f6f13e238`):
 
 | Fee Recipient | Share | Role |
 | :--- | :---: | :--- |
@@ -201,7 +201,8 @@ curl -sS -X POST https://rpc.elysium.kinetiq.xyz -H "Content-Type: application/j
 | **Owner (`Ownable2Step`)** | [`0x3C3945BAF4303C54357195c4574A2826678A9a3E`](https://elysium.kinetiq.xyz/explorer/address/0x3C3945BAF4303C54357195c4574A2826678A9a3E) | Zero custody — restricted strictly to 24h timelocked keeper rotation & non-custodial 1h optimistic veto |
 | **Settlement Hot Keeper** | [`0x67abd45ef128Aff9760FeE912737502f3c3b33C8`](https://elysium.kinetiq.xyz/explorer/address/0x67abd45ef128Aff9760FeE912737502f3c3b33C8) | Isolated `finalizeEpoch`-only relay (`<=15%` EWMR on-chain cap + 1h claim delay) |
 | **Team & Compute Treasury** | [`0xedC8eA717C854C7DeCCBA4CFBA80EBc9dc64b8df`](https://elysium.kinetiq.xyz/explorer/address/0xedC8eA717C854C7DeCCBA4CFBA80EBc9dc64b8df) | Transparent `30%` Montra creator-fee recipient (`70%` routes permanently to `RademaVault v2`) |
-| **`$RDMA` Token & Montra `FeeSplitter`** | *Activating on Montra launch* | Will be linked & permanently locked via `configureMontra()` + `lockConfig()` immediately upon Montra launch |
+| **`$RDMA` Token (ERC-20)** | [`0x8df2ca4614E00F598833ea486cC9040d4ffcc774`](https://elysium.kinetiq.xyz/explorer/address/0x8df2ca4614E00F598833ea486cC9040d4ffcc774) | **Live on Montra ✓** · `1B` fixed supply · Native `HYPE` pair · [Trade on Montra](https://montramarkets.xyz/token/0x8df2ca4614E00F598833ea486cC9040d4ffcc774) · Launch Tx [`0xc169...d7c8`](https://elysium.kinetiq.xyz/explorer/tx/0xc1690b50b86c4494b19ebfc74ef7edffa553d0c809e954c33de2a9757dabd7c8) |
+| **Montra `FeeSplitter` (`70/30`)** | [`0x68afb881c76cd0b1df8623b99faa140f6f13e238`](https://elysium.kinetiq.xyz/explorer/address/0x68afb881c76cd0b1df8623b99faa140f6f13e238) | **Immutable Split ✓** · `7000 bps` (`70%`) → `RademaVault v2` · `3000 bps` (`30%`) → Team & Compute Treasury · Native `HYPE` quote |
 
 ---
 
