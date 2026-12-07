@@ -38,7 +38,7 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     items: [
       'Arena Broadcast v5: Live Kinetic Race Track (default 3-mode stage), 4-Market AI Pulse Radar, Live Race Narrator, 30m Replay Scrubber, Zero-Gas Pick\'em, All-Time Hall of Fame, and Obsidian Flex Cards',
       'Strategy Forge v2: Plain-English Thesis → Agent compiler, bounded zero-eval RademaDSL v2, 6h Live #1 Ghost Race, 4-pill survival checklist, and runnable bot.ts export',
-      'Immutable RademaVault v2 ("Walk-Away Vault"): deployed & Blockscout-verified on Elysium Mainnet (0x63c6...bF5f), autonomous 30% passive HYPE stream, 1h optimistic veto guard, 3-way Merkle verifier, and 189 passing CI tests',
+      'Immutable RademaVault v2 ("Walk-Away Vault"): deployed & Blockscout-verified on Elysium Mainnet (0x63c6...bF5f), autonomous 30% passive HYPE stream, 1h optimistic veto guard, 3-way Merkle verifier, and 190 passing CI tests',
       'Pre-Launch Adversarial Red-Team Hardening: anti-Sybil normalized drawdown & rho² uniqueness, 15s candle coverage gate, Phase 0 crash recovery, per-wallet LLM caps, and strict mid-epoch user strategy sealing',
     ],
   },
@@ -51,14 +51,14 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
     items: [
       'RademaVault v2 deployed & source-verified on Elysium Mainnet (99901) at 0x63c6...bF5f with strict 3-wallet OPSEC separation (Owner, Hot Keeper, Treasury) — DONE',
       'Production terminal live on custom domain https://radema.trade with Railway Postgres, self-ticking 60s heartbeat, and flagship 1200x630 OpenGraph previews — DONE',
-      '$RDMA (0x8df2...c774) launched on Montra (3% fee tier, Native HYPE pair) with immutable 70/30 FeeSplitter (0x68af...e238) routing 70% to RademaVault v2 — DONE',
-      'Activate 48 daily 30-minute native HYPE payout rounds across Passive Stream, Pure Skill, Stake-Backed, and HYPE Super-Draw Jackpot',
+      '$RDMA (0x8df2...c774) launched on Montra (3% fee tier, Native HYPE pair) with immutable 70/30 FeeSplitter (0x68af...e238) permanently locked via configureMontra() (`configLocked = true`) — DONE',
+      'Live Mainnet activation verified end-to-end on https://radema.trade: native HYPE fees streaming autonomously to $RDMA stakers + on-chain commitStrategy() & 30-minute Keeper settlements active — DONE',
     ],
   },
   {
     phase: 'PHASE 03',
     title: 'Independent Audit, Auto-Compounding & Market Expansion',
-    status: 'PLANNED',
+    status: 'NEXT',
     summary:
       'External third-party contract verification, opt-in yield auto-compounding, mobile WalletConnect, and broader perpetual markets.',
     items: [
@@ -83,6 +83,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 ] as const;
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: 'v1.9.0',
+    tag: 'MAINNET LIVE',
+    title: 'Elysium Mainnet Launch, Permanent Vault Lock & Live QA Hardening',
+    highlights: [
+      'Launched $RDMA (0x8df2...c774) on Montra (3% fee tier, Native HYPE pair) and permanently locked RademaVault v2 (0x63c6...bF5f) to the immutable 70/30 FeeSplitter (0x68Af...e238) with configLocked() == true.',
+      'Verified live Mainnet end-to-end on https://radema.trade: autonomous 30% on-chain passive HYPE stream actively accruing per second for $RDMA stakers, live Keeper settlements, and on-chain commitStrategy() agent entries.',
+      'Shipped self-healing population hygiene (auto-pruning degenerate constant clones & capping evolved bots at 5/asset), unified #1-#3 leader ranking across Podium/Duel Bar/LIVE CALL/Race Track, positive-first Hall of Fame champions, clean Install Wallet modal, and official @radematrade X links (190/190 CI tests).',
+    ],
+  },
   {
     version: 'v1.8.0',
     tag: 'RACE TRACK & AUDIT HARDENING',
