@@ -1120,6 +1120,8 @@ describe('all 6 Genesis genomes performance & validity', () => {
         res.netReturnPct,
         9,
       );
+      // ntz() Fee Shield still rebalances dynamically on real swings (>= 2 rebalances)
+      expect(res.rebalanceBars).toBeGreaterThanOrEqual(2);
     }
   });
 });

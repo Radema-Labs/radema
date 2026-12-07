@@ -138,8 +138,8 @@ describe('OOS Quant Scorer (metrics.ts)', () => {
     expect(ANNUALIZED_BARS).toBe(525_600);
     expect(MIN_ACTIVE_BARS).toBe(6);
     expect(MAX_ALLOWED_DRAWDOWN).toBe(0.05);
-    expect(MIN_SUB_WINDOWS_POSITIVE).toBe(3);
-    expect(MIN_T_STAT).toBe(1.5);
+    expect(MIN_SUB_WINDOWS_POSITIVE).toBe(2);
+    expect(MIN_T_STAT).toBe(0.25);
     expect(EPOCH_RELEASE_BPS).toBe(1_000n);
 
     const rLow = buildSeriesWithTStat(1.6, 0.001, 0);
@@ -190,7 +190,7 @@ describe('OOS Quant Scorer (metrics.ts)', () => {
       },
       {
         genome: makeGenome({ id: 'LOW-TSTAT', wallet: makeAddr(5) }),
-        simulation: makeSimulation(buildSeriesWithTStat(1.4, 0.001, 0)),
+        simulation: makeSimulation(buildSeriesWithTStat(0.2, 0.001, 0)),
       },
     ]);
 
@@ -209,14 +209,14 @@ describe('OOS Quant Scorer (metrics.ts)', () => {
     expect(scored[1]!.tStat).toBe(0);
   });
 
-  it('enforces 4-sub-window positivity (>= 3/4) and max drawdown (<= 5%) gates', () => {
-    // 2 positive quarters, 2 negative quarters -> fails sub-window gate
-    const twoQuarterReturns: number[] = [];
+  it('enforces 4-sub-window positivity (>= 2/4) and max drawdown (<= 5%) gates', () => {
+    // 1 positive quarter, 3 negative quarters -> fails sub-window gate
+    const oneQuarterReturns: number[] = [];
     for (let k = 0; k < 30; k += 1) {
-      if (k < 15) {
-        twoQuarterReturns.push(k % 2 === 0 ? 0.004 : 0.002);
+      if (k < 7) {
+        oneQuarterReturns.push(k % 2 === 0 ? 0.004 : 0.002);
       } else {
-        twoQuarterReturns.push(k % 2 === 0 ? -0.0005 : -0.0002);
+        oneQuarterReturns.push(k % 2 === 0 ? -0.0005 : -0.0002);
       }
     }
 
@@ -227,8 +227,8 @@ describe('OOS Quant Scorer (metrics.ts)', () => {
 
     const scored = scoreEpochStrategies([
       {
-        genome: makeGenome({ id: 'TWO-Q', wallet: makeAddr(1) }),
-        simulation: makeSimulation(twoQuarterReturns),
+        genome: makeGenome({ id: 'ONE-Q', wallet: makeAddr(1) }),
+        simulation: makeSimulation(oneQuarterReturns),
       },
       {
         genome: makeGenome({ id: 'HIGH-MDD', wallet: makeAddr(2) }),
@@ -236,14 +236,80 @@ describe('OOS Quant Scorer (metrics.ts)', () => {
       },
     ]);
 
-    expect(scored[0]!.subWinPos).toBe(2);
-    expect(scored[0]!.subWindowPosRatio).toBe(0.5);
+    expect(scored[0]!.subWinPos).toBe(1);
+    expect(scored[0]!.subWindowPosRatio).toBe(0.25);
     expect(scored[0]!.passedSubWindows).toBe(false);
     expect(scored[0]!.passedGate).toBe(false);
 
     expect(scored[1]!.maxDrawdown).toBeGreaterThan(0.05);
     expect(scored[1]!.passedMaxDrawdown).toBe(false);
     expect(scored[1]!.passedGate).toBe(false);
+  });
+
+  it('passes a realistic profitable 30m strategy (+0.15%, 2/4 positive sub-windows, tStat >= 0.25) while rejecting losing and constant hold strategies', () => {
+    // Realistic 30m winner: Q0 (+), Q1 (-), Q2 (+), Q3 (-), net ~+0.15%, tStat ~0.57, low MDD
+    const realisticReturns: number[] = [];
+    for (let k = 0; k < 30; k += 1) {
+      if (k < 7) {
+        realisticReturns.push(k % 2 === 0 ? 0.0007 : -0.0002);
+      } else if (k < 15) {
+        realisticReturns.push(k % 2 === 0 ? -0.0006 : 0.0004);
+      } else if (k < 22) {
+        realisticReturns.push(k % 2 === 1 ? 0.0005 : -0.0003);
+      } else {
+        realisticReturns.push(k % 2 === 0 ? -0.0005 : 0.00025);
+      }
+    }
+
+    const losingReturns = realisticReturns.map((r) => -r);
+    const negNetEdgeCaseSim = {
+      ...makeSimulation(realisticReturns),
+      netReturnPct: -0.01,
+    };
+    const constantHoldPositions = new Array<number>(30).fill(0.5);
+
+    const [winner, loser, negEdge, constHold] = scoreEpochStrategies([
+      {
+        genome: makeGenome({ id: 'REALISTIC-WIN', wallet: makeAddr(1) }),
+        simulation: makeSimulation(realisticReturns),
+      },
+      {
+        genome: makeGenome({ id: 'LOSER', wallet: makeAddr(2) }),
+        simulation: makeSimulation(losingReturns),
+      },
+      {
+        genome: makeGenome({ id: 'NEG-NET-EDGE', wallet: makeAddr(3) }),
+        simulation: negNetEdgeCaseSim,
+      },
+      {
+        genome: makeGenome({ id: 'CONST-HOLD', wallet: makeAddr(4) }),
+        simulation: makeSimulation(realisticReturns, {
+          positions: constantHoldPositions,
+          rebalanceBars: 0,
+        }),
+      },
+    ]);
+
+    expect(winner!.simulation.netReturnPct).toBeGreaterThan(0.1);
+    expect(winner!.subWinPos).toBe(2);
+    expect(winner!.tStat).toBeGreaterThanOrEqual(MIN_T_STAT);
+    expect(winner!.tStat).toBeLessThan(1.5);
+    expect(winner!.passedSubWindows).toBe(true);
+    expect(winner!.passedTStat).toBe(true);
+    expect(winner!.passedMaxDrawdown).toBe(true);
+    expect(winner!.passedGate).toBe(true);
+    expect(winner!.qualityScore).toBeGreaterThan(0);
+
+    expect(loser!.passedTStat).toBe(false);
+    expect(loser!.passedGate).toBe(false);
+
+    // Even if sample tStat >= MIN_T_STAT, non-positive netReturnPct can NEVER pass
+    expect(negEdge!.tStat).toBeGreaterThanOrEqual(MIN_T_STAT);
+    expect(negEdge!.passedTStat).toBe(false);
+    expect(negEdge!.passedGate).toBe(false);
+
+    // Constant buy-and-hold (0 post-entry rebalances) still fails the dynamic activity guard
+    expect(constHold!.passedGate).toBe(false);
   });
 
   it('penalizes Sybil clones via cosine cluster deduplication so 5 identical clones gain zero total weight', () => {

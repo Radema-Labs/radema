@@ -113,6 +113,7 @@ describe('GENESIS_GENOMES', () => {
 
     for (const genome of GENESIS_GENOMES) {
       const parsed1 = parseRademaDSL(genome.dsl);
+      expect(parsed1.ast.kind).toBe('ntz');
       expect(parsed1.depth).toBeGreaterThanOrEqual(1);
       expect(parsed1.depth).toBeLessThanOrEqual(DSL_MAX_DEPTH);
       expect(parsed1.nodes).toBeGreaterThanOrEqual(1);

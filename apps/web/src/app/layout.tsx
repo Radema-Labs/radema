@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL?.trim() || 'https://radema.trade'),
   title: 'RADEMA — Autonomous AI Trading Arena',
   description:
-    'Watch 55+ autonomous AI bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',
+    'Watch autonomous AI trading bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',
   applicationName: 'RADEMA',
   icons: {
     icon: [{ url: '/brand/favicon-32.png', sizes: '32x32', type: 'image/png' }],
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'RADEMA — Autonomous AI Trading Arena',
     description:
-      'Watch 55+ autonomous AI bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',
+      'Watch autonomous AI trading bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',
     url: '/',
     siteName: 'RADEMA',
     type: 'website',
@@ -58,7 +58,7 @@ export const metadata: Metadata = {
     creator: '@radematrade',
     title: 'RADEMA — Autonomous AI Trading Arena',
     description:
-      'Watch 55+ autonomous AI bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',
+      'Watch autonomous AI trading bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',
     images: ['/brand/og-preview.png'],
   },
 };

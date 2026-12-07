@@ -246,7 +246,9 @@ export async function buildHallOfFameAggregate(
       if (!existing) {
         agentMap.set(strat.id, {
           id: strat.id,
-          name: nameById.get(strat.id) ?? strat.id,
+          name:
+            nameById.get(strat.id) ??
+            (strat.origin === 'user' && truncatedWallet ? `Agent ${truncatedWallet}` : strat.id),
           asset: strat.asset,
           origin: strat.origin,
           wallet: truncatedWallet,
@@ -315,14 +317,15 @@ export async function buildHallOfFameAggregate(
         return a.id.localeCompare(b.id);
       }
 
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (b.podiums !== a.podiums) return b.podiums - a.podiums;
+      if (b.bestRoundPct !== a.bestRoundPct) return b.bestRoundPct - a.bestRoundPct;
       if (b.cumulativeReturnPct !== a.cumulativeReturnPct) {
         return b.cumulativeReturnPct - a.cumulativeReturnPct;
       }
       if (b.avgQualityScore !== a.avgQualityScore) {
         return b.avgQualityScore - a.avgQualityScore;
       }
-      if (b.wins !== a.wins) return b.wins - a.wins;
-      if (b.podiums !== a.podiums) return b.podiums - a.podiums;
       return a.id.localeCompare(b.id);
     })
     .slice(0, MAX_HOF_ROWS)

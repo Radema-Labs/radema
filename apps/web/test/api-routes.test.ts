@@ -3076,6 +3076,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       // ahead of GEN-003 (+3.02%) and negative-return GEN-002 (-0.25%)
       const second = body.topAgents[1];
       expect(second.id).toBe('USR-E2-CHAMP');
+      expect(second.name).toBe('Agent 0x1234…abcd');
       expect(second.origin).toBe('user');
       expect(second.wallet).toBe('0x1234…abcd');
       expect(second.canonicalDSL).toBe('tanh(0.9 * zscore(12))');
@@ -3093,6 +3094,61 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(fourth.rounds).toBe(2);
       // (1.05 * 0.95 - 1) * 100 = -0.25%
       expect(fourth.cumulativeReturnPct).toBeCloseTo(-0.25, 6);
+    });
+
+    it('ranks multi-win champions ahead of 0-win negative agents in cold-start rounds and formats fallback user names cleanly', async () => {
+      const userWallet = '0xabcdef1234567890abcdef1234567890abcdef99' as const;
+
+      // 3 cold-start rounds where GEN-001 wins twice (cumulative -0.80%, best +0.30%),
+      // while a 1-round user bot with 0 wins finishes slightly less negative (-0.05%)
+      await repo.saveEpochProof(
+        makeHofProof(20, 'FINALIZED', [
+          { id: 'GEN-001', origin: 'genesis', asset: 'HYPE', qualityScore: 0, netReturnPct: 0.3 },
+          { id: 'GEN-002', origin: 'genesis', asset: 'HYPE', qualityScore: 0, netReturnPct: -0.2 },
+        ]),
+      );
+      await repo.saveEpochProof(
+        makeHofProof(21, 'FINALIZED', [
+          { id: 'GEN-001', origin: 'genesis', asset: 'HYPE', qualityScore: 0, netReturnPct: -0.1 },
+          { id: 'GEN-002', origin: 'genesis', asset: 'HYPE', qualityScore: 0, netReturnPct: -0.3 },
+        ]),
+      );
+      await repo.saveEpochProof(
+        makeHofProof(22, 'FINALIZED', [
+          { id: 'GEN-002', origin: 'genesis', asset: 'HYPE', qualityScore: 0, netReturnPct: -0.02 },
+          {
+            id: 'USR-E22-C8AFB3E74EC587E37C2E15C77438C3942226BD95',
+            origin: 'user',
+            asset: 'BTC',
+            wallet: userWallet,
+            qualityScore: 0,
+            netReturnPct: -0.05,
+            dsl: 'ntz(tanh(ret(12)), 0.14)',
+          },
+          { id: 'GEN-001', origin: 'genesis', asset: 'HYPE', qualityScore: 0, netReturnPct: -1.0 },
+        ]),
+      );
+
+      resetHallOfFameCacheForTesting(repo);
+      const res = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', { method: 'GET' }),
+      );
+      expect(res.status).toBe(200);
+      const rawText = await res.text();
+      expect(rawText).not.toContain(userWallet);
+
+      const body = JSON.parse(rawText);
+      // All 3 agents have negative cumulative return:
+      // GEN-001 (2 wins, 3 podiums, cum ~-0.80%) MUST rank #1 ahead of GEN-002 (1 win) and 0-win user (-0.05%)
+      expect(body.topAgents.map((a: { id: string }) => a.id)).toEqual([
+        'GEN-001',
+        'GEN-002',
+        'USR-E22-C8AFB3E74EC587E37C2E15C77438C3942226BD95',
+      ]);
+      expect(body.topAgents[0].wins).toBe(2);
+      expect(body.topAgents[1].wins).toBe(1);
+      expect(body.topAgents[2].wins).toBe(0);
+      expect(body.topAgents[2].name).toBe('Agent 0xabcd…ef99');
     });
 
     it('ranks topPredictors accurately, sets isYou only for the caller, and never leaks raw spectatorId', async () => {

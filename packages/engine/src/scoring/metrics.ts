@@ -7,8 +7,8 @@ export const MIN_TOTAL_TURNOVER = 0.1;
 export const MIN_MEAN_ABS_POSITION = 0.15;
 export const MIN_REBALANCE_BARS = 2;
 export const MAX_ALLOWED_DRAWDOWN = 0.05;
-export const MIN_SUB_WINDOWS_POSITIVE = 3;
-export const MIN_T_STAT = 1.5;
+export const MIN_SUB_WINDOWS_POSITIVE = 2;
+export const MIN_T_STAT = 0.25;
 
 const STD_EPS = 1e-9;
 const PEER_STD_FLOOR = 1e-6;
@@ -204,9 +204,11 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
       simulation,
       returns,
     );
+    const hasPositiveNetReturn =
+      Number.isFinite(simulation.netReturnPct) && simulation.netReturnPct > 0;
     const passedMaxDrawdown = Math.max(maxDrawdown, normalizedMaxDrawdown) <= MAX_ALLOWED_DRAWDOWN;
     const passedSubWindows = subWinPos >= MIN_SUB_WINDOWS_POSITIVE;
-    const passedTStat = T >= 4 && std >= STD_EPS && tStat >= MIN_T_STAT;
+    const passedTStat = T >= 4 && std >= STD_EPS && tStat >= MIN_T_STAT && hasPositiveNetReturn;
     const passedGate =
       T >= 4 &&
       simulation.activeBars >= MIN_ACTIVE_BARS &&
@@ -214,6 +216,7 @@ export function scoreEpochStrategies(inputs: readonly EpochScoringInput[]): Scor
       meanAbsPosition >= MIN_MEAN_ABS_POSITION &&
       rebalanceBars >= MIN_REBALANCE_BARS &&
       std >= STD_EPS &&
+      hasPositiveNetReturn &&
       passedMaxDrawdown &&
       passedSubWindows &&
       passedTStat;

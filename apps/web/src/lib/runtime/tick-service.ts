@@ -2351,7 +2351,15 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     state = createInitialArenaState(nowMs, bootWindow);
   }
 
-  // Ensure all 6 Genesis genomes are always present in the pool.
+  // Ensure all 6 Genesis genomes are always present and synced with latest canonical Fee-Shield DSLs.
+  const genesisById = new Map(GENESIS_GENOMES.map((g) => [g.id, g]));
+  state.genomes = state.genomes.map((g) => {
+    const canonical = genesisById.get(g.id);
+    if (canonical && g.origin === 'genesis' && g.dsl !== canonical.dsl) {
+      return { ...g, dsl: canonical.dsl };
+    }
+    return g;
+  });
   const existingIds = new Set(state.genomes.map((g) => g.id));
   for (const genesis of GENESIS_GENOMES) {
     if (!existingIds.has(genesis.id)) {
