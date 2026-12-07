@@ -94,8 +94,80 @@ async function fetchGlobalVaultSnapshot(
   const chain = getActiveChain();
   const client = createElysiumPublicClient();
 
+  const readCoreViaFallback = async () =>
+    Promise.all([
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'availableReserve' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'maxEpochPayout' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'totalStaked' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'totalUnclaimedAllocated' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'currentEpochId' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'lastFinalizedEpoch' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'configLocked' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'rdmaToken' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'montraSplitter' }),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'passivePoolReserved' }).catch(() => 0n),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'accountedArenaReserve' }).catch(() => 0n),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'pendingPassiveNoStakers' }).catch(() => 0n),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'rewardRateScaled' }).catch(() => 0n),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'streamPeriodFinish' }).catch(() => 0n),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'STREAM_DURATION' }).catch(() => 0n),
+      client.readContract({ address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'OPTIMISTIC_CLAIM_DELAY' }).catch(() => 0n),
+    ] as const);
+
+  // Batch all 16 view reads into a single Multicall3 request to stay well under public RPC rate limits.
+  const [vaultBalanceWei, vaultViews] = await Promise.all([
+    client.getBalance({ address: vaultAddress }),
+    (async () => {
+      try {
+        const mc = await client.multicall({
+          allowFailure: true,
+          contracts: [
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'availableReserve' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'maxEpochPayout' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'totalStaked' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'totalUnclaimedAllocated' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'currentEpochId' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'lastFinalizedEpoch' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'configLocked' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'rdmaToken' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'montraSplitter' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'passivePoolReserved' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'accountedArenaReserve' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'pendingPassiveNoStakers' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'rewardRateScaled' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'streamPeriodFinish' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'STREAM_DURATION' },
+            { address: vaultAddress, abi: RADEMA_VAULT_ABI, functionName: 'OPTIMISTIC_CLAIM_DELAY' },
+          ] as const,
+        });
+        if (mc.slice(0, 9).every((r) => r.status === 'success')) {
+          return [
+            mc[0].result as bigint,
+            mc[1].result as bigint,
+            mc[2].result as bigint,
+            mc[3].result as bigint,
+            mc[4].result as bigint,
+            mc[5].result as bigint,
+            mc[6].result as boolean,
+            mc[7].result as Address,
+            mc[8].result as Address,
+            mc[9].status === 'success' ? (mc[9].result as bigint) : 0n,
+            mc[10].status === 'success' ? (mc[10].result as bigint) : 0n,
+            mc[11].status === 'success' ? (mc[11].result as bigint) : 0n,
+            mc[12].status === 'success' ? (mc[12].result as bigint) : 0n,
+            mc[13].status === 'success' ? (mc[13].result as bigint) : 0n,
+            mc[14].status === 'success' ? (mc[14].result as bigint) : 0n,
+            mc[15].status === 'success' ? (mc[15].result as bigint) : 0n,
+          ] as const;
+        }
+      } catch {
+        // Fall back to direct readContract calls when RPC or test mock lacks Multicall3.
+      }
+      return readCoreViaFallback();
+    })(),
+  ]);
+
   const [
-    vaultBalanceWei,
     availableReserveWei,
     maxEpochPayoutWei,
     totalStakedWei,
@@ -112,103 +184,7 @@ async function fetchGlobalVaultSnapshot(
     streamPeriodFinishSec,
     streamDurationSec,
     optimisticClaimDelaySec,
-  ] = await Promise.all([
-    client.getBalance({ address: vaultAddress }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'availableReserve',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'maxEpochPayout',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'totalStaked',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'totalUnclaimedAllocated',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'currentEpochId',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'lastFinalizedEpoch',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'configLocked',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'rdmaToken',
-    }),
-    client.readContract({
-      address: vaultAddress,
-      abi: RADEMA_VAULT_ABI,
-      functionName: 'montraSplitter',
-    }),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'passivePoolReserved',
-      })
-      .catch(() => 0n),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'accountedArenaReserve',
-      })
-      .catch(() => 0n),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'pendingPassiveNoStakers',
-      })
-      .catch(() => 0n),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'rewardRateScaled',
-      })
-      .catch(() => 0n),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'streamPeriodFinish',
-      })
-      .catch(() => 0n),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'STREAM_DURATION',
-      })
-      .catch(() => 0n),
-    client
-      .readContract({
-        address: vaultAddress,
-        abi: RADEMA_VAULT_ABI,
-        functionName: 'OPTIMISTIC_CLAIM_DELAY',
-      })
-      .catch(() => 0n),
-  ]);
+  ] = vaultViews;
 
   const currentEpochId = Number(currentEpochIdBig);
   const [epochStartSec, epochEndSec] =
