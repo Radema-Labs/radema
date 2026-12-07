@@ -15,11 +15,13 @@ import {
   ArrowUpRight,
   ChevronDown,
   Compass,
+  ExternalLink,
   HelpCircle,
   LogOut,
   RefreshCw,
   ShieldAlert,
   Wallet,
+  X,
 } from 'lucide-react';
 import type { AssetSymbol } from '@radema/engine';
 import type { MarketSnapshotSummary } from '@/lib/repo/types';
@@ -61,6 +63,41 @@ const TOP_NAV_ITEMS: ReadonlyArray<{
   { id: 'proofs', label: 'Proofs', shortcut: '4' },
 ];
 
+function isNoWalletProviderError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const name = err instanceof Error ? err.name : '';
+  return (
+    /ProviderNotFoundError/i.test(name) ||
+    /provider not found|no injected|connector not found|window\.ethereum/i.test(msg)
+  );
+}
+
+function sanitizeWagmiError(
+  err: unknown,
+  fallback = 'Wallet request was cancelled or could not be completed.',
+): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const cleaned = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !/^Version:\s*/i.test(line) &&
+        !/^Docs:\s*/i.test(line) &&
+        !/^URL:\s*/i.test(line) &&
+        !/^Request Arguments:/i.test(line),
+    )
+    .join(' ')
+    .replace(/\bVersion:\s*@?[\w/-]+@[\w.-]+/gi, '')
+    .trim();
+  if (!cleaned) return fallback;
+  if (/user rejected|user denied|rejected the request/i.test(cleaned)) {
+    return 'You cancelled the wallet request.';
+  }
+  return cleaned.slice(0, 140);
+}
+
 export function TelemetryRibbon({
   activeTab,
   onSelectTab,
@@ -78,6 +115,7 @@ export function TelemetryRibbon({
 }: TelemetryRibbonProps) {
   const [mounted, setMounted] = useState(false);
   const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+  const [noWalletModalOpen, setNoWalletModalOpen] = useState(false);
   const walletMenuRef = useRef<HTMLDivElement | null>(null);
 
   const activeChain = useMemo(() => getActiveChain(), []);
@@ -110,6 +148,15 @@ export function TelemetryRibbon({
     };
   }, [walletMenuOpen]);
 
+  useEffect(() => {
+    if (!noWalletModalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNoWalletModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [noWalletModalOpen]);
+
   const availableConnectors = useMemo(() => {
     const eip6963 = connectors.filter((c) => c.id !== 'injected');
     return eip6963.length > 0 ? eip6963 : connectors;
@@ -131,10 +178,14 @@ export function TelemetryRibbon({
       { connector, chainId: activeChain.id },
       {
         onError: (err) => {
+          if (isNoWalletProviderError(err)) {
+            setNoWalletModalOpen(true);
+            return;
+          }
           pushToast({
             status: 'error',
             title: 'Wallet Connection Declined',
-            description: err.message.slice(0, 140),
+            description: sanitizeWagmiError(err),
           });
         },
       },
@@ -143,12 +194,14 @@ export function TelemetryRibbon({
 
   const handleConnect = () => {
     const firstConnector = availableConnectors[0];
-    if (!firstConnector) {
-      pushToast({
-        status: 'error',
-        title: 'No EVM Wallet Detected',
-        description: 'Install Rabby, MetaMask, or another injected wallet to connect on Elysium.',
-      });
+    const hasInjectedProvider =
+      typeof window !== 'undefined' &&
+      Boolean((window as Window & { ethereum?: unknown }).ethereum);
+    if (
+      !firstConnector ||
+      (availableConnectors.length === 1 && firstConnector.id === 'injected' && !hasInjectedProvider)
+    ) {
+      setNoWalletModalOpen(true);
       return;
     }
     if (availableConnectors.length > 1) {
@@ -166,7 +219,7 @@ export function TelemetryRibbon({
           pushToast({
             status: 'error',
             title: `Switch to ${activeChain.name} Failed`,
-            description: err.message.slice(0, 140),
+            description: sanitizeWagmiError(err),
           });
         },
       },
@@ -188,6 +241,7 @@ export function TelemetryRibbon({
         : 'text-[#FF4D6D]';
 
   return (
+    <>
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050608]/84 backdrop-blur-xl">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-3 gap-y-2.5 px-4 py-3 sm:px-6 lg:px-8 xl:gap-x-4">
         {/* Left: Official RADEMA Emblem + Wordmark + Subtle Live Status */}
@@ -317,6 +371,8 @@ export function TelemetryRibbon({
           <button
             type="button"
             onClick={onOpenRoadmap}
+            aria-label="Roadmap and Changelog"
+            title="Roadmap and Changelog"
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
           >
             <Compass className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
@@ -326,6 +382,8 @@ export function TelemetryRibbon({
           <button
             type="button"
             onClick={onOpenHowItWorks}
+            aria-label="How It Works"
+            title="How It Works"
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5 font-sans text-xs font-medium text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
           >
             <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
@@ -419,5 +477,80 @@ export function TelemetryRibbon({
         </div>
       </div>
     </header>
+
+    {noWalletModalOpen && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Connect or install an EVM wallet"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+        onClick={() => setNoWalletModalOpen(false)}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="radema-glass w-full max-w-md rounded-2xl border border-[#F5A623]/30 bg-[#0B0D12]/95 p-6 shadow-[0_24px_80px_rgba(0,0,0,0.92)]"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/15 text-[#FFD166]">
+                <Wallet className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
+                  Install a Browser Wallet
+                </h2>
+                <p className="font-mono text-[10px] tracking-[0.12em] text-[#8F98AD] uppercase">
+                  Elysium · EVM Compatible
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNoWalletModalOpen(false)}
+              aria-label="Close wallet dialog"
+              className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-[#8F98AD] transition-colors hover:border-white/20 hover:text-[#F5F2EB]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <p className="mt-4 text-xs leading-relaxed text-[#C5CCD9]">
+            No browser wallet detected — install Rabby or MetaMask to stake $RDMA or build agents (no wallet needed to watch the live arena).
+          </p>
+
+          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <a
+              href="https://rabby.io"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5A623]/45 bg-[#F5A623]/15 px-4 py-2.5 font-display text-xs font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/75 hover:bg-[#F5A623]/22"
+            >
+              Install Rabby
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            </a>
+            <a
+              href="https://metamask.io"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-2.5 font-display text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-[#F5A623]/45 hover:bg-white/[0.08]"
+            >
+              Install MetaMask
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            </a>
+          </div>
+
+          <div className="mt-4 flex justify-end border-t border-white/[0.06] pt-3.5">
+            <button
+              type="button"
+              onClick={() => setNoWalletModalOpen(false)}
+              className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 font-display text-xs font-medium text-[#C5CCD9] transition-colors hover:border-white/20 hover:text-[#F5F2EB]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
