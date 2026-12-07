@@ -34,7 +34,7 @@ export const REDACTED_USER_DSL = '[COMMITTED — REVEALED POST-EPOCH]' as const;
 export type TerminalTab = 'arena' | 'forge' | 'vault' | 'proofs';
 export type ArenaRosterTab = 'cards' | 'users' | 'queue' | 'hof' | 'table' | 'tree' | 'grid';
 export type ArenaUnitMode = 'usd' | 'pct';
-export type ArenaStageMode = 'equity' | 'candles';
+export type ArenaStageMode = 'track' | 'equity' | 'candles';
 
 export interface CloneTemplate {
   sourceName: string;

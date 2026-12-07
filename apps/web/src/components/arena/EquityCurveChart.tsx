@@ -7,6 +7,7 @@ import {
   CandlestickChart,
   ChevronDown,
   ChevronUp,
+  Flag,
   Layers,
   LineChart,
   Pause,
@@ -48,6 +49,7 @@ import {
   getAgentShortName,
 } from './AgentSigil';
 import { LiveCandleExecutionChart } from './LiveCandleExecutionChart';
+import { ArenaRaceTrack } from './ArenaRaceTrack';
 
 export interface EquityCurveChartProps {
   strategies: readonly PublicScoredStrategy[];
@@ -81,6 +83,8 @@ export interface EquityCurveChartProps {
   onReplayBarIdxChange?: (barIdx: number | null) => void;
   soundEnabled?: boolean;
   onToggleSound?: () => void;
+  epochEndMs?: number | null;
+  nowMs?: number;
   isLoading: boolean;
 }
 
@@ -267,12 +271,14 @@ export function EquityCurveChart({
   onReplayBarIdxChange,
   soundEnabled: controlledSoundEnabled,
   onToggleSound,
+  epochEndMs,
+  nowMs,
   isLoading,
 }: EquityCurveChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [showOrderbook, setShowOrderbook] = useState<boolean>(false);
-  const [localStageMode, setLocalStageMode] = useState<ArenaStageMode>('equity');
+  const [localStageMode, setLocalStageMode] = useState<ArenaStageMode>('track');
   const [localReplayBarIdx, setLocalReplayBarIdx] = useState<number | null>(null);
   const [localSoundEnabled, setLocalSoundEnabled] = useState<boolean>(false);
   const [isReplaying, setIsReplaying] = useState<boolean>(false);
@@ -752,7 +758,11 @@ export function EquityCurveChart({
             <div className="flex min-w-0 items-center gap-2">
               <Layers className="h-4 w-4 shrink-0 text-[#F5A623]" />
               <h2 className="truncate font-display text-base font-semibold tracking-tight text-[#F5F2EB]">
-                {stageMode === 'equity' ? 'Live Arena Performance' : 'Live Execution Candles'}
+                {stageMode === 'track'
+                  ? 'Live Kinetic Race Track'
+                  : stageMode === 'equity'
+                    ? 'Live Arena Performance'
+                    : 'Live Execution Candles'}
               </h2>
               <span
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px] leading-none font-medium ${
@@ -768,11 +778,13 @@ export function EquityCurveChart({
                 />
                 {isReplayActive
                   ? `REPLAY M${String(displayReplayMinute).padStart(2, '0')}/${maxReplayBars}`
-                  : stageMode === 'equity'
-                    ? 'LIVE'
-                    : '1M HYPERCORE'}
+                  : stageMode === 'track'
+                    ? 'LIVE TRACK'
+                    : stageMode === 'equity'
+                      ? 'LIVE'
+                      : '1M HYPERCORE'}
               </span>
-              {focusAsset && stageMode === 'equity' && (
+              {focusAsset && stageMode !== 'candles' && (
                 <button
                   type="button"
                   onClick={onClearFocusAsset}
@@ -785,12 +797,26 @@ export function EquityCurveChart({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* 2-Mode Stage Switcher (Equity Race | Live Candles) */}
+              {/* 3-Mode Stage Switcher (Race Track | Equity Race | Live Candles) */}
               <div
                 role="tablist"
                 aria-label="Broadcast stage mode"
                 className="inline-flex shrink-0 items-center rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-display text-[11px]"
               >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={stageMode === 'track'}
+                  onClick={() => setStageMode('track')}
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    stageMode === 'track'
+                      ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.25)]'
+                      : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                  }`}
+                >
+                  <Flag className="h-3.5 w-3.5 shrink-0" />
+                  Race Track
+                </button>
                 <button
                   type="button"
                   role="tab"
@@ -822,7 +848,7 @@ export function EquityCurveChart({
               </div>
 
               {/* $10K | % Segmented Unit Toggle */}
-              {stageMode === 'equity' && (
+              {stageMode !== 'candles' && (
                 <div
                   role="group"
                   aria-label="Chart unit mode"
@@ -869,9 +895,11 @@ export function EquityCurveChart({
           </div>
 
           <p className="text-xs leading-relaxed text-[#8F98AD]">
-            {stageMode === 'equity'
-              ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K paper simulation · $0 risk).'
-              : 'Streaming live Hyperliquid 1m candles + live forming wick overlaid with verified protocol bot fills.'}
+            {stageMode === 'track'
+              ? 'Watch the Top 5 live AI bots race in real time on Hyperliquid mid prices — further right means higher profit toward the 30m Finish Line.'
+              : stageMode === 'equity'
+                ? 'Top 3 live agents + HYPE HOLD benchmark ticking on real Hyperliquid mid prices ($10K paper simulation · $0 risk).'
+                : 'Streaming live Hyperliquid 1m candles + live forming wick overlaid with verified protocol bot fills.'}
           </p>
         </div>
 
@@ -960,8 +988,27 @@ export function EquityCurveChart({
           </div>
         )}
 
-        {/* Stage Content: Live Candles OR Interactive SVG Equity Plot */}
-        {stageMode === 'candles' && mids ? (
+        {/* Stage Content: Kinetic Race Track OR Live Candles OR Interactive SVG Equity Plot */}
+        {stageMode === 'track' ? (
+          <ArenaRaceTrack
+            strategies={strategies}
+            metricsById={metricsById}
+            liveRankedIds={liveRankedIds}
+            liveAnchors={liveAnchors}
+            benchmarkLive={benchmarkLive}
+            unitMode={unitMode}
+            focusAsset={focusAsset}
+            highlightedGenomeId={highlightedGenomeId}
+            selectedGenomeId={selectedGenomeId}
+            onHighlightGenome={onHighlightGenome}
+            onInspectStrategy={onInspectStrategy}
+            replayBarIdx={effectiveReplayIdx}
+            maxReplayBars={Math.max(1, maxReplayBars)}
+            epochEndMs={epochEndMs}
+            nowMs={nowMs}
+            isLoading={isLoading}
+          />
+        ) : stageMode === 'candles' && mids ? (
           <LiveCandleExecutionChart
             activeAsset={activeAsset}
             onSelectAsset={onSelectAsset}

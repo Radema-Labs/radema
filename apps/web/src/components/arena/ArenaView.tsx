@@ -108,7 +108,7 @@ export function ArenaView({
   mounted,
 }: ArenaViewProps) {
   const [unitMode, setUnitMode] = useState<ArenaUnitMode>('usd');
-  const [stageMode, setStageMode] = useState<ArenaStageMode>('equity');
+  const [stageMode, setStageMode] = useState<ArenaStageMode>('track');
   const [pinnedOverlayBotId, setPinnedOverlayBotId] = useState<string | null>(null);
   const [highlightedGenomeId, setHighlightedGenomeId] = useState<string | null>(null);
   const [focusAsset, setFocusAsset] = useState<AssetSymbol | null>(null);
@@ -453,7 +453,7 @@ export function ArenaView({
           </div>
         </div>
 
-        {/* Section 2: Hero 2-Column Main Stage (Duel Strip + 2-Mode Broadcast Stage + 3-Tab Battle Rail) */}
+        {/* Section 2: Hero 2-Column Main Stage (Duel Strip + 3-Mode Broadcast Stage + 3-Tab Battle Rail) */}
         <div ref={stageRef} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
             <EquityCurveChart
@@ -488,6 +488,8 @@ export function ArenaView({
               onReplayBarIdxChange={setReplayBarIdx}
               soundEnabled={soundEnabled}
               onToggleSound={handleToggleSound}
+              epochEndMs={epochEndMs}
+              nowMs={nowMs}
               isLoading={isLoading}
             />
           </div>
