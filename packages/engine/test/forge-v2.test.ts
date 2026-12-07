@@ -181,8 +181,10 @@ describe('Plain-English Thesis -> Agent Compiler (thesis-compiler.ts)', () => {
   });
 
   it('supports optional Tier 2 LLM compilation and falls back cleanly on invalid DSL or HTTP failure', async () => {
-    const validFetch: typeof fetch = async () =>
-      new Response(
+    let seenGeminiBody: Record<string, unknown> = {};
+    const validFetch: typeof fetch = async (_input, init) => {
+      seenGeminiBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
         JSON.stringify({
           candidates: [
             {
@@ -212,16 +214,53 @@ describe('Plain-English Thesis -> Agent Compiler (thesis-compiler.ts)', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
+    };
 
     const llmRes = await compileThesisToStrategy({
       thesis: 'Fade HYPE basis and VWAP with deadband',
       geminiApiKey: 'test-gemini-key',
       fetcher: validFetch,
     });
+    expect(
+      (seenGeminiBody.generationConfig as { maxOutputTokens?: number } | undefined)
+        ?.maxOutputTokens,
+    ).toBe(512);
     expect(llmRes.tier).toBe('llm');
     expect(llmRes.dsl).toBe('ntz(tanh(-0.75 * basis_z(24) - 0.5 * vwap_z(24)), 0.14)');
     expect(llmRes.stopLossBps).toBe(180);
     expect(llmRes.cooldownBars).toBe(5);
+
+    let seenGroqBody: Record<string, unknown> = {};
+    const validGroqFetch: typeof fetch = async (_input, init) => {
+      seenGroqBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  name: 'HYPE Funding Fade',
+                  asset: 'HYPE',
+                  formula: 'tanh(-0.8 * funding_z(24))',
+                  stopLossBps: 200,
+                  cooldownBars: 4,
+                  rationale: 'Fades funding extremes.',
+                  clauses: [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const groqRes = await compileThesisToStrategy({
+      thesis: 'Fade HYPE funding extremes',
+      groqApiKey: 'test-groq-key',
+      fetcher: validGroqFetch,
+    });
+    expect(seenGroqBody.max_tokens).toBe(512);
+    expect(groqRes.tier).toBe('llm');
 
     // Malicious / unparseable LLM response falls back seamlessly to deterministic Tier 1
     const badFetch: typeof fetch = async () =>

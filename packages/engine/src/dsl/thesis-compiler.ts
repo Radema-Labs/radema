@@ -550,6 +550,7 @@ async function queryGemini(
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.3,
+          maxOutputTokens: 512,
         },
       }),
     },
@@ -579,6 +580,7 @@ async function queryGroq(
       model: 'llama-3.3-70b-versatile',
       response_format: { type: 'json_object' },
       temperature: 0.3,
+      max_tokens: 512,
       messages: [
         {
           role: 'system',

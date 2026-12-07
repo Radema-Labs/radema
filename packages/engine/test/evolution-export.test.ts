@@ -246,6 +246,7 @@ describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
   it('accepts valid LLM JSON mutation and falls back to symbolic on invalid DSL or HTTP error', async () => {
     let seenGeminiUrl = '';
     let seenGeminiApiKeyHeader: string | null = null;
+    let seenGeminiBody: Record<string, unknown> = {};
     const validGeminiFetch: typeof fetch = async (input, init) => {
       seenGeminiUrl =
         typeof input === 'string'
@@ -254,6 +255,7 @@ describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
             ? input.toString()
             : input.url;
       seenGeminiApiKeyHeader = new Headers(init?.headers).get('x-goog-api-key');
+      seenGeminiBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       return new Response(
         JSON.stringify({
           candidates: [
@@ -287,6 +289,10 @@ describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
     expect(seenGeminiUrl).not.toContain('key=');
     expect(seenGeminiUrl).not.toContain('mock-gemini-key');
     expect(seenGeminiApiKeyHeader).toBe('mock-gemini-key');
+    expect(
+      (seenGeminiBody.generationConfig as { maxOutputTokens?: number } | undefined)
+        ?.maxOutputTokens,
+    ).toBe(512);
     expect(llmRes.origin).toBe('llm');
     expect(llmRes.genome.origin).toBe('llm');
     expect(llmRes.genome.dsl).toBe('tanh(-0.9 * funding_z(24) - 0.5 * zscore(18))');
@@ -338,8 +344,10 @@ describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
     expect(fallbackFromHttp.origin).toBe('symbolic');
 
     // Valid Groq OpenAI-compatible JSON response (with markdown fence) succeeds
-    const validGroqFetch: typeof fetch = async () =>
-      new Response(
+    let seenGroqBody: Record<string, unknown> = {};
+    const validGroqFetch: typeof fetch = async (_input, init) => {
+      seenGroqBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
         JSON.stringify({
           choices: [
             {
@@ -352,12 +360,14 @@ describe('Optional Tier-2 LLM Mutator (llm-mutator.ts)', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
+    };
     const groqRes = await mutateWithOptionalLLM({
       parents: GENESIS_GENOMES,
       seed: 104,
       groqApiKey: 'mock-groq-key',
       fetcher: validGroqFetch,
     });
+    expect(seenGroqBody.max_tokens).toBe(512);
     expect(groqRes.origin).toBe('llm');
     expect(groqRes.genome.asset).toBe('ETH');
     expect(groqRes.genome.dsl).toBe('tanh(1.5 * pressure(8) - 0.4 * zscore(24))');
