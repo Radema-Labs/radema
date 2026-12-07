@@ -3357,7 +3357,15 @@ describe('Next.js 15 RADEMA API Routes', () => {
           'x-real-ip': '1.2.3.4',
         },
       });
-      expect(extractClientIp(cfReq)).toBe('203.0.113.77');
+      // Unconditional CF-Connecting-IP spoofing MUST be ignored on Railway unless TRUST_CF_CONNECTING_IP=1
+      expect(extractClientIp(cfReq)).toBe('198.51.100.42');
+
+      vi.stubEnv('TRUST_CF_CONNECTING_IP', '1');
+      try {
+        expect(extractClientIp(cfReq)).toBe('203.0.113.77');
+      } finally {
+        vi.unstubAllEnvs();
+      }
 
       vi.stubEnv('TRUST_X_REAL_IP', '1');
       try {
@@ -3680,6 +3688,64 @@ describe('Next.js 15 RADEMA API Routes', () => {
       );
       expect(commitRes.status).toBe(400);
       expect(commitRes.headers.get('cache-control')).toBe('private, no-store');
+    });
+
+    it('quantizes liveAnchors/agentBrains when !unlocked, enforces Railway ephemeral guard, and rejects CRON_SECRET auth fallback in production (HIGH-4, MED-5, MED-6)', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+
+      // HIGH-4: Unauthenticated GET /api/arena quantizes continuous positionWeight/conviction and hides tradeMarkers
+      const lockedRes = await getArena(
+        new NextRequest('http://localhost:3000/api/arena', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '198.51.100.120' },
+        }),
+      );
+      expect(lockedRes.status).toBe(200);
+      const lockedBody = (await lockedRes.json()) as {
+        unlocked: boolean;
+        liveAnchors: Record<string, { livePosition: -1 | 0 | 1; positionWeight: number }>;
+        agentBrains: Record<
+          string,
+          { livePosition: -1 | 0 | 1; conviction: number; plainThought: string; tradeMarkers: unknown[] }
+        >;
+      };
+      expect(lockedBody.unlocked).toBe(false);
+      const anchors = Object.values(lockedBody.liveAnchors);
+      expect(anchors.length).toBeGreaterThan(0);
+      for (const anchor of anchors) {
+        expect(anchor.positionWeight).toBe(anchor.livePosition);
+      }
+      const brains = Object.values(lockedBody.agentBrains);
+      expect(brains.length).toBeGreaterThan(0);
+      for (const brain of brains) {
+        expect(brain.conviction).toBe(brain.livePosition);
+        expect(brain.plainThought).not.toMatch(/holding \d+% (LONG|SHORT)/);
+        expect(brain.tradeMarkers).toEqual([]);
+      }
+
+      // MED-6: JsonFileRepository marks Railway containers without DATABASE_URL as ephemeral
+      vi.stubEnv('RAILWAY_ENVIRONMENT', 'production');
+      try {
+        const railwayJsonRepo = new JsonFileRepository();
+        expect(railwayJsonRepo.isEphemeral()).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      // MED-5: In production, resolveSessionSecret MUST fail closed instead of falling back to CRON_SECRET
+      const { resolveSessionSecret } = await import('@/lib/runtime/auth-session');
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('AUTH_SESSION_SECRET', '');
+      vi.stubEnv('CRON_SECRET', 'cron-only-secret-that-must-never-sign-sessions-12345');
+      try {
+        expect(() => resolveSessionSecret()).toThrow(/AUTH_SESSION_SECRET/);
+        vi.stubEnv('AUTH_SESSION_SECRET', 'short-secret');
+        expect(() => resolveSessionSecret()).toThrow(/32/);
+        vi.stubEnv('AUTH_SESSION_SECRET', 'a'.repeat(32));
+        expect(resolveSessionSecret()).toBe('a'.repeat(32));
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 });
