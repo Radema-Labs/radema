@@ -92,6 +92,8 @@ const MULTICALL_FALLBACK_CONCURRENCY = 10;
 const SETTLEMENT_CANDLE_GRACE_MS = 15_000;
 const MAX_HISTORICAL_SETTLE_AGE_MS = 4_800 * BAR_MS;
 const SETTLEMENT_MIN_REAL_BAR_COVERAGE = 0.9;
+const MAX_CATCHUP_EPOCHS_PER_TICK = 8;
+const CATCHUP_TIME_BUDGET_MS = 25_000;
 const ZERO_BYTES32 = `0x${'00'.repeat(32)}` as const;
 
 interface PreviewPeersCacheEntry {
@@ -1905,6 +1907,7 @@ async function settleCompletedEpoch(params: {
   knownStakers: readonly Address[];
   lastStakerScanBlock?: string;
   skipReadinessCheck?: boolean;
+  skipFeePull?: boolean;
 }): Promise<{
   snapshot: EpochProofSnapshot | null;
   deferred: boolean;
@@ -1922,6 +1925,7 @@ async function settleCompletedEpoch(params: {
     knownStakers,
     lastStakerScanBlock,
     skipReadinessCheck,
+    skipFeePull,
   } = params;
   const vaultAddress = getConfiguredVaultAddress();
   const keeperKey = getKeeperPrivateKey();
@@ -1974,7 +1978,9 @@ async function settleCompletedEpoch(params: {
     }
 
     // Pull Montra fees BEFORE reading availableReserve() so freshly pulled native HYPE enters this epoch's 70% arena partition.
-    await pullMontraFeesBeforeSettlement(vaultAddress, keeperKey);
+    if (!skipFeePull) {
+      await pullMontraFeesBeforeSettlement(vaultAddress, keeperKey);
+    }
 
     try {
       const chainData = await fetchOnChainSettlementInputs(
@@ -2233,49 +2239,27 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
   // Phase 1: Settle any ended epoch BEFORE mutations using its exact [epochStartMs, epochEndMs] market window.
   // Wait SETTLEMENT_CANDLE_GRACE_MS past epochEndMs so Hyperliquid's final 1m candle is committed.
   // Public read routes pass allowSettlement: false so only authenticated cron ticks settle epochs.
+  // Bounded catch-up loop drains consecutive zero-payout historical backlog epochs within a safe time budget.
   if (
     allowSettlement &&
     state.currentEpochId > 0 &&
     nowMs >= state.epochEndMs + SETTLEMENT_CANDLE_GRACE_MS
   ) {
-    const existingProof = await repo.getEpochProof(state.currentEpochId);
-    let settlementDeferred = false;
+    const catchUpLoopStartMs = Date.now();
+    let catchUpCount = 0;
 
-    if (existingProof && existingProof.status === 'PENDING') {
-      const resumed = await resumePendingEpochSettlement({
-        repo,
-        pending: existingProof,
-        vaultAddress,
-        keeperKey: getKeeperPrivateKey(),
-      });
-      if (resumed.finalized) {
-        settledEpochId = state.currentEpochId;
-      } else {
-        settlementDeferred = resumed.deferred;
-      }
-    } else if (existingProof && vaultAddress) {
-      // Guard against 1-block reorg or pre-vault local proof where DB has FINALIZED for targetEpochId
-      // (lastFinalized + 1) while on-chain epochs(targetEpochId).finalizedAt === 0.
-      let onChainFinalizedAt = 0n;
-      try {
-        const client = createElysiumPublicClient();
-        const onChainEpoch = await client.readContract({
-          address: vaultAddress,
-          abi: RADEMA_VAULT_ABI,
-          functionName: 'epochs',
-          args: [BigInt(state.currentEpochId)],
-        });
-        onChainFinalizedAt = onChainEpoch[4];
-      } catch (err) {
-        console.error(
-          `[RADEMA] Aborting epoch ${state.currentEpochId} finalization verification:`,
-          err,
-        );
-        throw new SettlementAbortError(
-          'Epoch settlement aborted because on-chain state read failed',
-        );
-      }
-      if (onChainFinalizedAt === 0n) {
+    while (
+      state.currentEpochId > 0 &&
+      nowMs >= state.epochEndMs + SETTLEMENT_CANDLE_GRACE_MS &&
+      catchUpCount < MAX_CATCHUP_EPOCHS_PER_TICK &&
+      (catchUpCount === 0 || Date.now() - catchUpLoopStartMs < CATCHUP_TIME_BUDGET_MS)
+    ) {
+      const prevEpochId = state.currentEpochId;
+      const existingProof = await repo.getEpochProof(state.currentEpochId);
+      let settlementDeferred = false;
+      let settledPayoutWei = 0n;
+
+      if (existingProof && existingProof.status === 'PENDING') {
         const resumed = await resumePendingEpochSettlement({
           repo,
           pending: existingProof,
@@ -2284,235 +2268,284 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
         });
         if (resumed.finalized) {
           settledEpochId = state.currentEpochId;
+          settledPayoutWei = BigInt(existingProof.totalEpochPayoutWei);
         } else {
           settlementDeferred = resumed.deferred;
         }
-      }
-    } else if (!existingProof) {
-      const isExpiredCandleWindow = nowMs - state.epochEndMs > MAX_HISTORICAL_SETTLE_AGE_MS;
-
-      if (isExpiredCandleWindow) {
-        // Older than Hyperliquid's ~5,000-bar 1m retention window (~3.47 days): bypass market fetch
-        // and finalize an empty zero-payout epoch so sequential catch-up self-heals cleanly.
-        const keeperKey = getKeeperPrivateKey();
-        if (vaultAddress) {
-          if (repo.isEphemeral()) {
-            throw new SettlementAbortError(
-              'Refusing on-chain settlement on ephemeral storage; configure DATABASE_URL',
-            );
-          }
-          if (!keeperKey) {
-            throw new SettlementAbortError('KEEPER_PRIVATE_KEY is required for on-chain settlement');
-          }
-          try {
-            const client = createElysiumPublicClient();
-            const latestBlock = await client.getBlock({ blockTag: 'latest' });
-            const epochEndSec = BigInt(Math.floor(state.epochEndMs / 1000));
-            if (latestBlock.timestamp < epochEndSec) {
-              settlementDeferred = true;
-            }
-          } catch (err) {
-            console.error(
-              `[RADEMA] Aborting expired epoch ${state.currentEpochId} catch-up preflight:`,
-              err,
-            );
-            throw new SettlementAbortError(
-              'Epoch settlement aborted because on-chain state read failed',
-            );
-          }
+      } else if (existingProof && vaultAddress) {
+        // Guard against 1-block reorg or pre-vault local proof where DB has FINALIZED for targetEpochId
+        // (lastFinalized + 1) while on-chain epochs(targetEpochId).finalizedAt === 0.
+        let onChainFinalizedAt = 0n;
+        try {
+          const client = createElysiumPublicClient();
+          const onChainEpoch = await client.readContract({
+            address: vaultAddress,
+            abi: RADEMA_VAULT_ABI,
+            functionName: 'epochs',
+            args: [BigInt(state.currentEpochId)],
+          });
+          onChainFinalizedAt = onChainEpoch[4];
+        } catch (err) {
+          console.error(
+            `[RADEMA] Aborting epoch ${state.currentEpochId} finalization verification:`,
+            err,
+          );
+          throw new SettlementAbortError(
+            'Epoch settlement aborted because on-chain state read failed',
+          );
         }
+        if (onChainFinalizedAt === 0n) {
+          const resumed = await resumePendingEpochSettlement({
+            repo,
+            pending: existingProof,
+            vaultAddress,
+            keeperKey: getKeeperPrivateKey(),
+          });
+          if (resumed.finalized) {
+            settledEpochId = state.currentEpochId;
+            settledPayoutWei = BigInt(existingProof.totalEpochPayoutWei);
+          } else {
+            settlementDeferred = resumed.deferred;
+          }
+        } else {
+          settledPayoutWei = BigInt(existingProof.totalEpochPayoutWei);
+        }
+      } else if (!existingProof) {
+        const isExpiredCandleWindow = nowMs - state.epochEndMs > MAX_HISTORICAL_SETTLE_AGE_MS;
 
-        if (!settlementDeferred) {
-          const emptySnapshot: EpochProofSnapshot = {
-            epochId: state.currentEpochId,
-            status: vaultAddress ? 'PENDING' : 'FINALIZED',
-            settledAtMs: nowMs,
-            epochStartMs: state.epochStartMs,
-            epochEndMs: state.epochEndMs,
-            epochEndBlockHash: ZERO_BYTES32,
-            snapshotCid: ZERO_BYTES32,
-            merkleRoot: ZERO_BYTES32,
-            epochBudgetWei: '0',
-            totalEpochPayoutWei: '0',
-            unallocatedReserveWei: '0',
-            activeSkillPoolWei: '0',
-            activeStakePoolWei: '0',
-            holderYieldPoolWei: '0',
-            superDrawPoolWei: '0',
-            emptyActiveFallbackApplied: false,
-            superDrawWinners: [],
-            entries: [],
-            proofs: {},
-            strategies: [],
-          };
-          await repo.saveEpochProof(emptySnapshot);
-
-          if (vaultAddress && keeperKey) {
-            let finalizedTxHash: Hex;
-            try {
-              finalizedTxHash = await submitKeeperFinalizeEpoch(
-                vaultAddress,
-                keeperKey,
-                state.currentEpochId,
-                ZERO_BYTES32,
-                0n,
-                ZERO_BYTES32,
+        if (isExpiredCandleWindow) {
+          // Older than Hyperliquid's ~5,000-bar 1m retention window (~3.47 days): bypass market fetch
+          // and finalize an empty zero-payout epoch so sequential catch-up self-heals cleanly.
+          const keeperKey = getKeeperPrivateKey();
+          if (vaultAddress) {
+            if (repo.isEphemeral()) {
+              throw new SettlementAbortError(
+                'Refusing on-chain settlement on ephemeral storage; configure DATABASE_URL',
               );
+            }
+            if (!keeperKey) {
+              throw new SettlementAbortError('KEEPER_PRIVATE_KEY is required for on-chain settlement');
+            }
+            try {
+              const client = createElysiumPublicClient();
+              const latestBlock = await client.getBlock({ blockTag: 'latest' });
+              const epochEndSec = BigInt(Math.floor(state.epochEndMs / 1000));
+              if (latestBlock.timestamp < epochEndSec) {
+                settlementDeferred = true;
+              }
             } catch (err) {
               console.error(
-                `[RADEMA] Empty catch-up finalizeEpoch failed for expired epoch ${state.currentEpochId}:`,
+                `[RADEMA] Aborting expired epoch ${state.currentEpochId} catch-up preflight:`,
                 err,
               );
               throw new SettlementAbortError(
-                'Epoch settlement aborted because finalizeEpoch transaction failed',
-              );
-            }
-            await repo.saveEpochProof({
-              ...emptySnapshot,
-              status: 'FINALIZED',
-              finalizedTxHash,
-            });
-          }
-
-          settledEpochId = state.currentEpochId;
-        }
-      } else {
-        if (vaultAddress) {
-          if (repo.isEphemeral()) {
-            throw new SettlementAbortError(
-              'Refusing on-chain settlement on ephemeral storage; configure DATABASE_URL',
-            );
-          }
-          if (!getKeeperPrivateKey()) {
-            throw new SettlementAbortError('KEEPER_PRIVATE_KEY is required for on-chain settlement');
-          }
-          requireVaultDeployBlock();
-          try {
-            const epochEndSec = BigInt(Math.floor(state.epochEndMs / 1000));
-            const readiness = await checkOnChainSettlementReadiness(vaultAddress, epochEndSec);
-            if (readiness.deferred) {
-              settlementDeferred = true;
-            }
-          } catch (err) {
-            console.error(`[RADEMA] Aborting epoch ${state.currentEpochId} settlement preflight:`, err);
-            if (err instanceof SettlementAbortError) {
-              throw err;
-            }
-            throw new SettlementAbortError(
-              'Epoch settlement aborted because on-chain state read failed',
-            );
-          }
-        }
-
-        if (!settlementDeferred) {
-          const settleBars = Math.max(1, Math.floor((state.epochEndMs - state.epochStartMs) / BAR_MS));
-          let settlementBundle: AlignedMarketBundle;
-          try {
-            settlementBundle = await fetchAlignedMarketBundle({
-              assets: ASSETS,
-              evalStartMs: state.epochStartMs,
-              evalEndMs: state.epochEndMs,
-              cutoffMs: state.epochEndMs,
-              fetcher,
-            });
-          } catch (err) {
-            console.error(`[RADEMA] Settlement market fetch failed for epoch ${state.currentEpochId}:`, err);
-            const staleState: ArenaState = {
-              ...state,
-              lastTickAtMs: nowMs,
-              marketStatus: 'STALE',
-              marketError: 'HyperCore market feed unavailable',
-            };
-            await repo.saveArenaState(staleState);
-            return { state: staleState, mutated: false, settledEpochId: null };
-          }
-
-          // Real-bar coverage gate: never finalize synthetic forward-filled candles on-chain.
-          const minRequiredBars = Math.ceil(settleBars * SETTLEMENT_MIN_REAL_BAR_COVERAGE);
-          const incompleteAssets: string[] = [];
-          for (const asset of ASSETS) {
-            const series = settlementBundle.series[asset] as SeriesWithCoverage | undefined;
-            if (!series) {
-              incompleteAssets.push(`${asset}(missing)`);
-              continue;
-            }
-            const hasFinalBar = series.hasFinalEvalBar ?? true;
-            const matchedBars = series.matchedEvalBars ?? settleBars;
-            if (hasFinalBar === false || matchedBars < minRequiredBars) {
-              incompleteAssets.push(
-                `${asset}(final=${hasFinalBar},matched=${matchedBars}/${settleBars})`,
+                'Epoch settlement aborted because on-chain state read failed',
               );
             }
           }
-          if (incompleteAssets.length > 0) {
-            console.warn(
-              `[RADEMA] Aborting epoch ${state.currentEpochId} settlement due to incomplete real-bar coverage: ${incompleteAssets.join(', ')}`,
-            );
-            const staleState: ArenaState = {
-              ...state,
-              lastTickAtMs: nowMs,
-              marketStatus: 'STALE',
-              marketError: `Incomplete settlement candle coverage: ${incompleteAssets.join(', ')}`,
+
+          if (!settlementDeferred) {
+            const emptySnapshot: EpochProofSnapshot = {
+              epochId: state.currentEpochId,
+              status: vaultAddress ? 'PENDING' : 'FINALIZED',
+              settledAtMs: nowMs,
+              epochStartMs: state.epochStartMs,
+              epochEndMs: state.epochEndMs,
+              epochEndBlockHash: ZERO_BYTES32,
+              snapshotCid: ZERO_BYTES32,
+              merkleRoot: ZERO_BYTES32,
+              epochBudgetWei: '0',
+              totalEpochPayoutWei: '0',
+              unallocatedReserveWei: '0',
+              activeSkillPoolWei: '0',
+              activeStakePoolWei: '0',
+              holderYieldPoolWei: '0',
+              superDrawPoolWei: '0',
+              emptyActiveFallbackApplied: false,
+              superDrawWinners: [],
+              entries: [],
+              proofs: {},
+              strategies: [],
             };
-            await repo.saveArenaState(staleState);
-            return { state: staleState, mutated: false, settledEpochId: null };
-          }
+            await repo.saveEpochProof(emptySnapshot);
 
-          const endedUserEntries = await repo.getUserStrategies(state.currentEpochId);
-          const endedUserGenomes = endedUserEntries.map(userEntryToGenome);
-          const preMutationPool: StrategyGenome[] = [...state.genomes, ...endedUserGenomes];
-          const settledScored = evaluatePopulation(preMutationPool, settlementBundle, settleBars);
+            if (vaultAddress && keeperKey) {
+              let finalizedTxHash: Hex;
+              try {
+                finalizedTxHash = await submitKeeperFinalizeEpoch(
+                  vaultAddress,
+                  keeperKey,
+                  state.currentEpochId,
+                  ZERO_BYTES32,
+                  0n,
+                  ZERO_BYTES32,
+                );
+              } catch (err) {
+                console.error(
+                  `[RADEMA] Empty catch-up finalizeEpoch failed for expired epoch ${state.currentEpochId}:`,
+                  err,
+                );
+                throw new SettlementAbortError(
+                  'Epoch settlement aborted because finalizeEpoch transaction failed',
+                );
+              }
+              await repo.saveEpochProof({
+                ...emptySnapshot,
+                status: 'FINALIZED',
+                finalizedTxHash,
+              });
+            }
 
-          const settlementResult = await settleCompletedEpoch({
-            repo,
-            epochId: state.currentEpochId,
-            epochStartMs: state.epochStartMs,
-            epochEndMs: state.epochEndMs,
-            scored: settledScored,
-            userEntries: endedUserEntries,
-            nowMs,
-            knownStakers,
-            lastStakerScanBlock,
-            skipReadinessCheck: true,
-          });
-
-          knownStakers = settlementResult.discoveredStakers;
-          lastStakerScanBlock = settlementResult.scannedToBlock;
-          if (settlementResult.deferred) {
-            settlementDeferred = true;
-          } else {
             settledEpochId = state.currentEpochId;
+          }
+        } else {
+          if (vaultAddress) {
+            if (repo.isEphemeral()) {
+              throw new SettlementAbortError(
+                'Refusing on-chain settlement on ephemeral storage; configure DATABASE_URL',
+              );
+            }
+            if (!getKeeperPrivateKey()) {
+              throw new SettlementAbortError('KEEPER_PRIVATE_KEY is required for on-chain settlement');
+            }
+            requireVaultDeployBlock();
+            try {
+              const epochEndSec = BigInt(Math.floor(state.epochEndMs / 1000));
+              const readiness = await checkOnChainSettlementReadiness(vaultAddress, epochEndSec);
+              if (readiness.deferred) {
+                settlementDeferred = true;
+              }
+            } catch (err) {
+              console.error(`[RADEMA] Aborting epoch ${state.currentEpochId} settlement preflight:`, err);
+              if (err instanceof SettlementAbortError) {
+                throw err;
+              }
+              throw new SettlementAbortError(
+                'Epoch settlement aborted because on-chain state read failed',
+              );
+            }
+          }
+
+          if (!settlementDeferred) {
+            const settleBars = Math.max(1, Math.floor((state.epochEndMs - state.epochStartMs) / BAR_MS));
+            let settlementBundle: AlignedMarketBundle;
+            try {
+              settlementBundle = await fetchAlignedMarketBundle({
+                assets: ASSETS,
+                evalStartMs: state.epochStartMs,
+                evalEndMs: state.epochEndMs,
+                cutoffMs: state.epochEndMs,
+                fetcher,
+              });
+            } catch (err) {
+              console.error(`[RADEMA] Settlement market fetch failed for epoch ${state.currentEpochId}:`, err);
+              const staleState: ArenaState = {
+                ...state,
+                lastTickAtMs: nowMs,
+                marketStatus: 'STALE',
+                marketError: 'HyperCore market feed unavailable',
+              };
+              await repo.saveArenaState(staleState);
+              return { state: staleState, mutated: false, settledEpochId };
+            }
+
+            // Real-bar coverage gate: never finalize synthetic forward-filled candles on-chain.
+            const minRequiredBars = Math.ceil(settleBars * SETTLEMENT_MIN_REAL_BAR_COVERAGE);
+            const incompleteAssets: string[] = [];
+            for (const asset of ASSETS) {
+              const series = settlementBundle.series[asset] as SeriesWithCoverage | undefined;
+              if (!series) {
+                incompleteAssets.push(`${asset}(missing)`);
+                continue;
+              }
+              const hasFinalBar = series.hasFinalEvalBar ?? true;
+              const matchedBars = series.matchedEvalBars ?? settleBars;
+              if (hasFinalBar === false || matchedBars < minRequiredBars) {
+                incompleteAssets.push(
+                  `${asset}(final=${hasFinalBar},matched=${matchedBars}/${settleBars})`,
+                );
+              }
+            }
+            if (incompleteAssets.length > 0) {
+              console.warn(
+                `[RADEMA] Aborting epoch ${state.currentEpochId} settlement due to incomplete real-bar coverage: ${incompleteAssets.join(', ')}`,
+              );
+              const staleState: ArenaState = {
+                ...state,
+                lastTickAtMs: nowMs,
+                marketStatus: 'STALE',
+                marketError: `Incomplete settlement candle coverage: ${incompleteAssets.join(', ')}`,
+              };
+              await repo.saveArenaState(staleState);
+              return { state: staleState, mutated: false, settledEpochId };
+            }
+
+            const endedUserEntries = await repo.getUserStrategies(state.currentEpochId);
+            const endedUserGenomes = endedUserEntries.map(userEntryToGenome);
+            const preMutationPool: StrategyGenome[] = [...state.genomes, ...endedUserGenomes];
+            const settledScored = evaluatePopulation(preMutationPool, settlementBundle, settleBars);
+
+            const settlementResult = await settleCompletedEpoch({
+              repo,
+              epochId: state.currentEpochId,
+              epochStartMs: state.epochStartMs,
+              epochEndMs: state.epochEndMs,
+              scored: settledScored,
+              userEntries: endedUserEntries,
+              nowMs,
+              knownStakers,
+              lastStakerScanBlock,
+              skipReadinessCheck: true,
+              skipFeePull: catchUpCount > 0,
+            });
+
+            knownStakers = settlementResult.discoveredStakers;
+            lastStakerScanBlock = settlementResult.scannedToBlock;
+            if (settlementResult.deferred) {
+              settlementDeferred = true;
+            } else {
+              settledEpochId = state.currentEpochId;
+              if (settlementResult.snapshot) {
+                settledPayoutWei = BigInt(settlementResult.snapshot.totalEpochPayoutWei);
+              }
+            }
           }
         }
       }
-    }
 
-    // Advance epoch window only after verified finalization (not when cooldown deferred).
-    if (!settlementDeferred) {
-      if (vaultAddress) {
-        currentEpochIdCache.delete(vaultAddress.toLowerCase());
-        try {
-          const refreshed = await resolveAuthoritativeEpochWindow(nowMs, vaultAddress);
-          state.currentEpochId = refreshed.epochId;
-          state.epochStartMs = refreshed.epochStartMs;
-          state.epochEndMs = refreshed.epochEndMs;
-        } catch (err) {
-          console.error('[RADEMA] Failed to refresh post-settlement epoch window:', err);
-          state.currentEpochId += 1;
-          state.epochStartMs = state.epochEndMs;
-          state.epochEndMs = state.epochEndMs + EPOCH_DURATION_MS;
-        }
-      } else {
-        const localWindow = deriveLocalEpochWindow(nowMs);
-        if (localWindow.epochId > state.currentEpochId) {
-          state.currentEpochId = localWindow.epochId;
-          state.epochStartMs = localWindow.epochStartMs;
-          state.epochEndMs = localWindow.epochEndMs;
+      // Advance epoch window only after verified finalization (not when cooldown deferred).
+      if (!settlementDeferred) {
+        if (vaultAddress) {
+          currentEpochIdCache.delete(vaultAddress.toLowerCase());
+          try {
+            const refreshed = await resolveAuthoritativeEpochWindow(nowMs, vaultAddress);
+            state.currentEpochId = refreshed.epochId;
+            state.epochStartMs = refreshed.epochStartMs;
+            state.epochEndMs = refreshed.epochEndMs;
+          } catch (err) {
+            console.error('[RADEMA] Failed to refresh post-settlement epoch window:', err);
+            state.currentEpochId += 1;
+            state.epochStartMs = state.epochEndMs;
+            state.epochEndMs = state.epochEndMs + EPOCH_DURATION_MS;
+          }
         } else {
-          state.currentEpochId += 1;
-          state.epochStartMs = state.epochEndMs;
-          state.epochEndMs = state.epochEndMs + EPOCH_DURATION_MS;
+          const localWindow = deriveLocalEpochWindow(nowMs);
+          if (localWindow.epochId > state.currentEpochId) {
+            state.currentEpochId = localWindow.epochId;
+            state.epochStartMs = localWindow.epochStartMs;
+            state.epochEndMs = localWindow.epochEndMs;
+          } else {
+            state.currentEpochId += 1;
+            state.epochStartMs = state.epochEndMs;
+            state.epochEndMs = state.epochEndMs + EPOCH_DURATION_MS;
+          }
         }
+      }
+
+      catchUpCount += 1;
+      // Stop immediately after deferred settlement, any non-zero payout (triggers cooldown), or non-monotonic epoch.
+      if (settlementDeferred || settledPayoutWei > 0n || state.currentEpochId <= prevEpochId) {
+        break;
       }
     }
   } else if (

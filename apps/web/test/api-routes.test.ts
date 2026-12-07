@@ -3752,6 +3752,168 @@ describe('Next.js 15 RADEMA API Routes', () => {
         vi.unstubAllEnvs();
       }
     });
+
+    it('keeps committed user agents for the live wall-clock epoch visible in queuedStrategies during sequential catch-up', async () => {
+      await postCronTick(makeJsonRequest('http://localhost:3000/api/cron/tick', 'POST'));
+
+      // Simulate sequential catch-up: arena state is still on Epoch 12 while on-chain clock is on Epoch 52.
+      const existing = await repo.getArenaState();
+      expect(existing).not.toBeNull();
+      await repo.saveArenaState({
+        ...existing!,
+        currentEpochId: 12,
+        lastTickAtMs: Date.now(),
+      });
+
+      const wallet = '0x74461c73beaa0f9f3a4de81e60e1d6eeb739f471' as const;
+      await repo.addUserStrategy({
+        id: 'USR-E52-74461C73',
+        epochId: 52,
+        wallet,
+        name: 'Founder HYPE Momentum',
+        dsl: 'tanh(zscore(ret(12), 48))',
+        asset: 'HYPE',
+        stopLossBps: 400,
+        cooldownBars: 2,
+        salt: `0x${'11'.repeat(32)}`,
+        commitmentHash: `0x${'ab'.repeat(32)}`,
+        committedAtMs: Date.now() - 60_000,
+      });
+
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x9999999999999999999999999999999999999999';
+      resetPreviewMarketCacheForTesting();
+
+      const selCurrentEpoch = toFunctionSelector('currentEpochId()');
+      globalThis.fetch = createSyntheticHyperliquidFetch({
+        rpcHandler: (rpc) => {
+          if (rpc.method === 'eth_call') {
+            const data = String(((rpc.params?.[0] ?? {}) as { data?: string }).data ?? '').toLowerCase();
+            if (data.startsWith(selCurrentEpoch)) {
+              return encodeAbiParameters([{ type: 'uint256' }], [52n]);
+            }
+          }
+          return '0x0';
+        },
+      });
+
+      const res = await getArena(
+        new NextRequest('http://localhost:3000/api/arena', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '198.51.100.145' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        currentEpochId: number;
+        queuedStrategies: Array<{ id: string; epochId: number; wallet: string; dsl?: string; salt?: string }>;
+      };
+
+      expect(body.currentEpochId).toBe(12);
+      const found = body.queuedStrategies.find((q) => q.id === 'USR-E52-74461C73');
+      expect(found).toBeDefined();
+      expect(found?.epochId).toBe(52);
+      expect(found?.dsl).toBeUndefined();
+      expect(found?.salt).toBeUndefined();
+    });
+
+    it('fast-catches up multiple consecutive zero-payout historical epochs in one tick when on-chain lastFinalizedEpoch advances', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const epochDurationSec = 1_800;
+      const genesisSec = nowSec - 4 * epochDurationSec - 600; // On-chain currentEpochId = 5
+
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x9999999999999999999999999999999999999999';
+      process.env.KEEPER_PRIVATE_KEY = `0x${'22'.repeat(32)}`;
+      process.env.VAULT_DEPLOY_BLOCK = '10';
+      resetPreviewMarketCacheForTesting();
+
+      const selCurrentEpoch = toFunctionSelector('currentEpochId()');
+      const selLastFinalized = toFunctionSelector('lastFinalizedEpoch()');
+      const selLastFinalizedAt = toFunctionSelector('lastFinalizedAt()');
+      const selEpochDuration = toFunctionSelector('epochDuration()');
+      const selEpochStart = toFunctionSelector('epochStartTime(uint256)');
+      const selEpochEnd = toFunctionSelector('epochEndTime(uint256)');
+      const selAvailableReserve = toFunctionSelector('availableReserve()');
+      const selTotalStaked = toFunctionSelector('totalStaked()');
+      const selPullMontraFees = toFunctionSelector('pullMontraFees()');
+      const selFinalizeEpoch = toFunctionSelector('finalizeEpoch(uint256,bytes32,uint256,bytes32)');
+
+      let onChainLastFinalized = 1; // Epochs 2, 3, 4 are ended zero-payout backlog; Epoch 5 is live.
+      let pullFeeTxs = 0;
+      let finalizeTxs = 0;
+      let txSeq = 0;
+
+      globalThis.fetch = createSyntheticHyperliquidFetch({
+        rpcHandler: (rpc) => {
+          if (rpc.method === 'eth_chainId') return '0x1863d';
+          if (rpc.method === 'eth_getTransactionCount') return `0x${txSeq.toString(16)}`;
+          if (rpc.method === 'eth_gasPrice' || rpc.method === 'eth_maxPriorityFeePerGas') return '0x3b9aca00';
+          if (rpc.method === 'eth_estimateGas') return '0x52080';
+          if (rpc.method === 'eth_getLogs') return [];
+          if (rpc.method === 'eth_blockNumber') return '0x100';
+          if (rpc.method === 'eth_getBlockByNumber') {
+            const tag = String(rpc.params?.[0] ?? 'latest');
+            const blockNum = tag === 'latest' ? 256 : Number(BigInt(tag));
+            const ts = genesisSec + Math.floor(((nowSec - genesisSec) * blockNum) / 256);
+            return {
+              number: `0x${blockNum.toString(16)}`,
+              hash: `0x${blockNum.toString(16).padStart(64, '0')}`,
+              timestamp: `0x${ts.toString(16)}`,
+              transactions: [],
+              baseFeePerGas: '0x3b9aca00',
+            };
+          }
+          if (rpc.method === 'eth_sendRawTransaction') {
+            txSeq += 1;
+            const raw = String(rpc.params?.[0] ?? '').toLowerCase();
+            if (raw.includes(selPullMontraFees.slice(2))) {
+              pullFeeTxs += 1;
+            } else if (raw.includes(selFinalizeEpoch.slice(2))) {
+              finalizeTxs += 1;
+              onChainLastFinalized += 1;
+            }
+            return `0x${txSeq.toString(16).padStart(64, 'a')}`;
+          }
+          if (rpc.method === 'eth_getTransactionReceipt') {
+            return {
+              transactionHash: String(rpc.params?.[0] ?? `0x${'a'.repeat(64)}`),
+              blockNumber: '0x100',
+              blockHash: `0x${'100'.padStart(64, '0')}`,
+              status: '0x1',
+              logs: [],
+            };
+          }
+          if (rpc.method === 'eth_call') {
+            const data = String(((rpc.params?.[0] ?? {}) as { data?: string }).data ?? '').toLowerCase();
+            if (data.startsWith(selCurrentEpoch)) return encodeAbiParameters([{ type: 'uint256' }], [5n]);
+            if (data.startsWith(selLastFinalized)) {
+              return encodeAbiParameters([{ type: 'uint256' }], [BigInt(onChainLastFinalized)]);
+            }
+            if (data.startsWith(selLastFinalizedAt)) return encodeAbiParameters([{ type: 'uint64' }], [0n]);
+            if (data.startsWith(selEpochDuration)) {
+              return encodeAbiParameters([{ type: 'uint64' }], [BigInt(epochDurationSec)]);
+            }
+            if (data.startsWith(selAvailableReserve)) return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selTotalStaked)) return encodeAbiParameters([{ type: 'uint256' }], [0n]);
+            if (data.startsWith(selEpochStart)) {
+              const ep = Number(BigInt(`0x${data.slice(10, 74)}`));
+              return encodeAbiParameters([{ type: 'uint64' }], [BigInt(genesisSec + (ep - 1) * epochDurationSec)]);
+            }
+            if (data.startsWith(selEpochEnd)) {
+              const ep = Number(BigInt(`0x${data.slice(10, 74)}`));
+              return encodeAbiParameters([{ type: 'uint64' }], [BigInt(genesisSec + ep * epochDurationSec)]);
+            }
+          }
+          return '0x0';
+        },
+      });
+
+      const result = await runEngineTick({ repo, nowMs: nowSec * 1000, allowSettlement: true });
+      // Must catch up Epochs 2, 3, and 4 in a single tick and land directly on live Epoch 5!
+      expect(finalizeTxs).toBe(3);
+      expect(pullFeeTxs).toBe(1); // pullMontraFees runs once per tick, not 3x
+      expect(result.settledEpochId).toBe(4);
+      expect(result.state.currentEpochId).toBe(5);
+    });
   });
 });
 
