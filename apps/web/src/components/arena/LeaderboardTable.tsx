@@ -3,13 +3,13 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  Activity,
   ArrowRight,
   ChevronRight,
   Crown,
   Lock,
   Minus,
   ShieldCheck,
-  ShieldX,
   Sparkles,
   TrendingDown,
   TrendingUp,
@@ -371,7 +371,7 @@ export function LeaderboardTable({
                           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/40 bg-[#F5A623]/15 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#FFD166]"
                         >
                           <Lock className="h-3 w-3 shrink-0 text-[#F5A623]" />
-                          Sealed · Live
+                          Sealed · Running Live
                         </span>
                       ) : isLeading ? (
                         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#FFD166]">
@@ -381,12 +381,15 @@ export function LeaderboardTable({
                       ) : item.passedGate ? (
                         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#2EE59D]">
                           <ShieldCheck className="h-3 w-3 shrink-0" />
-                          Qualifying
+                          Qualified
                         </span>
                       ) : (
-                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#8F98AD]">
-                          <ShieldX className="h-3 w-3 shrink-0 text-[#FF4D6D]/80" />
-                          Eliminated
+                        <span
+                          title="Still racing in the live 30m round — final survival gate is evaluated at settlement"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-[#9FA8BE]"
+                        >
+                          <Activity className="h-3 w-3 shrink-0 text-[#8F98AD]" />
+                          Tracking
                         </span>
                       )}
                     </td>

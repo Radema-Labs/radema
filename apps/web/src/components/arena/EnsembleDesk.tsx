@@ -154,9 +154,19 @@ export function EnsembleDesk({
               const isFocused = focusAsset === asset;
 
               const bias = signal?.bias ?? 'NEUTRAL';
-              const convictionValue =
-                unlocked && signal && signal.conviction !== null
-                  ? Math.max(0, Math.min(100, Math.round(signal.conviction)))
+              const isNeutral = bias === 'NEUTRAL';
+              const isUnlockedDirectional =
+                unlocked && !isNeutral && signal !== null && signal.conviction !== null;
+              const directionalConvictionPct =
+                isUnlockedDirectional && signal
+                  ? signal.consensusPos !== null && Number.isFinite(signal.consensusPos)
+                    ? Math.max(0, Math.min(100, Math.round(Math.abs(signal.consensusPos) * 100)))
+                    : Math.max(0, Math.min(100, Math.round(signal.conviction ?? 0)))
+                  : 0;
+              const convictionValue = isNeutral
+                ? 0
+                : isUnlockedDirectional
+                  ? directionalConvictionPct
                   : signal
                     ? bandToPercent(signal.convictionBand)
                     : 0;
@@ -237,13 +247,19 @@ export function EnsembleDesk({
                   <div className="mt-3">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-[#8F98AD]">
-                        {unlocked && signal && signal.conviction !== null
-                          ? `Strength ${convictionValue}/100`
-                          : formatConvictionBand(signal?.convictionBand)}
+                        {isNeutral
+                          ? 'No directional bias'
+                          : isUnlockedDirectional
+                            ? `Strength ${directionalConvictionPct}/100`
+                            : formatConvictionBand(signal?.convictionBand)}
                       </span>
                       <span className="font-mono text-[10px] tabular-nums text-[#8F98AD]">
-                        {formatVolRegime(signal?.volRegime)} ·{' '}
-                        {signal ? `${Math.round(signal.agreement * 100)}%` : '—'}
+                        {formatVolRegime(signal?.volRegime)}
+                        {isUnlockedDirectional
+                          ? ` · ${directionalConvictionPct}%`
+                          : !isNeutral
+                            ? ' · Locked'
+                            : ''}
                       </span>
                     </div>
 
