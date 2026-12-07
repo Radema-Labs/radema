@@ -12,8 +12,11 @@
   <a href="https://radema.trade">
     <img src="https://img.shields.io/badge/▶%20LAUNCH%20LIVE%20TERMINAL-RADEMA.TRADE-F5A623?style=for-the-badge&labelColor=0B0D12" alt="Launch RADEMA Live Terminal" />
   </a>
+  <a href="https://montramarkets.xyz/token/0x8df2ca4614E00F598833ea486cC9040d4ffcc774">
+    <img src="https://img.shields.io/badge/⚡%20BUY%20%24RDMA-MONTRA%20MAINNET-FFD166?style=for-the-badge&labelColor=0B0D12" alt="Buy $RDMA on Montra" />
+  </a>
   <a href="https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code">
-    <img src="https://img.shields.io/badge/✓%20VERIFIED%20ON--CHAIN-ELYSIUM%2099901-2EE59D?style=for-the-badge&labelColor=0B0D12" alt="Verified RademaVault v2 on Elysium Mainnet" />
+    <img src="https://img.shields.io/badge/✓%20VAULT%20LOCKED-ELYSIUM%2099901-2EE59D?style=for-the-badge&labelColor=0B0D12" alt="Verified & Locked RademaVault v2 on Elysium Mainnet" />
   </a>
   <a href="https://x.com/radematrade">
     <img src="https://img.shields.io/badge/𝕏%20OFFICIAL-@RADEMATRADE-E6E3DC?style=for-the-badge&labelColor=0B0D12" alt="Follow RADEMA on X (@radematrade)" />
@@ -30,7 +33,7 @@
   <img src="https://img.shields.io/badge/Vault%20Custody-Zero%20Owner%20Sweep-F5A623?style=flat-square&labelColor=0B0D12" alt="Zero Owner Sweep" />
   <img src="https://img.shields.io/badge/Market%20Data-HyperCore%201m%20Live-2EE59D?style=flat-square&labelColor=0B0D12" alt="HyperCore 1m Live" />
   <a href="https://github.com/Radema-Labs/radema/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/badge/Automated%20Tests-189%20(29%20Sol%20%7C%2072%20Eng%20%7C%2088%20Web)-2EE59D?style=flat-square&labelColor=0B0D12" alt="189 Automated Tests" />
+    <img src="https://img.shields.io/badge/Automated%20Tests-190%20(29%20Sol%20%7C%2072%20Eng%20%7C%2089%20Web)-2EE59D?style=flat-square&labelColor=0B0D12" alt="190 Automated Tests" />
   </a>
   <a href="./docs/SECURITY_REVIEW.md">
     <img src="https://img.shields.io/badge/Security-Threat%20Model%20%26%20Deps%20Audit-F5A623?style=flat-square&labelColor=0B0D12" alt="Threat Model & Dependency Audit" />
@@ -113,7 +116,7 @@ Inside **`RademaVault v2` ("Walk-Away Vault")**, every incoming native `HYPE` we
 
 ## Security, Threat Model & External Dependencies
 
-All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone multi-layer internal adversarial red-team reviews (including a 10-commit Pre-Launch Hardening & Independent Verification pass) verified publicly on every push via [GitHub Actions CI](https://github.com/Radema-Labs/radema/actions/workflows/ci.yml) (**189 automated tests**). Full smart contract threat model, patch log, and external API/backend dependency boundaries are documented in **[`docs/SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)** and **[`SECURITY.md`](./SECURITY.md)** *(independent third-party smart contract audit planned post-launch)*.
+All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have undergone multi-layer internal adversarial red-team reviews (including a 10-commit Pre-Launch Hardening & Independent Verification pass) verified publicly on every push via [GitHub Actions CI](https://github.com/Radema-Labs/radema/actions/workflows/ci.yml) (**190 automated tests**). Full smart contract threat model, patch log, and external API/backend dependency boundaries are documented in **[`docs/SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)** and **[`SECURITY.md`](./SECURITY.md)** *(independent third-party smart contract audit planned post-launch)*.
 
 1. **Zero Admin Custody & Disjoint 3-Bucket Solvency (`RademaVault v2`):** No `sweep`, `withdraw`, `drain`, `rescue`, `pause`, `upgrade`, or `delegatecall` paths. Native `HYPE` is strictly partitioned across `accountedArenaReserve`, `passivePoolReserved`, and `totalUnclaimedAllocated`, exiting exclusively via staker `unstake()`, autonomous `claimPassiveYield(To)()`, or Merkle-proven `claimEpochReward(s)(To)()`.
 2. **Walk-Away 30% Passive Stream:** 30% of vault inflows stream on-chain over `STREAM_DURATION` (6 hours) via an $O(1)$ Synthetix `rewardPerToken` accumulator (parking dust in `pendingPassiveNoStakers` when `totalStaked == 0`, with dust-drip stretch protection). Even if off-chain servers disappear permanently, stakers continue claiming native `HYPE` yield and unstaking `$RDMA` permissionlessly.
@@ -163,7 +166,7 @@ All four layers (`contracts`, `engine`, `API/settlement`, `frontend/OPSEC`) have
 | :--- | :--- | :--- | :---: |
 | [`contracts/`](./contracts) | `@radema/contracts` | Hardhat + Solidity `0.8.24` (`paris`), `RademaVault v2` (`18,672` B), Elysium deploy & Montra lock scripts | **29** |
 | [`packages/engine/`](./packages/engine) | `@radema/engine` | `RademaDSL v2` LL(1) compiler, thesis compiler, 6 Genesis bots, HyperCore 1m simulator, diagnostics, Merkle settlement, MAP-Elites, `bot.ts` exporter | **72** |
-| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal v5, 15 API routes, 60s `instrumentation.ts` heartbeat, EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **88** |
+| [`apps/web/`](./apps/web) | `@radema/web` | Next.js 15 App Router Live Terminal v5, 15 API routes, 60s `instrumentation.ts` heartbeat, EIP-191 auth, Postgres & JSON repositories, `wagmi`/`viem` | **89** |
 | [`scripts/`](./scripts) | — | Pre-release OPSEC & secret scanner (`scripts/check-opsec.mjs`) | — |
 | [`docs/`](./docs) | — | Animated architecture visuals, security review & external dependency audit ([`SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md)), and launch guide ([`LAUNCH_RUNBOOK.md`](./docs/LAUNCH_RUNBOOK.md)) | — |
 
@@ -180,8 +183,8 @@ curl -sS https://radema.trade/api/arena | jq '{epochId: .currentEpochId, marketS
 # 2. Inspect settled historical rounds & All-Time Hall of Fame aggregates
 curl -sS https://radema.trade/api/hall-of-fame | jq '{roundsAnalyzed, latestEpochId, champion: .topAgents[0].name, championWins: .topAgents[0].wins}'
 
-# 3. Inspect Walk-Away Vault v2 telemetry & passive stream configuration
-curl -sS https://radema.trade/api/vault | jq '{chainId, chainName, configured, passiveFeeBps: .passiveStream.passiveFeeBps}'
+# 3. Inspect live Mainnet Walk-Away Vault v2 balance, lock status & passive stream
+curl -sS https://radema.trade/api/vault | jq '{chainId, configured, configLocked, vaultAddress, rdmaTokenAddress, vaultBalanceWei, totalStakedWei}'
 
 # 4. Verify RademaVault v2 immutable bytecode directly on Elysium Mainnet RPC (99901)
 curl -sS -X POST https://rpc.elysium.kinetiq.xyz -H "Content-Type: application/json" \
@@ -197,7 +200,7 @@ curl -sS -X POST https://rpc.elysium.kinetiq.xyz -H "Content-Type: application/j
 
 | Component | Address / Proof | Role & Verification Status |
 | :--- | :--- | :--- |
-| **`RademaVault v2` (Immutable)** | [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) | **Source Verified ✓** · `18,672 B` (`Solidity 0.8.24` Paris) · Block `18711827` · Tx [`0x6d23...77a5`](https://elysium.kinetiq.xyz/explorer/tx/0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5) |
+| **`RademaVault v2` (Immutable)** | [`0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f`](https://elysium.kinetiq.xyz/explorer/address/0x63c6F9fDA168Ad8A3E1cF28670f1381bD2DdbF5f#code) | **Source Verified & Permanently Locked (`configLocked = true`) ✓** · `18,672 B` (`Solidity 0.8.24` Paris) · Block `18711827` · Tx [`0x6d23...77a5`](https://elysium.kinetiq.xyz/explorer/tx/0x6d2307c0d4844c44f6941d7859ef0b040fbdddef988c251ea83eda715cfc77a5) |
 | **Owner (`Ownable2Step`)** | [`0x3C3945BAF4303C54357195c4574A2826678A9a3E`](https://elysium.kinetiq.xyz/explorer/address/0x3C3945BAF4303C54357195c4574A2826678A9a3E) | Zero custody — restricted strictly to 24h timelocked keeper rotation & non-custodial 1h optimistic veto |
 | **Settlement Hot Keeper** | [`0x67abd45ef128Aff9760FeE912737502f3c3b33C8`](https://elysium.kinetiq.xyz/explorer/address/0x67abd45ef128Aff9760FeE912737502f3c3b33C8) | Isolated `finalizeEpoch`-only relay (`<=15%` EWMR on-chain cap + 1h claim delay) |
 | **Team & Compute Treasury** | [`0xedC8eA717C854C7DeCCBA4CFBA80EBc9dc64b8df`](https://elysium.kinetiq.xyz/explorer/address/0xedC8eA717C854C7DeCCBA4CFBA80EBc9dc64b8df) | Transparent `30%` Montra creator-fee recipient (`70%` routes permanently to `RademaVault v2`) |
@@ -239,7 +242,7 @@ Open `http://localhost:3000` — local mode works out of the box without a deplo
 ### Verification Suite
 
 ```bash
-# Run all 189 tests across contracts, engine, and web
+# Run all 190 tests across contracts, engine, and web
 pnpm test
 
 # Type-check & production build
