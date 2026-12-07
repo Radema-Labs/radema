@@ -131,8 +131,12 @@ export function VerificationProofsView({
 
   const finalizedEpochIds = useMemo(() => {
     const idSet = new Set<number>();
+    const maxVaultEpoch =
+      vault?.configured && vault.currentEpochId > 0 ? vault.currentEpochId : null;
     for (const id of arena?.recentEpochIds ?? []) {
-      if (id > 0) idSet.add(id);
+      if (id > 0 && (maxVaultEpoch === null || id <= maxVaultEpoch)) {
+        idSet.add(id);
+      }
     }
     const lastFin = vault?.lastFinalizedEpoch ?? 0;
     for (let id = lastFin; id >= Math.max(1, lastFin - 24); id -= 1) {
@@ -142,7 +146,7 @@ export function VerificationProofsView({
       idSet.add(initialEpochId);
     }
     return [...idSet].sort((a, b) => b - a);
-  }, [arena?.recentEpochIds, initialEpochId, vault?.lastFinalizedEpoch]);
+  }, [arena?.recentEpochIds, initialEpochId, vault?.configured, vault?.currentEpochId, vault?.lastFinalizedEpoch]);
 
   const [selectedEpochId, setSelectedEpochId] = useState<number | null>(
     () => (initialEpochId && initialEpochId > 0 ? initialEpochId : finalizedEpochIds[0] ?? null),

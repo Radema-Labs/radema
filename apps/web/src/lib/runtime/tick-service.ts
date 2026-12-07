@@ -2819,7 +2819,19 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     liveAnchors,
     liveFeatureContext,
   );
-  const recentEpochIds = await repo.listEpochIds();
+  const rawEpochIds = await repo.listEpochIds();
+  // When RademaVault is active, exclude legacy pre-vault local-clock epoch IDs (> on-chain ceiling).
+  const maxRecentEpochId =
+    vaultAddress && state.currentEpochId > 0
+      ? Math.max(
+          state.currentEpochId,
+          (await resolveNextEpochIdForArena(state.currentEpochId)) - 1,
+        )
+      : null;
+  const recentEpochIds =
+    maxRecentEpochId !== null
+      ? rawEpochIds.filter((id) => id > 0 && id <= maxRecentEpochId)
+      : rawEpochIds;
 
   const nextState: ArenaState = {
     version: 1,

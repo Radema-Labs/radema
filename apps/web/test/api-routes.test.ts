@@ -3914,6 +3914,86 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(result.settledEpochId).toBe(4);
       expect(result.state.currentEpochId).toBe(5);
     });
+
+    it('excludes legacy pre-vault local-clock epoch IDs (> on-chain currentEpochId) from Hall of Fame when vault is configured', async () => {
+      resetHallOfFameCacheForTesting();
+      resetPreviewMarketCacheForTesting();
+      process.env.NEXT_PUBLIC_VAULT_ADDRESS = '0x9999999999999999999999999999999999999999';
+
+      const makeProof = (epochId: number, botId: string, netReturnPct: number): EpochProofSnapshot => ({
+        epochId,
+        status: 'FINALIZED',
+        settledAtMs: Date.now() - 10_000,
+        epochStartMs: Date.now() - 1_800_000,
+        epochEndMs: Date.now() - 10_000,
+        epochEndBlockHash: `0x${'11'.repeat(32)}`,
+        snapshotCid: `0x${'22'.repeat(32)}`,
+        merkleRoot: `0x${'00'.repeat(32)}`,
+        epochBudgetWei: '0',
+        totalEpochPayoutWei: '0',
+        unallocatedReserveWei: '0',
+        activeSkillPoolWei: '0',
+        activeStakePoolWei: '0',
+        holderYieldPoolWei: '0',
+        superDrawPoolWei: '0',
+        emptyActiveFallbackApplied: false,
+        superDrawWinners: [],
+        entries: [],
+        proofs: {},
+        strategies: [
+          {
+            id: botId,
+            origin: 'genesis',
+            asset: 'HYPE',
+            canonicalDSL: 'tanh(zscore(ret(12), 48))',
+            stopLossBps: 400,
+            cooldownBars: 2,
+            epochSharpe: 2.0,
+            epochMmc: 1.5,
+            tStat: 2.5,
+            maxDrawdown: 0.01,
+            subWinPos: 3,
+            passedGate: true,
+            uniqueness: 1,
+            qualityScore: 3.0,
+            netReturnPct,
+          },
+        ],
+      });
+
+      await repo.saveEpochProof(makeProof(51, 'MAINNET-CHAMP', 1.25));
+      await repo.saveEpochProof(makeProof(16362, 'LEGACY-PREVAULT-GHOST', 9.99));
+
+      const selCurrentEpoch = toFunctionSelector('currentEpochId()');
+      globalThis.fetch = createSyntheticHyperliquidFetch({
+        rpcHandler: (rpc) => {
+          if (rpc.method === 'eth_call') {
+            const data = String(((rpc.params?.[0] ?? {}) as { data?: string }).data ?? '').toLowerCase();
+            if (data.startsWith(selCurrentEpoch)) {
+              return encodeAbiParameters([{ type: 'uint256' }], [52n]);
+            }
+          }
+          return '0x0';
+        },
+      });
+
+      const res = await getHallOfFame(
+        new NextRequest('http://localhost:3000/api/hall-of-fame', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '198.51.100.155' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        latestEpochId: number | null;
+        roundsAnalyzed: number;
+        topAgents: Array<{ id: string }>;
+      };
+
+      expect(body.latestEpochId).toBe(51);
+      expect(body.roundsAnalyzed).toBe(1);
+      expect(body.topAgents.map((a) => a.id)).toEqual(['MAINNET-CHAMP']);
+    });
   });
 });
 

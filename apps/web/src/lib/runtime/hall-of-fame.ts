@@ -8,6 +8,7 @@ import type {
   StoredPickemRecord,
 } from '@/lib/repo/types';
 import { rankPublicProofStrategies } from '@/lib/runtime/pickem';
+import { getConfiguredVaultAddress, resolveNextEpochIdForArena } from '@/lib/runtime/tick-service';
 
 export const MAX_HOF_EPOCHS = 48;
 export const MAX_HOF_ROWS = 15;
@@ -166,8 +167,18 @@ export async function buildHallOfFameAggregate(
     repo.getArenaState().catch(() => null),
   ]);
 
+  const vaultConfigured = getConfiguredVaultAddress() !== null;
+  const maxValidVaultEpochId = vaultConfigured
+    ? Math.max(0, (await resolveNextEpochIdForArena(arenaState?.currentEpochId ?? 0)) - 1)
+    : null;
+
   const sortedEpochIdsDesc = [...allEpochIds]
-    .filter((id) => Number.isInteger(id) && id > 0)
+    .filter(
+      (id) =>
+        Number.isInteger(id) &&
+        id > 0 &&
+        (maxValidVaultEpochId === null || maxValidVaultEpochId === 0 || id <= maxValidVaultEpochId),
+    )
     .sort((a, b) => b - a);
   const allEpochIdSet = new Set(sortedEpochIdsDesc);
 
