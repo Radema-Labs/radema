@@ -416,15 +416,26 @@ export function RoadmapChangelogModal({
 
             {/* Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] bg-[#07090D]/90 px-6 py-4">
-              <a
-                href="https://github.com/Radema-Labs/radema"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 font-mono text-xs text-[#9FA8BE] transition-colors hover:text-[#FFD166]"
-              >
-                Open-source repository on GitHub (Radema-Labs/radema)
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              <div className="flex flex-wrap items-center gap-4">
+                <a
+                  href="https://x.com/radematrade"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-mono text-xs text-[#9FA8BE] transition-colors hover:text-[#FFD166]"
+                >
+                  X (@radematrade)
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+                <a
+                  href="https://github.com/Radema-Labs/radema"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-mono text-xs text-[#9FA8BE] transition-colors hover:text-[#FFD166]"
+                >
+                  GitHub (Radema-Labs/radema)
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
               <button
                 type="button"
                 onClick={onClose}

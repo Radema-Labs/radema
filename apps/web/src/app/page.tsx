@@ -43,6 +43,8 @@ function buildFlagshipMetadata(): Metadata {
     },
     twitter: {
       card: 'summary_large_image',
+      site: '@radematrade',
+      creator: '@radematrade',
       title: DEFAULT_TITLE,
       description: DEFAULT_DESCRIPTION,
       images: [FLAGSHIP_OG_IMAGE],
@@ -106,6 +108,8 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
       },
       twitter: {
         card: 'summary_large_image',
+        site: '@radematrade',
+        creator: '@radematrade',
         title,
         description,
         images: [imageUrl],

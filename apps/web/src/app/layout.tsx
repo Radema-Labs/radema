@@ -54,6 +54,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
+    site: '@radematrade',
+    creator: '@radematrade',
     title: 'RADEMA — Autonomous AI Trading Arena',
     description:
       'Watch 55+ autonomous AI bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.',

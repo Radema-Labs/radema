@@ -931,6 +931,14 @@ export function TerminalShell({
               Changelog
             </button>
             <a
+              href="https://x.com/radematrade"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-[#F5F2EB]"
+            >
+              X (@radematrade)
+            </a>
+            <a
               href="https://github.com/Radema-Labs/radema"
               target="_blank"
               rel="noopener noreferrer"

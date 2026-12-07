@@ -379,6 +379,19 @@ export function TelemetryRibbon({
             <span className="hidden xl:inline">Roadmap</span>
           </button>
 
+          <a
+            href="https://x.com/radematrade"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Follow RADEMA on X (@radematrade)"
+            title="Follow @radematrade on X"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.025] p-1.5 text-[#9FA8BE] transition-colors hover:border-[#F5A623]/35 hover:text-[#F5F2EB]"
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+            </svg>
+          </a>
+
           <button
             type="button"
             onClick={onOpenHowItWorks}
