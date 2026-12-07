@@ -1,6 +1,6 @@
 # RADEMA Security Review, Threat Model & External Dependency Audit
 
-> **Audit Status:** Completed multi-layer **Internal Adversarial Security Review** verified by **182 automated tests** running publicly on GitHub Actions CI (`29` Solidity/Hardhat + `68` Engine/Quant + `85` Web/API/Auth). **An independent third-party smart contract audit has not yet been performed and is planned post-launch.**
+> **Audit Status:** Completed multi-layer **Internal Adversarial Red-Team Security Reviews** (including a 10-commit Pre-Launch Hardening & Independent Verification pass at `48d9e1c`) verified by **189 automated tests** running publicly on GitHub Actions CI (`29` Solidity/Hardhat + `72` Engine/Quant + `88` Web/API/Auth). **An independent third-party smart contract audit has not yet been performed and is planned post-launch.**
 
 ---
 
@@ -42,6 +42,10 @@ The following issues were discovered during internal red-team audits and resolve
 | **Backend / Auth** | `X-Real-Ip` header could bypass rate limiting if forged behind proxies; SIWE nonces needed strict Domain/URI/Chain binding. | Hardened client IP extraction in `rate-limit.ts` and enforced single-use Domain/URI/Chain-bound EIP-191 verification in `auth-session.ts`. | `apps/web` (`85` tests) |
 | **Backend / Privacy** | Mid-epoch user strategies must never leak into public bot MMC scoring or unrevealed scalar telemetry. | Isolated mid-epoch user agents from public MMC/uniqueness calculation and unconditionally stripped unrevealed `dsl`, `salt`, `positions`, `returns`, and `equityCurve` until settlement. | `apps/web` (`85` tests) |
 | **Settlement / Ops** | Public GitHub Actions 5m cron experienced 60–75m scheduling throttling, risking delayed rounds; historical `blockNumber` staker reads failed on non-archive RPC nodes. | Added built-in 60s server heartbeat (`apps/web/src/instrumentation.ts`) guarded by Postgres `pg_try_advisory_lock`, switched staker reads to `latestBlockNumber` with `Multicall3` fallback, and added `client.on('error')` on pooled advisory-lock connections. | Live Railway Postgres + `apps/web` tests |
+| **Engine (Pre-Launch Red-Team)** | Tiny-position scaling (`0.05` / `0.049` dust bars) bypassed `5%` MDD, static `0.1` mirrors passed with 1 entry bar, failing user Sybils could skew unweighted `rMeanPeer` MMC, and `rho^4` uniqueness allowed `4x+` Sybil amplification. | Added position-normalized MDD across all non-flat bars (`\|pos\| >= 1e-6`), enforced post-entry `rebalanceBars >= 2` (`k > 0`) & `meanAbsPosition >= 0.15`, restricted Pass 2 MMC to protocol + passing peers with unit-vol normalization, and tightened uniqueness to `rho^2` (`278efec`). | `packages/engine` (`72` tests) |
+| **Engine / Settlement (Pre-Launch Red-Team)** | Missing closing Hyperliquid candles at `:00`/`:30` could be silently forward-filled as flat `0%` bars during immediate settlement. | Tracked `matchedEvalBars` & `hasFinalEvalBar` in `hypercore.ts` (`7abfa63`) and enforced a `15s` settlement grace window plus `hasFinalEvalBar === true` and `>= 90%` real-bar coverage before `settleCompletedEpoch` (`48d9e1c`). | `packages/engine` + `apps/web` (`189` tests) |
+| **Backend / Security (Pre-Launch Red-Team)** | Unconditional `CF-Connecting-IP` trust bypassed Railway rate limits; LLM endpoints lacked per-wallet limits & output token caps; `AUTH_SESSION_SECRET` fell back to `CRON_SECRET`; Pick'em HoF queries risked cross-epoch/intra-epoch eviction. | Gated `CF-Connecting-IP` behind `TRUST_CF_CONNECTING_IP=1` (`fa9e084`), added 12/hr per-wallet LLM caps (`e58a314`) + `512` token caps (`a6c676b`), isolated production `AUTH_SESSION_SECRET >= 32` chars (`3dcb1c9`), switched HoF Pick'em to a single SQL `ROW_NUMBER() OVER (PARTITION BY epoch_id ORDER BY created_at_ms ASC)` query (`5c75254`), rate-limited + LRU-cached `/proof` (`8b82267`), and capped commits at `256/epoch` with chain-head clock check (`96e133e`). | `apps/web` (`88` tests) |
+| **Settlement / Privacy (Pre-Launch Red-Team)** | Zero-lockup stakers entering/exiting during catch-up could be pruned before the next epoch; post-broadcast crash recovery for historical `PENDING` proofs was unreachable; `!unlocked` `liveAnchors`/`agentBrains` leaked continuous `positionWeight`/`conviction`; Railway without `DATABASE_URL` wasn't flagged ephemeral. | Switched staker discovery to `dwellWeightedAt` (`lastUpdateTime > epochEndSec`) + pinned `scannedToBlock` to `pinnedBlockNumber`, added Phase 0 `listPendingEpochProofs()` reconciliation (non-bricking on vetoed history), `confirmations: 2`, `>4,800`-bar empty catch-up, `!unlocked` quantization (`positionWeight`, `conviction`, `plainThought`, `tradeMarkers`), sealed user telemetry zeroing, `400`-batch `6x` concurrent multicall, 12-peer `/preview` cache, and `RAILWAY_ENVIRONMENT` ephemeral guard (`5c75254`, `48d9e1c`). | `apps/web` (`88` tests) + live `radema.trade` check |
 
 ---
 
@@ -51,7 +55,7 @@ Every outbound network dependency across the entire monorepo (`contracts/`, `pac
 
 | External Dependency | Endpoint / Protocol | Used By | Purpose | Failure Mode & Trust Boundary |
 | :--- | :--- | :--- | :--- | :--- |
-| **HyperCore Public Info API** | `POST https://api.hyperliquid.xyz/info` | `packages/engine/src/market/hypercore.ts`, `packages/engine/src/export/bot-exporter.ts` | Public read-only 1-minute OHLCV candles, funding history, and perp mark/index prices (`HYPE`, `BTC`, `ETH`, `SOL`). No API key or private credentials. | Bounded timeouts & retries; settlement halts cleanly rather than fabricating synthetic candles if market data is unavailable. |
+| **HyperCore Public Info API** | `POST https://api.hyperliquid.xyz/info` | `packages/engine/src/market/hypercore.ts`, `packages/engine/src/export/bot-exporter.ts` | Public read-only 1-minute OHLCV candles, funding history, and perp mark/index prices (`HYPE`, `BTC`, `ETH`, `SOL`). No API key or private credentials. | Bounded timeouts & retries; settlement waits `15s` past epoch end and strictly verifies `hasFinalEvalBar` + `>= 90%` real candle coverage (halting cleanly as `STALE` rather than settling synthetic forward-filled bars). |
 | **HyperCore Public WebSocket** | `wss://api.hyperliquid.xyz/ws` | `apps/web/src/lib/hooks/useHyperCoreStream.ts` | Client-side real-time mid-price stream (`allMids`) for live mark-to-market UI rendering. | Read-only display telemetry; settlement always computes strictly from closed server-fetched 1m bars. |
 | **Elysium L2 JSON-RPC** | `https://rpc.elysium.kinetiq.xyz` (`99901`) / `https://testnet-rpc.elysium.kinetiq.xyz` (`99801`) | `apps/web/src/lib/chains.ts`, `apps/web/src/lib/runtime/tick-service.ts`, `contracts/hardhat.config.ts` | Reading `RademaVault` state (`totalStaked`, `epochs`, `claimed`), verifying user `commitStrategy` receipts, and submitting keeper `finalizeEpoch` transactions. | User wallet writes execute strictly client-side via `wagmi`/`viem`. Hot keeper key can only call `finalizeEpoch` (capped at `<=15%` reserve + 1h optimistic veto window; cannot withdraw or sweep funds). |
 | **PostgreSQL** | `DATABASE_URL` via `pg` (`^8.13.0`) | `apps/web/src/lib/repo/postgres-repo.ts` | Persistent storage for rounds, `PENDING`/`FINALIZED` Merkle proofs, strategy preimages, Pick'em picks, and `pg_try_advisory_lock` settlement serialization. | Parameterized SQL queries only (no string interpolation). Optional in local development (falls back to local JSON repository). |
@@ -68,7 +72,7 @@ Every outbound network dependency across the entire monorepo (`contracts/`, `pac
 
 ## 4. Independent Verification & Reproducibility
 
-Anyone can audit dependencies, OPSEC hygiene, static types, and all 182 automated tests locally in under 60 seconds:
+Anyone can audit dependencies, OPSEC hygiene, static types, and all 189 automated tests locally in under 60 seconds:
 
 ```bash
 # 1. Install locked workspace dependencies
@@ -77,7 +81,7 @@ pnpm install --frozen-lockfile
 # 2. Verify zero leaked keys, paths, or credentials across tracked files
 pnpm opsec
 
-# 3. Run all 182 automated tests (29 Hardhat + 68 Engine + 85 Web)
+# 3. Run all 189 automated tests (29 Hardhat + 72 Engine + 88 Web)
 pnpm test
 
 # 4. Run full TypeScript strict checks across all 3 packages

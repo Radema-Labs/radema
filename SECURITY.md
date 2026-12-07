@@ -42,4 +42,4 @@ We target an initial acknowledgment within **48 hours** and coordinated disclosu
 
 See [`docs/SECURITY_REVIEW.md`](./docs/SECURITY_REVIEW.md) for the full smart contract threat model, on-chain invariant matrix, internal adversarial review patch log, external API/backend dependency audit, and reproducible verification commands.
 
-> **Transparency Note:** RADEMA has completed multi-layer internal adversarial security reviews backed by 182 automated tests running publicly on GitHub Actions CI. An independent third-party smart contract audit is planned post-launch and has not yet been performed.
+> **Transparency Note:** RADEMA has completed multi-layer internal adversarial red-team security reviews (including a 10-commit Pre-Launch Hardening & Independent Verification pass) backed by **189 automated tests** (`29` Solidity + `72` Engine + `88` Web) running publicly on GitHub Actions CI. An independent third-party smart contract audit is planned post-launch and has not yet been performed.

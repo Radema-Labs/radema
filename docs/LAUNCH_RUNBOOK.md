@@ -36,7 +36,7 @@ export INITIAL_OWNER="0x..."      # Owner / multisig address
 export INITIAL_KEEPER="0x..."     # Dedicated gas-only keeper address
 export EPOCH_DURATION="1800"      # 30 minutes (30 x 1m bars)
 
-# 1. Compile and run all 27 invariant tests
+# 1. Compile and run all 29 invariant tests
 pnpm --filter @radema/contracts test
 
 # 2. Deploy RademaVault to Elysium Testnet (99801)
@@ -156,8 +156,9 @@ GROQ_API_KEY=
 
 > **Mandatory Settlement Invariants:**
 > - `VAULT_DEPLOY_BLOCK` MUST be set to the exact block number where `RademaVault` was deployed (Elysium produces ~10 blocks/sec, so lookback scanning without a deploy block is rejected by the settlement keeper).
-> - `AUTH_SESSION_SECRET` signs stateless EIP-191 staker session cookies (`radema_staker_session`) across serverless Vercel lambdas (falls back to `CRON_SECRET` only if unset, and fails closed if neither is set in production).
-> - `NEXT_PUBLIC_APP_URL` configures canonical OpenGraph/Twitter metadata URLs.
+> - `AUTH_SESSION_SECRET` signs stateless EIP-191 staker session cookies (`radema_staker_session`) and MUST be at least 32 characters and strictly distinct from `CRON_SECRET` (production fails closed if unset or `< 32` chars).
+> - Keep `TRUST_CF_CONNECTING_IP` unset on Railway/direct hosts (set to `1` only if origin traffic is strictly firewall-locked behind Cloudflare).
+> - `NEXT_PUBLIC_APP_URL` configures canonical OpenGraph/Twitter metadata URLs (`https://radema.trade`).
 
 3. Deploy and confirm `https://<your-domain>/api/arena` and `https://<your-domain>/api/vault` return `200 OK` with live HyperCore data and `configured: true`.
 
@@ -180,13 +181,13 @@ Trigger **Actions → RADEMA 5-Min Engine Tick → Run workflow** manually once 
 Run every verification gate locally before tagging a production release:
 
 ```bash
-# 1. Smart contract invariants (27/27)
+# 1. Smart contract invariants (29/29)
 pnpm --filter @radema/contracts test
 
-# 2. Quantitative engine & settlement invariants (51/51)
+# 2. Quantitative engine & settlement invariants (72/72)
 pnpm --filter @radema/engine test
 
-# 3. API routes, repository & stream tests (56/56)
+# 3. API routes, repository & stream tests (88/88)
 pnpm --filter @radema/web test
 
 # 4. Strict TypeScript & Next.js production build
@@ -202,6 +203,8 @@ pnpm opsec
 - [ ] `configLocked() == true` confirmed after `configureMontra()`.
 - [ ] `7000 / 3000` Montra `FeeSplitter` recipients verified on-chain.
 - [ ] `KEEPER_PRIVATE_KEY` holds gas-only `HYPE` and is distinct from `INITIAL_OWNER` and `TEAM_TREASURY`.
+- [ ] `AUTH_SESSION_SECRET` (`>= 32` chars, distinct from `CRON_SECRET`) verified in production env and `TRUST_CF_CONNECTING_IP` left unset unless origin-locked to Cloudflare.
 - [ ] `DATABASE_URL` verified persistent (`ephemeral: false` in `GET /api/arena`).
+- [ ] 24/7 `EpochFinalized` watchtower / alerting configured for the 1-hour optimistic veto window.
 - [ ] GitHub Actions 5m cron returns `200 OK`.
 - [ ] `pnpm opsec` passes with `0` violations.
