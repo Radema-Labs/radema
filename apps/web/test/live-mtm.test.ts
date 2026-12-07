@@ -966,4 +966,30 @@ describe('computeRaceTrackRunners (Kinetic Live Race Track Solver)', () => {
     expect(atMin3.runners[0]!.livePosition).toBe(1);
     expect(atMin3.runners[1]!.livePosition).toBe(0);
   });
+
+  it('deduplicates functionally identical same-asset tied clones so distinct strategies fill the 5 lanes', () => {
+    const strategies: PublicScoredStrategy[] = [
+      makePublicTestStrategy({ id: 'HYPE-CLONE-1', name: 'HYPE Alpha', asset: 'HYPE', origin: 'symbolic', netReturnPct: 0.998 }),
+      makePublicTestStrategy({ id: 'HYPE-CLONE-2', name: 'HYPE Clone B', asset: 'HYPE', origin: 'symbolic', netReturnPct: 0.998 }),
+      makePublicTestStrategy({ id: 'HYPE-CLONE-3', name: 'HYPE Clone C', asset: 'HYPE', origin: 'symbolic', netReturnPct: 0.998 }),
+      makePublicTestStrategy({ id: 'HYPE-ALT', name: 'HYPE Lookback', asset: 'HYPE', origin: 'symbolic', netReturnPct: 0.761 }),
+      makePublicTestStrategy({ id: 'SOL-1', name: 'SOL Reversal', asset: 'SOL', origin: 'genesis', netReturnPct: -0.028 }),
+      makePublicTestStrategy({ id: 'BTC-1', name: 'BTC Vol-Regime', asset: 'BTC', origin: 'genesis', netReturnPct: -0.091 }),
+      makePublicTestStrategy({ id: 'ETH-1', name: 'ETH Scalper', asset: 'ETH', origin: 'genesis', netReturnPct: -0.479 }),
+    ];
+
+    const model = computeRaceTrackRunners({
+      strategies,
+      metricsById: {},
+      liveRankedIds: strategies.map((s) => s.genome.id),
+    });
+
+    expect(model.runners.map((r) => r.id)).toEqual([
+      'HYPE-CLONE-1',
+      'HYPE-ALT',
+      'SOL-1',
+      'BTC-1',
+      'ETH-1',
+    ]);
+  });
 });

@@ -330,8 +330,26 @@ export function EquityCurveChart({
       return null;
     }
 
-    // Hard cap: Top 3 live agents + optional 4th (highlighted / selected / connected user's agent)
-    const plotted = orderedStrategies.slice(0, 3);
+    // Hard cap: Top 3 behaviorally distinct live agents + optional 4th (highlighted / selected / user's agent)
+    const plotted: PublicScoredStrategy[] = [];
+    const seenCurves = new Set<string>();
+    const skippedDuplicates: PublicScoredStrategy[] = [];
+    for (const strat of orderedStrategies) {
+      const live = metricsById[strat.genome.id];
+      const pct = live ? live.liveReturnPct : strat.simulation.netReturnPct;
+      const curveKey = `${strat.genome.asset}:${Math.round(pct * 100)}`;
+      if (!seenCurves.has(curveKey)) {
+        seenCurves.add(curveKey);
+        plotted.push(strat);
+        if (plotted.length >= 3) break;
+      } else {
+        skippedDuplicates.push(strat);
+      }
+    }
+    for (const dup of skippedDuplicates) {
+      if (plotted.length >= 3) break;
+      plotted.push(dup);
+    }
     const extraCandidateIds = [highlightedGenomeId, selectedGenomeId, myUserAgentId];
     for (const extraId of extraCandidateIds) {
       if (plotted.length >= MAX_PLOTTED_AGENTS) break;
@@ -536,10 +554,26 @@ export function EquityCurveChart({
 
     const byId = new Map(strategies.map((s) => [s.genome.id, s]));
     const topTwo: PublicScoredStrategy[] = [];
+    let firstKey: string | null = null;
+    let firstFallback: PublicScoredStrategy | null = null;
     for (const id of liveRankedIds) {
       const s = byId.get(id);
-      if (s) topTwo.push(s);
-      if (topTwo.length >= 2) break;
+      if (!s) continue;
+      const m = metricsById[s.genome.id];
+      const pct = m ? m.liveReturnPct : s.simulation.netReturnPct;
+      const key = `${s.genome.asset}:${Math.round(pct * 100)}`;
+      if (topTwo.length === 0) {
+        topTwo.push(s);
+        firstKey = key;
+      } else if (key !== firstKey) {
+        topTwo.push(s);
+        break;
+      } else if (!firstFallback) {
+        firstFallback = s;
+      }
+    }
+    if (topTwo.length === 1 && firstFallback) {
+      topTwo.push(firstFallback);
     }
     if (topTwo.length < 2) return null;
     const first = topTwo[0]!;

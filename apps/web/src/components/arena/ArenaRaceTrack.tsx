@@ -183,7 +183,21 @@ export function computeRaceTrackRunners({
   });
 
   const cap = Math.max(1, Math.floor(maxRunners));
-  const selected = rawEntries.slice(0, cap);
+  // Deduplicate functionally identical same-asset clones (identical rounded return & direction)
+  // so the 5 broadcast lanes showcase distinct strategies instead of 5 tied clones of one parent.
+  const seenBehaviorKeys = new Set<string>();
+  const distinctEntries: typeof rawEntries = [];
+  const duplicateEntries: typeof rawEntries = [];
+  for (const entry of rawEntries) {
+    const behaviorKey = `${entry.strategy.genome.asset}:${Math.round(entry.pct * 100)}:${entry.livePosition}`;
+    if (!seenBehaviorKeys.has(behaviorKey)) {
+      seenBehaviorKeys.add(behaviorKey);
+      distinctEntries.push(entry);
+    } else {
+      duplicateEntries.push(entry);
+    }
+  }
+  const selected = [...distinctEntries, ...duplicateEntries].slice(0, cap);
 
   const minRunnerPct = Math.min(0, ...selected.map((r) => r.pct));
   const maxRunnerPct = Math.max(0, ...selected.map((r) => r.pct));
