@@ -3072,22 +3072,27 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(first.avgQualityScore).toBeCloseTo(5.0, 6);
       expect(first.latestEpochId).toBe(2);
 
-      // GEN-002: 0 wins, 2 podiums -> ranks #2 ahead of 1-podium strategies
+      // Positive-first champion ranking: profitable USR-E2-CHAMP (+15%, avgQ 5.5) ranks #2
+      // ahead of GEN-003 (+3.02%) and negative-return GEN-002 (-0.25%)
       const second = body.topAgents[1];
-      expect(second.id).toBe('GEN-002');
-      expect(second.wins).toBe(0);
-      expect(second.podiums).toBe(2);
-      expect(second.rounds).toBe(2);
-      // (1.05 * 0.95 - 1) * 100 = -0.25%
-      expect(second.cumulativeReturnPct).toBeCloseTo(-0.25, 6);
-
-      // Settled user champion USR-E2-CHAMP: 0 wins, 1 podium, avgQuality 5.5 -> ranks #3 ahead of GEN-003 (avgQuality 1.75)
-      const third = body.topAgents[2];
-      expect(third.id).toBe('USR-E2-CHAMP');
-      expect(third.origin).toBe('user');
-      expect(third.wallet).toBe('0x1234…abcd');
-      expect(third.canonicalDSL).toBe('tanh(0.9 * zscore(12))');
+      expect(second.id).toBe('USR-E2-CHAMP');
+      expect(second.origin).toBe('user');
+      expect(second.wallet).toBe('0x1234…abcd');
+      expect(second.canonicalDSL).toBe('tanh(0.9 * zscore(12))');
       expect(rawText).not.toContain(userWallet);
+
+      const third = body.topAgents[2];
+      expect(third.id).toBe('GEN-003');
+      expect(third.cumulativeReturnPct).toBeGreaterThan(0);
+
+      // GEN-002: negative cumulativeReturnPct (-0.25%) ranks below profitable champions
+      const fourth = body.topAgents[3];
+      expect(fourth.id).toBe('GEN-002');
+      expect(fourth.wins).toBe(0);
+      expect(fourth.podiums).toBe(2);
+      expect(fourth.rounds).toBe(2);
+      // (1.05 * 0.95 - 1) * 100 = -0.25%
+      expect(fourth.cumulativeReturnPct).toBeCloseTo(-0.25, 6);
     });
 
     it('ranks topPredictors accurately, sets isYou only for the caller, and never leaks raw spectatorId', async () => {

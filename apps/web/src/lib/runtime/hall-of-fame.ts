@@ -288,14 +288,30 @@ export async function buildHallOfFameAggregate(
       cooldownBars: acc.cooldownBars,
     }))
     .sort((a, b) => {
-      if (b.wins !== a.wins) return b.wins - a.wins;
-      if (b.podiums !== a.podiums) return b.podiums - a.podiums;
-      if (b.avgQualityScore !== a.avgQualityScore) {
-        return b.avgQualityScore - a.avgQualityScore;
+      const aPositive = a.cumulativeReturnPct > 0 ? 1 : 0;
+      const bPositive = b.cumulativeReturnPct > 0 ? 1 : 0;
+      if (bPositive !== aPositive) return bPositive - aPositive;
+
+      if (aPositive === 1) {
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        if (b.avgQualityScore !== a.avgQualityScore) {
+          return b.avgQualityScore - a.avgQualityScore;
+        }
+        if (b.cumulativeReturnPct !== a.cumulativeReturnPct) {
+          return b.cumulativeReturnPct - a.cumulativeReturnPct;
+        }
+        if (b.podiums !== a.podiums) return b.podiums - a.podiums;
+        return a.id.localeCompare(b.id);
       }
+
       if (b.cumulativeReturnPct !== a.cumulativeReturnPct) {
         return b.cumulativeReturnPct - a.cumulativeReturnPct;
       }
+      if (b.avgQualityScore !== a.avgQualityScore) {
+        return b.avgQualityScore - a.avgQualityScore;
+      }
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (b.podiums !== a.podiums) return b.podiums - a.podiums;
       return a.id.localeCompare(b.id);
     })
     .slice(0, MAX_HOF_ROWS)
