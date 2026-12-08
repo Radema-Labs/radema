@@ -21,6 +21,8 @@ import {
   evaluateStrategy,
   fetchAlignedMarketBundle,
   GENESIS_GENOMES,
+  isWallStreetAsset,
+  MARKET_SPECS,
   mutateWithOptionalLLM,
   parseRademaDSL,
   PREVIEW_BARS,
@@ -275,13 +277,7 @@ function isFormingBarInCooldown(item: ScoredStrategy): boolean {
 
 function formatEventPrice(asset: AssetSymbol, price: number): string {
   if (!Number.isFinite(price) || price <= 0) return '0.00';
-  if (asset === 'BTC') {
-    return price.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  }
-  if (asset === 'ETH' || asset === 'SOL') {
-    return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  const digits = price < 100 ? 3 : 2;
+  const digits = MARKET_SPECS[asset]?.priceDecimals ?? 2;
   return price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
@@ -310,6 +306,7 @@ function buildLiveAnchorsFromBundle(
   for (const item of scored) {
     const asset = item.genome.asset;
     const series = bundle.series[asset];
+    if (!series || series.candles.length === 0) continue;
     const candles = series.candles;
     const evalStart = series.evalStartIndex;
     const positions = item.simulation.positions;
@@ -372,6 +369,9 @@ function buildLiveAnchorsFromBundle(
 
 function buildBenchmarkAnchorFromBundle(bundle: AlignedMarketBundle): BenchmarkAnchor | null {
   const hypeSeries = bundle.series.HYPE;
+  if (!hypeSeries || hypeSeries.candles.length === 0) {
+    return null;
+  }
   const candles = hypeSeries.candles;
   const lastCandle = candles[candles.length - 1];
   const startCandle = candles[Math.max(0, hypeSeries.evalStartIndex - 1)];
@@ -399,6 +399,7 @@ function buildProtocolTradeEventsFromBundle(
 
     const asset = item.genome.asset;
     const series = bundle.series[asset];
+    if (!series || series.candles.length === 0) continue;
     const candles = series.candles;
     const evalStart = series.evalStartIndex;
     const positions = item.simulation.positions;
@@ -1257,6 +1258,10 @@ function computeAssetVolRatios(
 
   for (const asset of ASSETS) {
     const series = bundle.series[asset];
+    if (!series || series.candles.length === 0) {
+      ratios[asset] = 1;
+      continue;
+    }
     const lastIdx = Math.max(0, series.candles.length - 1);
     const shortVolArr = ctx.getFeatureSeries(asset, { kind: 'feat1n', fn: 'vol', n: 12 });
     const longVolArr = ctx.getFeatureSeries(asset, { kind: 'feat1n', fn: 'vol', n: 72 });
@@ -1272,9 +1277,35 @@ function computeAssetVolRatios(
 function buildMarketSnapshots(
   bundle: AlignedMarketBundle,
   volRatios: Record<AssetSymbol, number>,
+  previousSnapshots?: readonly MarketSnapshotSummary[],
 ): MarketSnapshotSummary[] {
+  const prevByAsset = new Map<AssetSymbol, MarketSnapshotSummary>();
+  if (previousSnapshots) {
+    for (const snap of previousSnapshots) {
+      prevByAsset.set(snap.asset, snap);
+    }
+  }
+
   return ASSETS.map((asset) => {
     const series = bundle.series[asset];
+    if (!series || series.candles.length === 0) {
+      const prev = prevByAsset.get(asset);
+      if (prev) {
+        return {
+          ...prev,
+          volRatio: volRatios[asset] ?? prev.volRatio,
+        };
+      }
+      return {
+        asset,
+        lastPrice: 0,
+        windowStartPrice: 0,
+        change30mPct: 0,
+        hourlyFundingRate: 0,
+        volRatio: volRatios[asset] ?? 1,
+        barTimestampMs: bundle.cutoffMs,
+      };
+    }
     const candles = series.candles;
     const lastCandle = candles[candles.length - 1];
     const startCandle = candles[Math.max(0, series.evalStartIndex - 1)];
@@ -1306,6 +1337,10 @@ function evaluatePopulation(
   const evalInputs: Array<{ genome: StrategyGenome; simulation: ReturnType<typeof evaluateStrategy> }> = [];
 
   for (const genome of genomes) {
+    const series = bundle.series[genome.asset];
+    if (!series || series.candles.length === 0) {
+      continue;
+    }
     try {
       const { ast } = parseRademaDSL(genome.dsl);
       const simulation = evaluateStrategy({
@@ -1373,19 +1408,23 @@ function compareScoredForHygiene(a: ScoredStrategy, b: ScoredStrategy): number {
 function pruneDegenerateAndCloneGenomes(
   genomes: readonly StrategyGenome[],
   scored: readonly ScoredStrategy[],
+  degradedAssets?: ReadonlySet<AssetSymbol>,
 ): StrategyGenome[] {
   const hasEvolved = genomes.some((g) => g.origin !== 'genesis' && g.origin !== 'user');
   if (!hasEvolved) {
     return [...genomes];
   }
 
-  const preserved = genomes.filter((g) => g.origin === 'genesis' || g.origin === 'user');
+  // Preserve evolved genomes on transiently degraded HIP-3 assets so a 1-tick outage never deletes them.
+  const preserved = genomes.filter(
+    (g) => g.origin === 'genesis' || g.origin === 'user' || degradedAssets?.has(g.asset),
+  );
   const scoreById = new Map(scored.map((s) => [s.genome.id, s]));
 
   // 1. Prune degenerate evolved bots (constant/saturated outputs or inactive signals).
   const healthyEvolved: ScoredStrategy[] = [];
   for (const g of genomes) {
-    if (g.origin === 'genesis' || g.origin === 'user') continue;
+    if (g.origin === 'genesis' || g.origin === 'user' || degradedAssets?.has(g.asset)) continue;
     const item = scoreById.get(g.id);
     if (!item || isDegenerateSimulation(item.simulation)) continue;
     healthyEvolved.push(item);
@@ -2309,6 +2348,120 @@ async function settleCompletedEpoch(params: {
   };
 }
 
+function collectAstRefAssets(node: AstNode, out: Set<AssetSymbol>): void {
+  switch (node.kind) {
+    case 'beta_spread':
+    case 'lead_ret':
+      out.add(node.refAsset);
+      return;
+    case 'neg':
+    case 'fn1':
+      collectAstRefAssets(node.arg, out);
+      return;
+    case 'ntz':
+      collectAstRefAssets(node.x, out);
+      return;
+    case 'bin':
+      collectAstRefAssets(node.left, out);
+      collectAstRefAssets(node.right, out);
+      return;
+    case 'fn2':
+      collectAstRefAssets(node.a, out);
+      collectAstRefAssets(node.b, out);
+      return;
+    case 'clip':
+      collectAstRefAssets(node.x, out);
+      collectAstRefAssets(node.lo, out);
+      collectAstRefAssets(node.hi, out);
+      return;
+    case 'if_gt':
+      collectAstRefAssets(node.a, out);
+      collectAstRefAssets(node.b, out);
+      collectAstRefAssets(node.thenBranch, out);
+      collectAstRefAssets(node.elseBranch, out);
+      return;
+    case 'num':
+    case 'funding':
+    case 'basis':
+    case 'feat1n':
+      return;
+  }
+}
+
+export function collectCommittedSettlementAssets(
+  entries: ReadonlyArray<Pick<UserStrategyEntry, 'asset' | 'dsl'>>,
+): Set<AssetSymbol> {
+  const assets = new Set<AssetSymbol>();
+  for (const entry of entries) {
+    assets.add(entry.asset);
+    try {
+      const parsed = parseRademaDSL(entry.dsl);
+      collectAstRefAssets(parsed.ast, assets);
+    } catch {
+      // Ignore unparseable DSL strings; primary entry.asset remains strictly enforced.
+    }
+  }
+  return assets;
+}
+
+export interface SettlementCoverageResult {
+  blockingAssets: string[];
+  warningAssets: string[];
+  degradedAssets: AssetSymbol[];
+}
+
+/**
+ * Enforces the strict 90% real-bar coverage gate on all core crypto markets AND on any
+ * Wall Street HIP-3 market with an active committed user strategy in the settling epoch.
+ * Uncommitted Wall Street markets during quiet off-hours or transient HIP-3 outages log a
+ * warning without stalling on-chain HYPE settlement for the protocol.
+ */
+export function evaluateSettlementCoverage(params: {
+  bundle: AlignedMarketBundle;
+  settleBars: number;
+  committedAssets: ReadonlySet<AssetSymbol>;
+  minRealBarCoverage?: number;
+}): SettlementCoverageResult {
+  const {
+    bundle,
+    settleBars,
+    committedAssets,
+    minRealBarCoverage = SETTLEMENT_MIN_REAL_BAR_COVERAGE,
+  } = params;
+  const minRequiredBars = Math.ceil(settleBars * minRealBarCoverage);
+  const blockingAssets: string[] = [];
+  const warningAssets: string[] = [];
+  const degradedAssets: AssetSymbol[] = [];
+  const degradedSet = new Set<AssetSymbol>(bundle.degradedAssets ?? []);
+
+  for (const asset of ASSETS) {
+    const isMandatory = !isWallStreetAsset(asset) || committedAssets.has(asset);
+    const series = bundle.series[asset] as SeriesWithCoverage | undefined;
+    if (!series || series.candles.length === 0 || degradedSet.has(asset)) {
+      degradedAssets.push(asset);
+      const reason = `${asset}(missing)`;
+      if (isMandatory) {
+        blockingAssets.push(reason);
+      } else {
+        warningAssets.push(reason);
+      }
+      continue;
+    }
+    const hasFinalBar = series.hasFinalEvalBar ?? true;
+    const matchedBars = series.matchedEvalBars ?? settleBars;
+    if (hasFinalBar === false || matchedBars < minRequiredBars) {
+      const reason = `${asset}(final=${hasFinalBar},matched=${matchedBars}/${settleBars})`;
+      if (isMandatory) {
+        blockingAssets.push(reason);
+      } else {
+        warningAssets.push(reason);
+      }
+    }
+  }
+
+  return { blockingAssets, warningAssets, degradedAssets };
+}
+
 async function executeEngineTick(options: TickOptions = {}): Promise<TickResult> {
   const repo = getRepository(options.repo);
   const nowMs = options.nowMs ?? Date.now();
@@ -2351,7 +2504,7 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     state = createInitialArenaState(nowMs, bootWindow);
   }
 
-  // Ensure all 6 Genesis genomes are always present and synced with latest canonical Fee-Shield DSLs.
+  // Ensure all Genesis genomes (GEN-001..GEN-010) are always present and synced with canonical DSLs.
   const genesisById = new Map(GENESIS_GENOMES.map((g) => [g.id, g]));
   state.genomes = state.genomes.map((g) => {
     const canonical = genesisById.get(g.id);
@@ -2361,12 +2514,32 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     return g;
   });
   const existingIds = new Set(state.genomes.map((g) => g.id));
+  const existingLineageIds = new Set(state.lineageNodes.map((n) => n.id));
+  const nextLineageNodes = [...state.lineageNodes];
   for (const genesis of GENESIS_GENOMES) {
     if (!existingIds.has(genesis.id)) {
-      state.genomes.unshift({ ...genesis, parentIds: [...genesis.parentIds] });
+      state.genomes.unshift({ ...genesis, parentIds: [...genesis.parentIds], createdAtMs: nowMs });
       existingIds.add(genesis.id);
     }
+    if (!existingLineageIds.has(genesis.id)) {
+      nextLineageNodes.push({
+        id: genesis.id,
+        name: genesis.name,
+        asset: genesis.asset,
+        dsl: genesis.dsl,
+        origin: genesis.origin,
+        generation: genesis.generation,
+        parentIds: [],
+        qualityScore: 0,
+        epochSharpe: 0,
+        netReturnPct: 0,
+        passedGate: false,
+        createdAtMs: nowMs,
+      });
+      existingLineageIds.add(genesis.id);
+    }
   }
+  state.lineageNodes = nextLineageNodes;
 
   // Phase 0: Reconcile any orphaned PENDING proofs (e.g. process crash after on-chain broadcast
   // before DB Phase 2 promotion) so post-broadcast recovery is always reachable.
@@ -2618,38 +2791,35 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
               return { state: staleState, mutated: false, settledEpochId };
             }
 
-            // Real-bar coverage gate: never finalize synthetic forward-filled candles on-chain.
-            const minRequiredBars = Math.ceil(settleBars * SETTLEMENT_MIN_REAL_BAR_COVERAGE);
-            const incompleteAssets: string[] = [];
-            for (const asset of ASSETS) {
-              const series = settlementBundle.series[asset] as SeriesWithCoverage | undefined;
-              if (!series) {
-                incompleteAssets.push(`${asset}(missing)`);
-                continue;
-              }
-              const hasFinalBar = series.hasFinalEvalBar ?? true;
-              const matchedBars = series.matchedEvalBars ?? settleBars;
-              if (hasFinalBar === false || matchedBars < minRequiredBars) {
-                incompleteAssets.push(
-                  `${asset}(final=${hasFinalBar},matched=${matchedBars}/${settleBars})`,
-                );
-              }
-            }
-            if (incompleteAssets.length > 0) {
+            const endedUserEntries = await repo.getUserStrategies(state.currentEpochId);
+            const committedAssets = collectCommittedSettlementAssets(endedUserEntries);
+
+            // Real-bar coverage gate: strictly enforce >=90% on crypto + committed Wall Street markets;
+            // warn without stalling on-chain HYPE settlement when uncommitted Wall Street markets are thin/degraded.
+            const coverage = evaluateSettlementCoverage({
+              bundle: settlementBundle,
+              settleBars,
+              committedAssets,
+            });
+            if (coverage.warningAssets.length > 0) {
               console.warn(
-                `[RADEMA] Aborting epoch ${state.currentEpochId} settlement due to incomplete real-bar coverage: ${incompleteAssets.join(', ')}`,
+                `[RADEMA] Epoch ${state.currentEpochId} continuing settlement with thin/degraded uncommitted Wall Street markets: ${coverage.warningAssets.join(', ')}`,
+              );
+            }
+            if (coverage.blockingAssets.length > 0) {
+              console.warn(
+                `[RADEMA] Aborting epoch ${state.currentEpochId} settlement due to incomplete real-bar coverage: ${coverage.blockingAssets.join(', ')}`,
               );
               const staleState: ArenaState = {
                 ...state,
                 lastTickAtMs: nowMs,
                 marketStatus: 'STALE',
-                marketError: `Incomplete settlement candle coverage: ${incompleteAssets.join(', ')}`,
+                marketError: `Incomplete settlement candle coverage: ${coverage.blockingAssets.join(', ')}`,
               };
               await repo.saveArenaState(staleState);
               return { state: staleState, mutated: false, settledEpochId };
             }
 
-            const endedUserEntries = await repo.getUserStrategies(state.currentEpochId);
             const endedUserGenomes = endedUserEntries.map(userEntryToGenome);
             const preMutationPool: StrategyGenome[] = [...state.genomes, ...endedUserGenomes];
             const settledScored = evaluatePopulation(preMutationPool, settlementBundle, settleBars);
@@ -2757,6 +2927,19 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     return { state: staleState, mutated: false, settledEpochId };
   }
 
+  const degradedAssetsSet = new Set<AssetSymbol>(
+    ASSETS.filter((asset) => {
+      const series = bundle.series[asset];
+      return !series || series.candles.length === 0;
+    }),
+  );
+  if (bundle.degradedAssets) {
+    for (const asset of bundle.degradedAssets) {
+      degradedAssetsSet.add(asset);
+    }
+  }
+  const availableAssets = ASSETS.filter((asset) => !degradedAssetsSet.has(asset));
+
   const userEntries =
     state.currentEpochId > 0 ? await repo.getUserStrategies(state.currentEpochId) : [];
   const userGenomes = userEntries.map(userEntryToGenome);
@@ -2768,7 +2951,11 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
   let protocolScored = evaluatePopulation(genomes, bundle, EPOCH_BARS, liveFeatureContext);
 
   // Automatic population hygiene: purge degenerate/clone evolved bots and balance per-asset caps.
-  const prunedGenomes = pruneDegenerateAndCloneGenomes(genomes, protocolScored);
+  const prunedGenomes = pruneDegenerateAndCloneGenomes(
+    genomes,
+    protocolScored,
+    degradedAssetsSet,
+  );
   let archive = state.archive;
   if (prunedGenomes.length !== genomes.length) {
     genomes = prunedGenomes;
@@ -2794,23 +2981,24 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     lastMutationAtMs === null ||
     nowMs - lastMutationAtMs >= MUTATION_INTERVAL_MS;
 
-  if (shouldMutate) {
-    // Balance parent selection across under-represented assets (HYPE/BTC/ETH/SOL)
+  if (shouldMutate && availableAssets.length > 0) {
+    // Balance parent selection across under-represented available assets
     // so evolutionary mutations do not collapse into a single-asset clone monoculture.
-    const assetCounts = new Map<AssetSymbol, number>(ASSETS.map((a) => [a, 0]));
+    const assetCounts = new Map<AssetSymbol, number>(availableAssets.map((a) => [a, 0]));
     for (const g of genomes) {
-      if (g.origin !== 'user') {
+      if (g.origin !== 'user' && !degradedAssetsSet.has(g.asset)) {
         assetCounts.set(g.asset, (assetCounts.get(g.asset) ?? 0) + 1);
       }
     }
     const minAssetCount = Math.min(...Array.from(assetCounts.values()));
     const maxAssetCount = Math.max(...Array.from(assetCounts.values()));
     const underRepresentedAssets = new Set<AssetSymbol>(
-      ASSETS.filter((a) => (assetCounts.get(a) ?? 0) <= minAssetCount + 1),
+      availableAssets.filter((a) => (assetCounts.get(a) ?? 0) <= minAssetCount + 1),
     );
 
+    const availableGenesis = GENESIS_GENOMES.filter((g) => !degradedAssetsSet.has(g.asset));
     const archiveElites = Object.values(archive.cells)
-      .filter((cell) => cell.genome.origin !== 'user')
+      .filter((cell) => cell.genome.origin !== 'user' && !degradedAssetsSet.has(cell.genome.asset))
       .sort((a, b) => b.fitness - a.fitness)
       .map((cell) => cell.genome);
 
@@ -2819,11 +3007,12 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
       // Force breeding from the least-represented markets first until asset balance recovers.
       const scarceCandidates = [
         ...archiveElites.filter((g) => underRepresentedAssets.has(g.asset)),
-        ...GENESIS_GENOMES.filter((g) => underRepresentedAssets.has(g.asset)),
+        ...availableGenesis.filter((g) => underRepresentedAssets.has(g.asset)),
       ];
-      parentPool = scarceCandidates.length > 0 ? scarceCandidates.slice(0, 6) : [...GENESIS_GENOMES];
+      parentPool =
+        scarceCandidates.length > 0 ? scarceCandidates.slice(0, 6) : [...availableGenesis];
     } else {
-      parentPool = archiveElites.length > 0 ? archiveElites.slice(0, 6) : [...GENESIS_GENOMES];
+      parentPool = archiveElites.length > 0 ? archiveElites.slice(0, 6) : [...availableGenesis];
     }
 
     const seed = (Math.floor(nowMs / 1000) ^ (state.currentEpochId * 2654435761)) >>> 0;
@@ -2837,6 +3026,7 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     );
 
     const isAcceptableCandidate = (genome: StrategyGenome): boolean => {
+      if (degradedAssetsSet.has(genome.asset) || !bundle.series[genome.asset]) return false;
       if (genomes.some((g) => g.id === genome.id)) return false;
       try {
         const { ast } = parseRademaDSL(genome.dsl);
@@ -2977,7 +3167,7 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     assetVolRatios,
     unlocked: true,
   });
-  const marketSnapshots = buildMarketSnapshots(bundle, assetVolRatios);
+  const marketSnapshots = buildMarketSnapshots(bundle, assetVolRatios, state.marketSnapshots);
   const liveAnchors = buildLiveAnchorsFromBundle(protocolScored, bundle);
   const benchmarkAnchor = buildBenchmarkAnchorFromBundle(bundle);
   const protocolTradeEvents = buildProtocolTradeEventsFromBundle(protocolScored, bundle);
@@ -2988,6 +3178,45 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     liveAnchors,
     liveFeatureContext,
   );
+
+  // Preserve previous telemetry for transiently degraded HIP-3 assets so available markets keep ticking cleanly.
+  const serializedScored = scored.map(serializeScoredStrategy);
+  if (degradedAssetsSet.size > 0) {
+    const freshlyScoredIds = new Set(serializedScored.map((s) => s.genome.id));
+    const activeGenomeIds = new Set([...genomes, ...userGenomes].map((g) => g.id));
+    for (const prevScored of state.scoredStrategies) {
+      if (
+        degradedAssetsSet.has(prevScored.genome.asset) &&
+        activeGenomeIds.has(prevScored.genome.id) &&
+        !freshlyScoredIds.has(prevScored.genome.id)
+      ) {
+        serializedScored.push(prevScored);
+        freshlyScoredIds.add(prevScored.genome.id);
+      }
+    }
+    if (state.liveAnchors) {
+      for (const [id, anchor] of Object.entries(state.liveAnchors)) {
+        if (degradedAssetsSet.has(anchor.asset) && activeGenomeIds.has(id) && !(id in liveAnchors)) {
+          liveAnchors[id] = anchor;
+        }
+      }
+    }
+    if (state.agentBrains) {
+      for (const [id, brain] of Object.entries(state.agentBrains)) {
+        if (degradedAssetsSet.has(brain.asset) && activeGenomeIds.has(id) && !(id in agentBrains)) {
+          agentBrains[id] = brain;
+        }
+      }
+    }
+    if (state.recentCandles) {
+      for (const asset of degradedAssetsSet) {
+        const prevCandles = state.recentCandles[asset];
+        if (Array.isArray(prevCandles) && prevCandles.length > 0 && !recentCandles[asset]) {
+          recentCandles[asset] = prevCandles;
+        }
+      }
+    }
+  }
   const rawEpochIds = await repo.listEpochIds();
   // When RademaVault is active, exclude legacy pre-vault local-clock epoch IDs (> on-chain ceiling).
   const maxRecentEpochId =
@@ -3013,7 +3242,7 @@ async function executeEngineTick(options: TickOptions = {}): Promise<TickResult>
     marketError: null,
     marketSnapshots,
     genomes,
-    scoredStrategies: scored.map(serializeScoredStrategy),
+    scoredStrategies: serializedScored,
     archive,
     ensembleSignals,
     lineageNodes,
@@ -3232,13 +3461,23 @@ export async function runPreviewSimulation(params: {
     const seenPeerIds = new Set<string>();
     const publicPeerPool: ParsedPublicPeer[] = [];
     for (const peer of [...rankedPublicArenaPeers, ...parsedGenesisPeers]) {
+      const peerSeries = bundle.series[peer.genome.asset];
+      if (!peerSeries || peerSeries.candles.length === 0) continue;
       if (seenPeerIds.has(peer.genome.id)) continue;
       seenPeerIds.add(peer.genome.id);
       publicPeerPool.push(peer);
       if (publicPeerPool.length >= MAX_PREVIEW_PUBLIC_PEERS) break;
     }
 
-    const ghostPeer = rankedPublicArenaPeers[0] ?? parsedGenesisPeers[0]!;
+    const ghostPeer =
+      rankedPublicArenaPeers.find((p) => {
+        const s = bundle.series[p.genome.asset];
+        return Boolean(s && s.candles.length > 0);
+      }) ??
+      parsedGenesisPeers.find((p) => {
+        const s = bundle.series[p.genome.asset];
+        return Boolean(s && s.candles.length > 0);
+      })!;
 
     const simulatedPublicPeers: PublicPeerSimulation[] = publicPeerPool.map((peer) => ({
       genome: peer.genome,

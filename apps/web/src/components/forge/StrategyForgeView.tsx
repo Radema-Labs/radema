@@ -15,6 +15,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -34,17 +35,20 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  ASSETS,
   canonicalPrint,
   computeCommitmentHash,
+  CRYPTO_ASSETS,
   DSL_MAX_BYTES,
   DSL_MAX_DEPTH,
   DSL_MAX_NODES,
   DslParseError,
   GENESIS_GENOMES,
+  isWallStreetAsset,
+  MARKET_SPECS,
   parseRademaDSL,
   THESIS_MAX_CHARS,
   THESIS_STARTER_PRESETS,
+  WALL_STREET_ASSETS,
   type AssetSymbol,
   type MutationCandidate,
   type RobustnessCheckId,
@@ -55,6 +59,7 @@ import type { PreviewSimulationResult } from '@/lib/runtime/tick-service';
 import { RADEMA_VAULT_ABI } from '@/lib/vault-abi';
 import { getActiveChain, getExplorerUrl } from '@/lib/chains';
 import { formatSignedPct, formatUtcTime, truncateHash } from '@/lib/format';
+import { buildWallStreetShareOnXUrl } from '@/lib/wall-street-analytics';
 import { PANEL_CONTAINER_VARIANTS, PANEL_VARIANTS, RADEMA_EASE } from '@/lib/motion';
 import { useTxToast } from '@/components/TxToastProvider';
 
@@ -143,6 +148,22 @@ const PRESET_COPY: Record<string, { title: string; summary: string }> = {
   'GEN-006': {
     title: 'Vol Scalper',
     summary: 'Pairs ETH trend with quick volatility-sized pullbacks',
+  },
+  'GEN-007': {
+    title: 'NVDA/SP500 Beta',
+    summary: 'Mean-reverts Nvidia 24/7 moves vs S&P 500 with VWAP & orderflow',
+  },
+  'GEN-008': {
+    title: 'TSLA Wick Reversal',
+    summary: 'Fades Tesla 24/7 VWAP stretches confirmed by liquidation wicks',
+  },
+  'GEN-009': {
+    title: 'S&P 500 Trend Drift',
+    summary: 'Rides clean S&P 500 24/7 trends and fades choppy macro ranges',
+  },
+  'GEN-010': {
+    title: 'Brent Oil Shock',
+    summary: 'Captures 24/7 Brent Oil breakouts on range & volume surges',
   },
 };
 
@@ -265,29 +286,41 @@ interface ReferenceChip {
   hint: string;
 }
 
-const REFERENCE_CHIPS: readonly ReferenceChip[] = [
-  { label: 'ret(n)', snippet: 'ret(12)', kind: 'feature', hint: 'N-bar simple price return (1m bars)' },
-  { label: 'ema(n)', snippet: 'ema(18)', kind: 'feature', hint: 'Normalized EMA distance over N bars' },
-  { label: 'zscore(n)', snippet: 'zscore(24)', kind: 'feature', hint: 'Rolling price z-score over N bars' },
-  { label: 'vol(n)', snippet: 'vol(24)', kind: 'feature', hint: 'Realized return volatility over N bars' },
-  { label: 'volume_z(n)', snippet: 'volume_z(24)', kind: 'feature', hint: 'Rolling volume z-score over N bars' },
-  { label: 'hl_range(n)', snippet: 'hl_range(12)', kind: 'feature', hint: 'High-low price range estimator' },
-  { label: 'pressure(n)', snippet: 'pressure(6)', kind: 'feature', hint: 'Candle close-location buying pressure' },
-  { label: 'funding()', snippet: 'funding()', kind: 'feature', hint: 'Current Hyperliquid hourly funding rate (bps)' },
-  { label: 'funding_z(n)', snippet: 'funding_z(24)', kind: 'feature', hint: 'Rolling hourly funding z-score' },
-  { label: 'funding_delta(n)', snippet: 'funding_delta(4)', kind: 'feature', hint: 'Change in funding rate over N hours' },
-  { label: 'basis()', snippet: 'basis()', kind: 'feature', hint: 'Latest settled Hyperliquid perp premium (bps)' },
-  { label: 'basis_z(n)', snippet: 'basis_z(24)', kind: 'feature', hint: 'Rolling N-hour z-score of perp basis' },
-  { label: 'efficiency(n)', snippet: 'efficiency(18)', kind: 'feature', hint: 'Kaufman trend efficiency ratio [0, 1]' },
-  { label: 'vwap_z(n)', snippet: 'vwap_z(24)', kind: 'feature', hint: 'Rolling N-bar VWAP deviation z-score' },
-  { label: 'wick_skew(n)', snippet: 'wick_skew(12)', kind: 'feature', hint: 'Rolling lower vs upper candle wick rejection skew' },
-  { label: 'beta_spread(BTC, n)', snippet: 'beta_spread(BTC, 24)', kind: 'feature', hint: 'Price move relative to BTC rolling beta' },
-  { label: 'lead_ret(BTC, n)', snippet: 'lead_ret(BTC, 5)', kind: 'feature', hint: 'Cross-asset N-bar lead return from BTC' },
-  { label: 'tanh', snippet: 'tanh()', kind: 'operator', hint: 'Smooth position sizing to (-1, 1)' },
-  { label: 'clip', snippet: 'clip(, -1, 1)', kind: 'operator', hint: 'Clamp expression to [lo, hi]' },
-  { label: 'if_gt', snippet: 'if_gt(, 0, 1, -1)', kind: 'operator', hint: 'Conditional branch: if_gt(a, b, then, else)' },
-  { label: 'ntz', snippet: 'ntz(, 0.12)', kind: 'operator', hint: 'Fee-shield deadband hysteresis: holds prior position under delta' },
-];
+function buildReferenceChips(refAsset: AssetSymbol): ReferenceChip[] {
+  return [
+    { label: 'ret(n)', snippet: 'ret(12)', kind: 'feature', hint: 'N-bar simple price return (1m bars)' },
+    { label: 'ema(n)', snippet: 'ema(18)', kind: 'feature', hint: 'Normalized EMA distance over N bars' },
+    { label: 'zscore(n)', snippet: 'zscore(24)', kind: 'feature', hint: 'Rolling price z-score over N bars' },
+    { label: 'vol(n)', snippet: 'vol(24)', kind: 'feature', hint: 'Realized return volatility over N bars' },
+    { label: 'volume_z(n)', snippet: 'volume_z(24)', kind: 'feature', hint: 'Rolling volume z-score over N bars' },
+    { label: 'hl_range(n)', snippet: 'hl_range(12)', kind: 'feature', hint: 'High-low price range estimator' },
+    { label: 'pressure(n)', snippet: 'pressure(6)', kind: 'feature', hint: 'Candle close-location buying pressure' },
+    { label: 'funding()', snippet: 'funding()', kind: 'feature', hint: 'Current Hyperliquid hourly funding rate (bps)' },
+    { label: 'funding_z(n)', snippet: 'funding_z(24)', kind: 'feature', hint: 'Rolling hourly funding z-score' },
+    { label: 'funding_delta(n)', snippet: 'funding_delta(4)', kind: 'feature', hint: 'Change in funding rate over N hours' },
+    { label: 'basis()', snippet: 'basis()', kind: 'feature', hint: 'Latest settled Hyperliquid perp premium (bps)' },
+    { label: 'basis_z(n)', snippet: 'basis_z(24)', kind: 'feature', hint: 'Rolling N-hour z-score of perp basis' },
+    { label: 'efficiency(n)', snippet: 'efficiency(18)', kind: 'feature', hint: 'Kaufman trend efficiency ratio [0, 1]' },
+    { label: 'vwap_z(n)', snippet: 'vwap_z(24)', kind: 'feature', hint: 'Rolling N-bar VWAP deviation z-score' },
+    { label: 'wick_skew(n)', snippet: 'wick_skew(12)', kind: 'feature', hint: 'Rolling lower vs upper candle wick rejection skew' },
+    {
+      label: `beta_spread(${refAsset}, n)`,
+      snippet: `beta_spread(${refAsset}, 24)`,
+      kind: 'feature',
+      hint: `Price move relative to ${refAsset} rolling beta`,
+    },
+    {
+      label: `lead_ret(${refAsset}, n)`,
+      snippet: `lead_ret(${refAsset}, 5)`,
+      kind: 'feature',
+      hint: `Cross-asset N-bar lead return from ${refAsset}`,
+    },
+    { label: 'tanh', snippet: 'tanh()', kind: 'operator', hint: 'Smooth position sizing to (-1, 1)' },
+    { label: 'clip', snippet: 'clip(, -1, 1)', kind: 'operator', hint: 'Clamp expression to [lo, hi]' },
+    { label: 'if_gt', snippet: 'if_gt(, 0, 1, -1)', kind: 'operator', hint: 'Conditional branch: if_gt(a, b, then, else)' },
+    { label: 'ntz', snippet: 'ntz(, 0.12)', kind: 'operator', hint: 'Fee-shield deadband hysteresis: holds prior position under delta' },
+  ];
+}
 
 const CHART_W = 540;
 const CHART_H = 216;
@@ -746,6 +779,20 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
 
   const activeChain = useMemo(() => getActiveChain(), []);
   const explorerBase = useMemo(() => getExplorerUrl().replace(/\/$/, ''), []);
+  const referenceChips = useMemo(
+    () => buildReferenceChips(MARKET_SPECS[asset].defaultRefAsset),
+    [asset],
+  );
+  const shareGhostUrl = useMemo(() => {
+    if (!preview) return null;
+    const spec = MARKET_SPECS[asset];
+    return buildWallStreetShareOnXUrl({
+      title: strategyName.trim() || `${spec.shortName} AI Bot · 6h Ghost Race`,
+      asset,
+      pnlPct: preview.metrics.netReturnPct,
+      deltaVsChampPct: preview.ghostLeader?.deltaNetReturnPct ?? undefined,
+    });
+  }, [asset, preview, strategyName]);
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
   const { connect, connectors, isPending: isConnecting } = useConnect();
@@ -1762,7 +1809,13 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                       <span className="min-w-0 truncate font-display text-xs font-semibold text-[#F5F2EB]">
                         {copy.title}
                       </span>
-                      <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#FFD166]">
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium ${
+                          isWallStreetAsset(genome.asset)
+                            ? 'border border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                            : 'bg-white/[0.06] text-[#FFD166]'
+                        }`}
+                      >
                         {genome.asset}
                       </span>
                     </div>
@@ -1972,7 +2025,7 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                               Click any market signal or math function to insert at your cursor:
                             </p>
                             <div className="flex flex-wrap gap-1.5">
-                              {REFERENCE_CHIPS.map((chip) => (
+                              {referenceChips.map((chip) => (
                                 <button
                                   key={chip.label}
                                   type="button"
@@ -2001,28 +2054,77 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
           {/* Market, Name & Human-Friendly Risk Controls */}
           <div className="grid grid-cols-1 gap-5 rounded-xl border border-white/[0.06] bg-[#050608]/60 p-4 sm:grid-cols-12">
             <div className="sm:col-span-5">
-              <span className="block text-xs font-medium text-[#C5CCD9]">Target Market</span>
-              <div className="mt-2 grid grid-cols-4 gap-1.5">
-                {ASSETS.map((sym) => {
-                  const isSelected = asset === sym;
-                  return (
-                    <button
-                      key={sym}
-                      type="button"
-                      onClick={() => {
-                        setAsset(sym);
-                        onSelectAsset(sym);
-                      }}
-                      className={`rounded-lg border py-1.5 font-mono text-xs font-medium transition-all ${
-                        isSelected
-                          ? 'border-[#F5A623]/55 bg-[#F5A623]/15 text-[#FFD166]'
-                          : 'border-white/[0.07] bg-[#0B0D12] text-[#8F98AD] hover:border-white/[0.16] hover:text-[#F5F2EB]'
-                      }`}
-                    >
-                      {sym}
-                    </button>
-                  );
-                })}
+              <div className="flex items-center justify-between gap-2">
+                <span className="block text-xs font-medium text-[#C5CCD9]">Target Market</span>
+                {isWallStreetAsset(asset) && (
+                  <span className="whitespace-nowrap rounded border border-[#F5A623]/35 bg-[#F5A623]/12 px-1.5 py-0.5 font-mono text-[9px] leading-none font-semibold text-[#FFD166]">
+                    24/7 HIP-3
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-2 flex flex-col gap-2">
+                <div>
+                  <span className="block font-mono text-[9.5px] tracking-wider text-[#7D869B] uppercase">
+                    Crypto Perps
+                  </span>
+                  <div className="mt-1 grid grid-cols-4 gap-1.5">
+                    {CRYPTO_ASSETS.map((sym) => {
+                      const isSelected = asset === sym;
+                      return (
+                        <button
+                          key={sym}
+                          type="button"
+                          onClick={() => {
+                            setAsset(sym);
+                            onSelectAsset(sym);
+                          }}
+                          className={`rounded-lg border py-1.5 font-mono text-xs font-medium transition-all ${
+                            isSelected
+                              ? 'border-[#F5A623]/55 bg-[#F5A623]/15 text-[#FFD166]'
+                              : 'border-white/[0.07] bg-[#0B0D12] text-[#8F98AD] hover:border-white/[0.16] hover:text-[#F5F2EB]'
+                          }`}
+                        >
+                          {sym}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-mono text-[9.5px] tracking-wider text-[#FFD166]/90 uppercase">
+                      Wall Street 24/7
+                    </span>
+                    <span className="rounded border border-[#F5A623]/30 bg-[#F5A623]/10 px-1 py-0.5 font-mono text-[8.5px] leading-none font-semibold text-[#FFD166]">
+                      24/7 HIP-3
+                    </span>
+                  </div>
+                  <div className="mt-1 grid grid-cols-4 gap-1.5">
+                    {WALL_STREET_ASSETS.map((sym) => {
+                      const isSelected = asset === sym;
+                      return (
+                        <button
+                          key={sym}
+                          type="button"
+                          title={`${MARKET_SPECS[sym].label} (${MARKET_SPECS[sym].hlCoin})`}
+                          onClick={() => {
+                            setAsset(sym);
+                            onSelectAsset(sym);
+                          }}
+                          className={`rounded-lg border py-1.5 font-mono text-[11px] font-medium transition-all ${
+                            isSelected
+                              ? 'border-[#F5A623]/65 bg-[#F5A623]/18 text-[#FFD166]'
+                              : 'border-[#F5A623]/20 bg-[#0B0D12] text-[#C5CCD9] hover:border-[#F5A623]/45 hover:text-[#FFD166]'
+                          }`}
+                        >
+                          {sym}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <div className="mt-3.5">
@@ -2442,12 +2544,25 @@ export function StrategyForgeView({ ctx }: { ctx: TerminalSlotContext }) {
                 Live #1 Ghost Race &amp; Strategy Checkup
               </h2>
               <p className="mt-0.5 text-xs text-[#8F98AD]">
-                Simulated on live Hyperliquid {asset} 1m prices with fees &amp; funding.
+                Simulated on live Hyperliquid {MARKET_SPECS[asset].hlCoin} 1m prices with fees &amp; funding.
               </p>
             </div>
-            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166]">
-              6H PREVIEW · NON-SCORING
-            </span>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {shareGhostUrl && (
+                <a
+                  href={shareGhostUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#F5A623]/45 bg-[#F5A623]/15 px-2.5 py-1 font-mono text-[10px] leading-none font-semibold text-[#FFD166] transition-colors hover:border-[#F5A623]/80 hover:bg-[#F5A623]/25"
+                >
+                  Share on X
+                  <ArrowUpRight className="h-3 w-3 shrink-0" />
+                </a>
+              )}
+              <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#F5A623]/35 bg-[#F5A623]/12 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-wider text-[#FFD166]">
+                6H PREVIEW · NON-SCORING
+              </span>
+            </div>
           </div>
 
           <DiagnosticEquitySvg preview={preview} isRunning={isPreviewing} />

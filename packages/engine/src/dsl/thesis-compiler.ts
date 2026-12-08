@@ -1,5 +1,6 @@
 import {
   ASSETS,
+  MARKET_SPECS,
   type AssetSymbol,
   type StrategyOrigin,
 } from '../types.js';
@@ -79,6 +80,18 @@ export const THESIS_STARTER_PRESETS: readonly ThesisStarterPreset[] = Object.fre
     thesis: 'Trade ETH volume breakout momentum, throttle during volatility shocks, 1.5% stop',
     asset: 'ETH',
   },
+  {
+    id: 'nvda-sp500-beta-residual',
+    label: 'NVDA vs S&P 500 Beta Residual',
+    thesis: 'Trade NVDA beta residual relative to S&P 500 with 14% fee shield and 2% stop',
+    asset: 'NVDA',
+  },
+  {
+    id: 'brent-oil-shock-momentum',
+    label: 'Brent Oil Shock Momentum',
+    thesis: 'Trade Brent Oil volume breakout momentum with volatility shock throttle and 14% fee shield',
+    asset: 'OIL',
+  },
 ]);
 
 interface AssetMention {
@@ -104,6 +117,10 @@ function detectAssetMentions(thesis: string): AssetMention[] {
     { asset: 'BTC', regex: /\b(?:btc|bitcoin)\b/gi },
     { asset: 'ETH', regex: /\b(?:eth|ethereum)\b/gi },
     { asset: 'SOL', regex: /\b(?:sol|solana)\b/gi },
+    { asset: 'NVDA', regex: /\b(?:nvda|nvidia)\b/gi },
+    { asset: 'TSLA', regex: /\b(?:tsla|tesla)\b/gi },
+    { asset: 'SP500', regex: /\b(?:sp500|s&p\s*500|s&p|spy|spx)\b/gi },
+    { asset: 'OIL', regex: /\b(?:brent\s*oil|brentoil|brent|crude\s*oil|crude|oil)\b/gi },
   ];
 
   const mentions: AssetMention[] = [];
@@ -123,15 +140,20 @@ function resolveAssets(
 ): { targetAsset: AssetSymbol; refAsset: AssetSymbol } {
   const mentions = detectAssetMentions(thesis);
 
-  // If phrasing explicitly targets an asset ("into HYPE", "on SOL", "trade ETH"), prefer it as target.
-  const targetMatch = /\b(?:into|on|for|trade|trading|long|short)\s+(hype|btc|bitcoin|eth|ethereum|sol|solana)\b/i.exec(
-    thesis,
-  );
+  // If phrasing explicitly targets an asset ("into HYPE", "on SOL", "trade NVDA"), prefer it as target.
+  const targetMatch =
+    /\b(?:into|on|for|trade|trading|long|short)\s+(hype|btc|bitcoin|eth|ethereum|sol|solana|nvda|nvidia|tsla|tesla|sp500|s&p\s*500|s&p|spy|spx|brent\s*oil|brentoil|brent|crude\s*oil|crude|oil)\b/i.exec(
+      thesis,
+    );
   const normalizeToken = (tok: string): AssetSymbol => {
-    const up = tok.toUpperCase();
+    const up = tok.toUpperCase().replace(/\s+/g, '');
     if (up === 'BITCOIN') return 'BTC';
     if (up === 'ETHEREUM') return 'ETH';
     if (up === 'SOLANA') return 'SOL';
+    if (up === 'NVIDIA') return 'NVDA';
+    if (up === 'TESLA') return 'TSLA';
+    if (up === 'S&P500' || up === 'S&P' || up === 'SPY' || up === 'SPX') return 'SP500';
+    if (up === 'BRENTOIL' || up === 'BRENT' || up === 'CRUDEOIL' || up === 'CRUDE') return 'OIL';
     return ASSET_SET.has(up) ? (up as AssetSymbol) : defaultAsset;
   };
 
@@ -144,7 +166,7 @@ function resolveAssets(
 
   const otherMention = mentions.find((m) => m.asset !== targetAsset);
   const refAsset: AssetSymbol =
-    otherMention?.asset ?? (targetAsset === 'BTC' ? 'ETH' : 'BTC');
+    otherMention?.asset ?? MARKET_SPECS[targetAsset].defaultRefAsset;
 
   return { targetAsset, refAsset };
 }
@@ -369,8 +391,10 @@ export function compileThesisDeterministic(input: ThesisCompileInput): ThesisCom
       nameTag: `${refAsset} Spread`,
     });
   } else if (
-    /\b(?:lead|lag|spillover|cross[- ]?asset)\b/.test(lower) ||
-    /\bfollow\s+(?:btc|bitcoin|eth|ethereum|sol|solana|hype)\b/.test(lower)
+    /\b(?:leads?|lags?|lagging|spillover|cross[- ]?asset)\b/.test(lower) ||
+    /\bfollow\s+(?:btc|bitcoin|eth|ethereum|sol|solana|hype|nvda|nvidia|tsla|tesla|sp500|s&p\s*500|s&p|spy|spx|brent\s*oil|brentoil|brent|crude\s*oil|crude|oil)\b/.test(
+      lower,
+    )
   ) {
     signals.push({
       label: `${refAsset} Lead-Lag`,
@@ -522,7 +546,7 @@ function stripMarkdownFences(raw: string): string {
 function buildThesisPrompt(thesis: string, defaultAsset: AssetSymbol): string {
   return [
     'Compile this plain-English perpetual futures trading thesis into a valid RademaDSL v2 formula.',
-    `Default asset if unspecified: ${defaultAsset}. Allowed assets: HYPE, BTC, ETH, SOL.`,
+    `Default asset if unspecified: ${defaultAsset}. Allowed assets: ${ASSETS.join(', ')}.`,
     'Allowed features: ret(n), ema(n), zscore(n), vol(n), volume_z(n), hl_range(n), pressure(n), funding(), funding_z(n), funding_delta(n), basis(), basis_z(n), efficiency(n), vwap_z(n), wick_skew(n), beta_spread(ASSET, n), lead_ret(ASSET, n) where n is integer 2..288.',
     'Allowed operators: +, -, *, /, tanh(x), abs(x), sign(x), min(a, b), max(a, b), clip(x, lo, hi), if_gt(a, b, then, else), ntz(x, delta) where delta is numeric literal 0.01..0.50.',
     `Strict limits: AST depth <= ${DSL_MAX_DEPTH}, AST nodes <= ${DSL_MAX_NODES}, max ${DSL_MAX_BYTES} bytes.`,

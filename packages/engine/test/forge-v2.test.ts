@@ -40,6 +40,10 @@ function makePreviewBundle(evalBars = PREVIEW_BARS): AlignedMarketBundle {
     BTC: 98_000,
     ETH: 3_400,
     SOL: 190,
+    NVDA: 140,
+    TSLA: 310,
+    SP500: 6_050,
+    OIL: 74.5,
   };
 
   const series = {} as Record<AssetSymbol, AlignedAssetSeries>;
@@ -90,8 +94,8 @@ function makePreviewBundle(evalBars = PREVIEW_BARS): AlignedMarketBundle {
 }
 
 describe('Plain-English Thesis -> Agent Compiler (thesis-compiler.ts)', () => {
-  it('compiles all 4 THESIS_STARTER_PRESETS into canonical, parse-verified DSL v2 within limits', () => {
-    expect(THESIS_STARTER_PRESETS).toHaveLength(4);
+  it('compiles all 6 THESIS_STARTER_PRESETS into canonical, parse-verified DSL v2 within limits', () => {
+    expect(THESIS_STARTER_PRESETS).toHaveLength(6);
     const enc = new TextEncoder();
 
     for (const preset of THESIS_STARTER_PRESETS) {

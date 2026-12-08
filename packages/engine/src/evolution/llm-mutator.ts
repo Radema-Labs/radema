@@ -65,7 +65,7 @@ function buildMutationPrompt(
 
   return [
     'You are a quantitative researcher designing a mutated RademaDSL perpetual futures strategy.',
-    'Allowed assets: HYPE, BTC, ETH, SOL.',
+    `Allowed assets: ${ASSETS.join(', ')}.`,
     'Allowed features: ret(n), ema(n), zscore(n), vol(n), volume_z(n), hl_range(n), pressure(n), funding(), funding_z(n), funding_delta(n), basis(), basis_z(n), efficiency(n), vwap_z(n), wick_skew(n), beta_spread(ASSET, n), lead_ret(ASSET, n) where n is integer 2..288.',
     'Allowed operators: +, -, *, /, tanh(x), abs(x), sign(x), min(a, b), max(a, b), clip(x, lo, hi), if_gt(a, b, then, else), ntz(x, delta) where delta is a literal in 0.01..0.50.',
     `Strict limits: AST depth <= ${DSL_MAX_DEPTH}, AST nodes <= ${DSL_MAX_NODES}, max 1024 bytes.`,

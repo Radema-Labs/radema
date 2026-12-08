@@ -320,7 +320,8 @@ export function formatFeatureReading(
   }
 }
 
-const PRESERVED_UPPERCASE_TOKENS = /\b(btc|eth|sol|hype|vwap|ema|atr)\b/gi;
+const PRESERVED_UPPERCASE_TOKENS =
+  /\b(btc|eth|sol|hype|nvda|tsla|sp500|oil|brent|hip3|nyse|vwap|ema|atr)\b/gi;
 
 function preserveTickersAndAcronyms(label: string): string {
   return label.replace(PRESERVED_UPPERCASE_TOKENS, (token) => token.toUpperCase());

@@ -1,4 +1,4 @@
-import type { AssetSymbol, AstNode, StrategyGenome } from '../types.js';
+import { getHyperliquidCoin, type AssetSymbol, type AstNode, type StrategyGenome } from '../types.js';
 import { parseRademaDSL } from '../dsl/parser.js';
 import { canonicalPrint } from '../dsl/printer.js';
 
@@ -65,7 +65,12 @@ export function exportRunnableBot(
   collectReferencedAssets(ast, genome.asset, requiredAssets);
 
   const astJson = JSON.stringify(ast, null, 2);
-  const assetsJson = JSON.stringify(Array.from(requiredAssets));
+  const requiredAssetList = Array.from(requiredAssets);
+  const assetsJson = JSON.stringify(requiredAssetList);
+  const hlCoinsJson = JSON.stringify(
+    Object.fromEntries(requiredAssetList.map((a) => [a, getHyperliquidCoin(a)])),
+  );
+  const targetHlCoin = getHyperliquidCoin(genome.asset);
   const safeName = escapeSingleLineComment(genome.name);
   const safeId = escapeSingleLineComment(genome.id);
   const safeAsset = escapeSingleLineComment(String(genome.asset));
@@ -95,6 +100,7 @@ export const MAX_NOTIONAL_USD = 100;
 export const STRATEGY_ID = ${JSON.stringify(genome.id)};
 export const STRATEGY_NAME = ${JSON.stringify(genome.name)};
 export const ASSET = ${JSON.stringify(genome.asset)} as const;
+export const HYPERLIQUID_COIN = ${JSON.stringify(targetHlCoin)} as const;
 export const CANONICAL_DSL = ${JSON.stringify(canonicalDSL)};
 export const STOP_LOSS_BPS = ${stopLossBps};
 export const COOLDOWN_BARS = ${cooldownBars};
@@ -109,6 +115,7 @@ const WARMUP_BARS = 300;
 const WARMUP_HOURS = 320;
 const EPS = 1e-9;
 const REQUIRED_ASSETS: readonly string[] = ${assetsJson};
+const HYPERLIQUID_COINS: Record<string, string> = ${hlCoinsJson};
 
 type AstNode =
   | { kind: 'num'; value: number }
@@ -200,7 +207,8 @@ async function postHyperliquid<T>(payload: Record<string, unknown>): Promise<T> 
   return (await response.json()) as T;
 }
 
-async function fetchClosedSeries(coin: string, cutoffMs: number): Promise<AssetSeries> {
+async function fetchClosedSeries(asset: string, cutoffMs: number): Promise<AssetSeries> {
+  const coin = HYPERLIQUID_COINS[asset] ?? asset;
   const lastClosedOpen = Math.floor(cutoffMs / BAR_MS) * BAR_MS - BAR_MS;
   const startTime = lastClosedOpen - WARMUP_BARS * BAR_MS;
   const fundingStart = Math.floor(lastClosedOpen / HOUR_MS) * HOUR_MS - WARMUP_HOURS * HOUR_MS;

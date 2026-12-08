@@ -1,21 +1,11 @@
 import { formatEther } from 'viem';
-import type { AssetSymbol } from '@radema/engine';
+import { MARKET_SPECS, type AssetSymbol } from '@radema/engine';
 
 export function formatAssetPrice(asset: AssetSymbol, price: number | null | undefined): string {
   if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) {
     return '—';
   }
-  if (asset === 'BTC') {
-    return price.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  }
-  if (asset === 'ETH') {
-    return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  if (asset === 'SOL') {
-    return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  // HYPE: 3 decimals below $100, 2 decimals above
-  const digits = price < 100 ? 3 : 2;
+  const digits = MARKET_SPECS[asset]?.priceDecimals ?? 2;
   return price.toLocaleString('en-US', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,

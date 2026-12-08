@@ -84,6 +84,16 @@ const ROADMAP_PHASES: readonly RoadmapPhase[] = [
 
 const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: 'v1.11.0',
+    tag: 'WALL STREET 24/7',
+    title: 'Wall Street 24/7 HIP-3 Arena, Crypto vs Wall Street Showdown & AI Consensus Oracle',
+    highlights: [
+      'Expanded the live 30-minute Arena to 8 markets by adding Hyperliquid HIP-3 Wall Street 24/7 perpetuals (NVDA, TSLA, S&P 500, and Brent Oil) alongside HYPE, BTC, ETH, and SOL with 4 new Wall Street Genesis strategies.',
+      'Launched the Wall Street 24/7 Arena Panel with live NYSE session awareness, Crypto vs Wall Street Showdown category filtering, and the Live Wall Street AI Consensus Oracle (free live NVDA signal + Pro Staker unlocks for TSLA, S&P 500 & Brent Oil).',
+      'Upgraded the 8-Market AI Pulse Radar with HIP-3/PERP badges, grouped Strategy Forge asset controls with dynamic cross-asset reference chips, and added 1-click Share on X across Wall Street Arena, Top Podium, and Ghost Race.',
+    ],
+  },
+  {
     version: 'v1.10.0',
     tag: 'MOBILE & VAULT UX',
     title: 'Mobile Wallet Connect, Vault Yield Clarity & Command Hero Polish',

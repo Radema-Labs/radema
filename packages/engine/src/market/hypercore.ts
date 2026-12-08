@@ -1,9 +1,11 @@
-import type {
-  AlignedAssetSeries,
-  AlignedMarketBundle,
-  AssetSymbol,
-  Candle5m,
-  FundingPoint,
+import {
+  MARKET_SPECS,
+  getHyperliquidCoin,
+  type AlignedAssetSeries,
+  type AlignedMarketBundle,
+  type AssetSymbol,
+  type Candle5m,
+  type FundingPoint,
 } from '../types.js';
 
 export const BAR_MS = 60_000;
@@ -19,6 +21,10 @@ const FUNDING_PRE_GRID_HOURS = 300;
 const FUNDING_END_BUFFER_MS = 5_000;
 const HYPERLIQUID_FUNDING_PAGE_LIMIT = 500;
 const MAX_FUNDING_PAGES = 5;
+const ASSET_FETCH_CONCURRENCY = 3;
+const DEFAULT_RETRY_DELAYS_MS = [350, 900] as const;
+const MAX_RETRY_AFTER_MS = 3_000;
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 
 export interface AlignCandlesAndFundingParams {
   asset: AssetSymbol;
@@ -36,6 +42,7 @@ export interface FetchAlignedMarketBundleParams {
   cutoffMs?: number;
   fetcher?: typeof fetch;
   apiUrl?: string;
+  retryDelaysMs?: readonly number[];
 }
 
 interface RawHyperliquidCandle {
@@ -234,24 +241,68 @@ export function alignCandlesAndFunding(
   };
 }
 
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryAfterMs(header: string | null): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const seconds = Number(trimmed);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.round(seconds * 1000));
+}
+
+function isRetryableFetchError(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  if (typeof err === 'object' && err !== null && 'name' in err) {
+    const name = (err as { name?: unknown }).name;
+    return name === 'TypeError' || name === 'AbortError' || name === 'TimeoutError';
+  }
+  return false;
+}
+
 async function postHyperliquidInfo<T>(
   apiUrl: string,
   payload: Record<string, unknown>,
   fetcher: typeof fetch,
   label: string,
+  retryDelaysMs: readonly number[] = DEFAULT_RETRY_DELAYS_MS,
 ): Promise<T> {
-  const response = await fetcher(apiUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+  const maxAttempts = retryDelaysMs.length + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetcher(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    } catch (err: unknown) {
+      if (attempt < retryDelaysMs.length && isRetryableFetchError(err)) {
+        await sleepMs(retryDelaysMs[attempt]!);
+        continue;
+      }
+      throw err;
+    }
 
-  if (!response.ok) {
+    if (response.ok) {
+      return (await response.json()) as T;
+    }
+
+    if (attempt < retryDelaysMs.length && RETRYABLE_HTTP_STATUSES.has(response.status)) {
+      const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
+      await sleepMs(retryAfterMs ?? retryDelaysMs[attempt]!);
+      continue;
+    }
+
     throw new Error(`Hyperliquid ${label} request failed with HTTP ${response.status}`);
   }
 
-  return (await response.json()) as T;
+  throw new Error(`Hyperliquid ${label} request failed after ${maxAttempts} attempts`);
 }
 
 async function fetchAssetCandles(
@@ -260,24 +311,27 @@ async function fetchAssetCandles(
   endTime: number,
   apiUrl: string,
   fetcher: typeof fetch,
+  retryDelaysMs: readonly number[],
 ): Promise<Candle5m[]> {
+  const hlCoin = getHyperliquidCoin(asset);
   const raw = await postHyperliquidInfo<RawHyperliquidCandle[]>(
     apiUrl,
     {
       type: 'candleSnapshot',
       req: {
-        coin: asset,
+        coin: hlCoin,
         interval: '1m',
         startTime,
         endTime,
       },
     },
     fetcher,
-    `candleSnapshot(${asset})`,
+    `candleSnapshot(${hlCoin})`,
+    retryDelaysMs,
   );
 
   if (!Array.isArray(raw)) {
-    throw new Error(`Hyperliquid candleSnapshot(${asset}) returned non-array payload`);
+    throw new Error(`Hyperliquid candleSnapshot(${hlCoin}) returned non-array payload`);
   }
 
   const out: Candle5m[] = [];
@@ -305,7 +359,9 @@ async function fetchAssetFunding(
   endTime: number,
   apiUrl: string,
   fetcher: typeof fetch,
+  retryDelaysMs: readonly number[],
 ): Promise<FundingPoint[]> {
+  const hlCoin = getHyperliquidCoin(asset);
   const collected: FundingPoint[] = [];
   // Add 5s buffer so Hyperliquid's +3..+93ms boundary-hour jitter is never dropped by endTime.
   const requestEndTime = endTime + FUNDING_END_BUFFER_MS;
@@ -316,16 +372,17 @@ async function fetchAssetFunding(
       apiUrl,
       {
         type: 'fundingHistory',
-        coin: asset,
+        coin: hlCoin,
         startTime: cursorStart,
         endTime: requestEndTime,
       },
       fetcher,
-      `fundingHistory(${asset})`,
+      `fundingHistory(${hlCoin})`,
+      retryDelaysMs,
     );
 
     if (!Array.isArray(raw)) {
-      throw new Error(`Hyperliquid fundingHistory(${asset}) returned non-array payload`);
+      throw new Error(`Hyperliquid fundingHistory(${hlCoin}) returned non-array payload`);
     }
 
     let maxTime = cursorStart;
@@ -366,6 +423,7 @@ export async function fetchAlignedMarketBundle(
     cutoffMs = Math.floor(Date.now() / BAR_MS) * BAR_MS,
     fetcher = globalThis.fetch,
     apiUrl = HYPERLIQUID_INFO_URL,
+    retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
   } = params;
 
   const alignedEvalStartMs = Math.floor(evalStartMs / BAR_MS) * BAR_MS;
@@ -373,27 +431,91 @@ export async function fetchAlignedMarketBundle(
   const candleStartMs = alignedEvalStartMs - WARMUP_BARS * BAR_MS;
   const fundingStartMs = alignedEvalStartMs - WARMUP_HOURS * HOUR_MS;
 
-  const alignedEntries = await Promise.all(
-    assets.map(async (asset) => {
-      const [rawCandles, rawFunding] = await Promise.all([
-        fetchAssetCandles(asset, candleStartMs, alignedEvalEndMs, apiUrl, fetcher),
-        fetchAssetFunding(asset, fundingStartMs, alignedEvalEndMs, apiUrl, fetcher),
-      ]);
-      const aligned = alignCandlesAndFunding({
-        asset,
-        rawCandles,
-        rawFunding,
-        evalStartMs: alignedEvalStartMs,
-        evalEndMs: alignedEvalEndMs,
-        cutoffMs,
-      });
-      return [asset, aligned] as const;
+  const alignedEntries: Array<readonly [AssetSymbol, AlignedAssetSeries] | null> = new Array(
+    assets.length,
+  ).fill(null);
+  const degradedByIndex: Array<AssetSymbol | null> = new Array(assets.length).fill(null);
+
+  const workerCount = Math.min(ASSET_FETCH_CONCURRENCY, assets.length);
+  let nextIdx = 0;
+  let aborted = false;
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!aborted && nextIdx < assets.length) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        const asset = assets[idx]!;
+        const isHip3 = MARKET_SPECS[asset].dex !== null;
+        const loadAsset = async (): Promise<readonly [AssetSymbol, AlignedAssetSeries]> => {
+          const [rawCandles, rawFunding] = await Promise.all([
+            fetchAssetCandles(asset, candleStartMs, alignedEvalEndMs, apiUrl, fetcher, retryDelaysMs),
+            isHip3
+              ? fetchAssetFunding(
+                  asset,
+                  fundingStartMs,
+                  alignedEvalEndMs,
+                  apiUrl,
+                  fetcher,
+                  retryDelaysMs,
+                ).catch((err: unknown) => {
+                  console.warn(
+                    `[RADEMA] HIP-3 fundingHistory(${getHyperliquidCoin(asset)}) failed; continuing with zero funding:`,
+                    err,
+                  );
+                  return [] as FundingPoint[];
+                })
+              : fetchAssetFunding(
+                  asset,
+                  fundingStartMs,
+                  alignedEvalEndMs,
+                  apiUrl,
+                  fetcher,
+                  retryDelaysMs,
+                ),
+          ]);
+          const aligned = alignCandlesAndFunding({
+            asset,
+            rawCandles,
+            rawFunding,
+            evalStartMs: alignedEvalStartMs,
+            evalEndMs: alignedEvalEndMs,
+            cutoffMs,
+          });
+          return [asset, aligned] as const;
+        };
+
+        if (!isHip3) {
+          try {
+            alignedEntries[idx] = await loadAsset();
+          } catch (err) {
+            aborted = true;
+            throw err;
+          }
+          continue;
+        }
+
+        // Isolate transient HIP-3 market failures so a single Wall Street perp never stalls the crypto arena.
+        try {
+          alignedEntries[idx] = await loadAsset();
+        } catch (err) {
+          console.warn(
+            `[RADEMA] HIP-3 market ${asset} (${getHyperliquidCoin(asset)}) transiently unavailable:`,
+            err,
+          );
+          degradedByIndex[idx] = asset;
+        }
+      }
     }),
   );
 
+  const degradedAssets = degradedByIndex.filter((asset): asset is AssetSymbol => asset !== null);
+
   const series = {} as Record<AssetSymbol, AlignedAssetSeries>;
-  for (const [asset, aligned] of alignedEntries) {
-    series[asset] = aligned;
+  for (const entry of alignedEntries) {
+    if (entry !== null) {
+      series[entry[0]] = entry[1];
+    }
   }
 
   return {
@@ -402,5 +524,6 @@ export async function fetchAlignedMarketBundle(
     evalStartMs: alignedEvalStartMs,
     evalEndMs: alignedEvalEndMs,
     series,
+    ...(degradedAssets.length > 0 ? { degradedAssets } : {}),
   };
 }

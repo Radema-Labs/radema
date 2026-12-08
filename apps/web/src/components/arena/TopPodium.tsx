@@ -2,13 +2,14 @@
 
 import { useMemo } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Copy, Crown, Lock, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Copy, Crown, Lock, Minus, Sparkles, TrendingDown, TrendingUp, User } from 'lucide-react';
 import { REDACTED_USER_DSL, type ArenaUnitMode, type CloneTemplate } from '@/lib/api-types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
 import type { LiveAgentMetrics } from '@/lib/hooks/useLiveArenaMetrics';
 import { RADEMA_EASE } from '@/lib/motion';
 import { selectDistinctPublicLeaders } from '@/lib/arena-clarity';
 import { formatSignedPct, formatSignedUsd, truncateAddress } from '@/lib/format';
+import { buildWallStreetShareOnXUrl } from '@/lib/wall-street-analytics';
 import { AgentSigil } from './AgentSigil';
 
 function shortGenomeTag(id: string): string {
@@ -263,6 +264,15 @@ export function TopPodium({
             item.genome.dsl.trim().length > 0 &&
             item.genome.dsl !== REDACTED_USER_DSL;
 
+          const shareOnXUrl =
+            !isSealedLive && item.genome.origin !== 'user'
+              ? buildWallStreetShareOnXUrl({
+                  title: `${item.genome.name} is #${rank} live on RADEMA`,
+                  asset: item.genome.asset,
+                  pnlPct,
+                })
+              : null;
+
           return (
             <motion.div
               key={item.genome.id}
@@ -403,7 +413,7 @@ export function TopPodium({
               </div>
 
               {/* Footer: Prize Eligibility + Inspect */}
-              <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px]">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px]">
                 <span
                   className={`min-w-0 truncate ${
                     isUser
@@ -421,7 +431,20 @@ export function TopPodium({
                         : 'Below Survival Gate'
                     : 'Benchmark AI · 0% Prize Cut'}
                 </span>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {shareOnXUrl && (
+                    <a
+                      href={shareOnXUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title={`Share ${item.genome.name} on X`}
+                      className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-[#C5CCD9] transition-colors hover:border-[#F5A623]/50 hover:text-[#FFD166]"
+                    >
+                      Share
+                      <ArrowUpRight className="h-2.5 w-2.5 shrink-0" />
+                    </a>
+                  )}
                   {canClone && onCloneAgent && (
                     <button
                       type="button"

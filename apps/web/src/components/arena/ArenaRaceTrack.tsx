@@ -460,7 +460,7 @@ export function ArenaRaceTrack({
         </p>
         <p className="mt-1 max-w-sm text-xs text-[#8F98AD]">
           {focusAsset
-            ? 'Clear the asset focus pill above to watch all top bots racing live across HYPE, BTC, ETH, and SOL.'
+            ? 'Clear the asset focus pill above to watch all top bots racing live across HYPE, BTC, ETH, SOL, NVDA, TSLA, SP500, and OIL.'
             : 'Live race lanes populate automatically as soon as the current 30-minute Hyperliquid window syncs.'}
         </p>
       </div>

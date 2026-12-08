@@ -77,6 +77,48 @@ const GENESIS_SPECS: readonly GenesisSeedSpec[] = [
     stopLossBps: 150,
     cooldownBars: 3,
   },
+  {
+    id: 'GEN-007',
+    name: 'NVDA/SP500 AI Beta Residual',
+    description:
+      'Mean-reverts Nvidia 24/7 perp idiosyncratic returns relative to rolling S&P 500 beta while aligning with intrabar orderflow pressure and VWAP reversion.',
+    asset: 'NVDA',
+    formula: 'ntz(tanh(-22 * beta_spread(SP500, 24) + 0.55 * pressure(8) - 0.35 * vwap_z(18)), 0.14)',
+    stopLossBps: 200,
+    cooldownBars: 4,
+  },
+  {
+    id: 'GEN-008',
+    name: 'TSLA Mean-Reversion Shield',
+    description:
+      'Fades stretched Tesla 24/7 perp VWAP and z-score dislocations confirmed by asymmetric liquidation wick sweeps under a Fee-Shield deadband.',
+    asset: 'TSLA',
+    formula: 'ntz(tanh(-0.75 * vwap_z(24) - 0.55 * zscore(18) + 1.15 * wick_skew(6)), 0.15)',
+    stopLossBps: 250,
+    cooldownBars: 4,
+  },
+  {
+    id: 'GEN-009',
+    name: 'S&P 500 Macro Trend Drift',
+    description:
+      'Rides clean S&P 500 24/7 perpetual trend regimes gated by Kaufman efficiency while mean-reverting choppy macro ranges.',
+    asset: 'SP500',
+    formula:
+      'ntz(tanh(if_gt(efficiency(18), 0.32, 18 * ema(24) + 12 * ret(12), -0.45 * zscore(18))), 0.14)',
+    stopLossBps: 150,
+    cooldownBars: 5,
+  },
+  {
+    id: 'GEN-010',
+    name: 'Brent Oil Shock Momentum',
+    description:
+      'Captures Brent Oil 24/7 macro shock breakouts via Parkinson range expansion, volume surges, and directional candle pressure.',
+    asset: 'OIL',
+    formula:
+      'ntz(tanh(if_gt(hl_range(12), 1.35 * hl_range(72), 16 * ret(12) + 1.8 * pressure(6), 0.65 * volume_z(24) * sign(ret(12)) + 10 * ema(18))), 0.14)',
+    stopLossBps: 225,
+    cooldownBars: 4,
+  },
 ];
 
 function buildGenesisGenome(spec: GenesisSeedSpec): StrategyGenome {

@@ -593,7 +593,7 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
       computed = computeFeature1N(arr, node.fn, node.n);
     } else if (node.kind === 'beta_spread') {
       computed = new Float64Array(arr.len);
-      if (node.refAsset !== asset) {
+      if (node.refAsset !== asset && bundle.series[node.refAsset]) {
         const refArr = getArrays(node.refAsset);
         const n = node.n;
         const limit = Math.min(arr.len, refArr.len);
@@ -612,14 +612,16 @@ export function createFeatureContext(bundle: AlignedMarketBundle): FeatureContex
       }
     } else {
       computed = new Float64Array(arr.len);
-      const refArr = getArrays(node.refAsset);
-      const n = node.n;
-      const limit = Math.min(arr.len, refArr.len);
-      for (let i = n; i < limit; i += 1) {
-        const ri = refArr.C[i]!;
-        const rp = refArr.C[i - n]!;
-        if (ri > 0 && rp > EPS) {
-          computed[i] = sanitizeNumber((ri - rp) / rp);
+      if (bundle.series[node.refAsset]) {
+        const refArr = getArrays(node.refAsset);
+        const n = node.n;
+        const limit = Math.min(arr.len, refArr.len);
+        for (let i = n; i < limit; i += 1) {
+          const ri = refArr.C[i]!;
+          const rp = refArr.C[i - n]!;
+          if (ri > 0 && rp > EPS) {
+            computed[i] = sanitizeNumber((ri - rp) / rp);
+          }
         }
       }
     }

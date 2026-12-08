@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeAbiParameters, toFunctionSelector } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
+  ASSETS,
   BAR_MS,
   canonicalPrint,
   computeCommitmentHash,
+  getAssetFromHyperliquidCoin,
   HOUR_MS,
   parseRademaDSL,
   PREVIEW_BARS,
@@ -72,6 +74,10 @@ const BASE_PRICE: Record<string, number> = {
   BTC: 95_000,
   ETH: 3_400,
   SOL: 185,
+  'xyz:NVDA': 135,
+  'xyz:TSLA': 250,
+  'xyz:SP500': 5_950,
+  'xyz:BRENTOIL': 74,
 };
 
 function createSyntheticHyperliquidFetch(options: {
@@ -793,7 +799,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       expect(savedState?.genomes.length).toBeGreaterThanOrEqual(6);
       expect(savedState?.scoredStrategies.length).toBeGreaterThanOrEqual(6);
       expect(Object.keys(savedState?.archive.cells ?? {}).length).toBeGreaterThan(0);
-      expect(savedState?.ensembleSignals).toHaveLength(4);
+      expect(savedState?.ensembleSignals).toHaveLength(ASSETS.length);
       expect(savedState?.lineageNodes.length).toBeGreaterThanOrEqual(6);
     });
 
@@ -845,7 +851,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
       const lockedData = await lockedRes.json();
       expect(lockedData.unlocked).toBe(false);
       expect(lockedData.sessionWallet).toBeNull();
-      expect(lockedData.ensembleSignals).toHaveLength(4);
+      expect(lockedData.ensembleSignals).toHaveLength(ASSETS.length);
       for (const sig of lockedData.ensembleSignals) {
         expect(sig.unlocked).toBe(false);
         expect(sig.consensusPos).toBeNull();
@@ -1820,7 +1826,7 @@ describe('Next.js 15 RADEMA API Routes', () => {
         onCandlesBuilt: (coin, candles) => {
           const map = new Map<number, number>();
           for (const c of candles) map.set(c.t, c.c);
-          candlesByCoin.set(coin, map);
+          candlesByCoin.set(getAssetFromHyperliquidCoin(coin) ?? coin, map);
         },
       });
 

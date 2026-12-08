@@ -12,7 +12,14 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
-import type { AssetSymbol } from '@radema/engine';
+import {
+  ASSETS,
+  CRYPTO_ASSETS,
+  GENESIS_GENOMES,
+  getMarketCategory,
+  WALL_STREET_ASSETS,
+  type AssetSymbol,
+} from '@radema/engine';
 import {
   REDACTED_USER_DSL,
   type ArenaApiResponse,
@@ -23,6 +30,7 @@ import {
   type HallOfFameAgentEntry,
   type HallOfFameApiResponse,
   type PickemApiResponse,
+  type TerminalTab,
 } from '@/lib/api-types';
 import type { PickemRecord } from '@/lib/repo/types';
 import type { PublicScoredStrategy } from '@/lib/runtime/tick-service';
@@ -38,9 +46,14 @@ import {
 } from '@/lib/format';
 import { buildFlexShareUrl, buildOgCardImagePath } from '@/lib/og/share-urls';
 import { buildLiveRaceNarration, computeMarketPulseSummary } from '@/lib/arena-clarity';
+import { computeWallStreetOverview } from '@/lib/wall-street-analytics';
 import { playArenaSound } from '@/lib/audio-fx';
 import { ShareFlexModal } from '@/components/ShareFlexModal';
 import { isSealedLiveUserAgent, TopPodium } from './TopPodium';
+import {
+  WallStreetArenaPanel,
+  type MarketCategoryFilter,
+} from './WallStreetArenaPanel';
 import { BroadcastTicker } from './BroadcastTicker';
 import { MarketPulseRadar } from './MarketPulseRadar';
 import { PickemStrip } from './PickemStrip';
@@ -65,6 +78,8 @@ export interface ArenaViewProps {
   epochEndMs: number | null;
   onOpenForge: () => void;
   onOpenVault: () => void;
+  onNavigateTab?: (tab: TerminalTab) => void;
+  isStaker?: boolean;
   canVerifyStaker?: boolean;
   isVerifyingStaker?: boolean;
   onVerifyStaker?: () => void;
@@ -93,6 +108,8 @@ export function ArenaView({
   epochEndMs,
   onOpenForge,
   onOpenVault,
+  onNavigateTab,
+  isStaker = false,
   canVerifyStaker = false,
   isVerifyingStaker = false,
   onVerifyStaker,
@@ -109,6 +126,7 @@ export function ArenaView({
 }: ArenaViewProps) {
   const [unitMode, setUnitMode] = useState<ArenaUnitMode>('usd');
   const [stageMode, setStageMode] = useState<ArenaStageMode>('track');
+  const [marketFilter, setMarketFilter] = useState<MarketCategoryFilter>('all');
   const [pinnedOverlayBotId, setPinnedOverlayBotId] = useState<string | null>(null);
   const [highlightedGenomeId, setHighlightedGenomeId] = useState<string | null>(null);
   const [focusAsset, setFocusAsset] = useState<AssetSymbol | null>(null);
@@ -230,6 +248,86 @@ export function ArenaView({
     prevTopPublicLeaderRef.current = topPublicLeaderId;
   }, [soundEnabled, topPublicLeaderId]);
 
+  const handleSelectMarketFilter = useCallback(
+    (next: MarketCategoryFilter) => {
+      setMarketFilter(next);
+      if (next !== 'all') {
+        if (focusAsset && getMarketCategory(focusAsset) !== next) {
+          setFocusAsset(null);
+        }
+        if (getMarketCategory(activeAsset) !== next) {
+          onSelectAsset(next === 'wallstreet' ? 'NVDA' : 'HYPE');
+        }
+      }
+    },
+    [activeAsset, focusAsset, onSelectAsset],
+  );
+
+  const handleCloneWallStreetBot = useCallback(
+    (botId: string | null, asset: AssetSymbol) => {
+      if (botId) {
+        const liveMatch = scoredStrategies.find(
+          (s) =>
+            s.genome.id === botId &&
+            s.genome.origin !== 'user' &&
+            s.genome.dsl.trim().length > 0 &&
+            s.genome.dsl !== REDACTED_USER_DSL,
+        );
+        if (liveMatch) {
+          onCloneAgent({
+            sourceName: liveMatch.genome.name,
+            asset: liveMatch.genome.asset,
+            dsl: liveMatch.genome.dsl,
+            stopLossBps: liveMatch.genome.stopLossBps,
+            cooldownBars: liveMatch.genome.cooldownBars,
+            autoPreview: true,
+          });
+          return;
+        }
+      }
+      const genesisMatch = GENESIS_GENOMES.find((g) => g.asset === asset);
+      if (genesisMatch) {
+        onCloneAgent({
+          sourceName: genesisMatch.name,
+          asset: genesisMatch.asset,
+          dsl: genesisMatch.dsl,
+          stopLossBps: genesisMatch.stopLossBps,
+          cooldownBars: genesisMatch.cooldownBars,
+          autoPreview: true,
+        });
+        return;
+      }
+      onSelectAsset(asset);
+      onOpenForge();
+    },
+    [onCloneAgent, onOpenForge, onSelectAsset, scoredStrategies],
+  );
+
+  const filteredStrategies = useMemo(() => {
+    if (marketFilter === 'all') return scoredStrategies;
+    return scoredStrategies.filter((s) => getMarketCategory(s.genome.asset) === marketFilter);
+  }, [marketFilter, scoredStrategies]);
+
+  const filteredLiveRankedIds = useMemo(() => {
+    if (marketFilter === 'all') return liveRankedIds;
+    const allowed = new Set(filteredStrategies.map((s) => s.genome.id));
+    return liveRankedIds.filter((id) => allowed.has(id));
+  }, [filteredStrategies, liveRankedIds, marketFilter]);
+
+  const minuteBucketMs = mounted ? Math.floor(nowMs / 60_000) * 60_000 : null;
+  const wallStreetOverview = useMemo(
+    () =>
+      computeWallStreetOverview({
+        agents: scoredStrategies,
+        liveMids: mids,
+        liveAnchors,
+        metricsById,
+        marketSnapshots,
+        nowMs: mounted ? minuteBucketMs : null,
+      }),
+    [liveAnchors, marketSnapshots, metricsById, mids, minuteBucketMs, mounted, scoredStrategies],
+  );
+
   const marketPulse = useMemo(
     () =>
       computeMarketPulseSummary({
@@ -240,6 +338,11 @@ export function ArenaView({
       }),
     [liveAnchors, marketSnapshots, mids, scoredStrategies],
   );
+
+  const filteredMarketPulse = useMemo(() => {
+    if (marketFilter === 'all') return marketPulse;
+    return marketPulse.filter((item) => getMarketCategory(item.asset) === marketFilter);
+  }, [marketFilter, marketPulse]);
 
   const replayTotalMinutes = useMemo(() => {
     if (stageMode === 'candles') {
@@ -263,10 +366,10 @@ export function ArenaView({
     () =>
       buildLiveRaceNarration({
         activeAsset,
-        marketPulse,
-        strategies: scoredStrategies,
+        marketPulse: filteredMarketPulse,
+        strategies: filteredStrategies,
         metricsById,
-        liveRankedIds,
+        liveRankedIds: filteredLiveRankedIds,
         liveAnchors,
         remainingMs: mounted && epochEndMs !== null ? Math.max(0, epochEndMs - nowMs) : null,
         replayMinute: isReplayModeActive && replayBarIdx !== null ? replayBarIdx + 1 : null,
@@ -275,16 +378,16 @@ export function ArenaView({
     [
       activeAsset,
       epochEndMs,
+      filteredLiveRankedIds,
+      filteredMarketPulse,
+      filteredStrategies,
       isReplayModeActive,
       liveAnchors,
-      liveRankedIds,
-      marketPulse,
       metricsById,
       mounted,
       nowMs,
       replayBarIdx,
       replayTotalMinutes,
-      scoredStrategies,
     ],
   );
 
@@ -401,17 +504,82 @@ export function ArenaView({
         animate="visible"
         className="flex flex-col gap-6"
       >
+        {/* Market Universe Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Market Category Filter"
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-white/[0.08] bg-[#0B0D12]/90 p-1"
+          >
+            {(
+              [
+                { id: 'all', label: `All Markets (${ASSETS.length})` },
+                { id: 'crypto', label: `Crypto (${CRYPTO_ASSETS.length})` },
+                { id: 'wallstreet', label: `Wall Street 24/7 (${WALL_STREET_ASSETS.length})` },
+              ] as const
+            ).map((tab) => {
+              const isActive = marketFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={isActive}
+                  type="button"
+                  onClick={() => handleSelectMarketFilter(tab.id)}
+                  className={`relative shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-medium transition-colors focus:outline-none ${
+                    isActive ? 'text-[#F5F2EB]' : 'text-[#8F98AD] hover:text-[#F5F2EB]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="radema-market-category-tab"
+                      transition={NAV_PILL_SPRING}
+                      className="absolute inset-0 rounded-lg border border-[#F5A623]/40 bg-gradient-to-b from-[#F5A623]/22 to-[#F5A623]/[0.08] shadow-[inset_0_1px_0_rgba(255,209,102,0.24)]"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {marketFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => handleSelectMarketFilter('all')}
+              className="font-mono text-[11px] text-[#FFD166] transition-colors hover:text-[#F5A623]"
+            >
+              Show all 8 markets ×
+            </button>
+          )}
+        </div>
+
         {/* Section 1: Top 3 Live Podium */}
         <TopPodium
-          strategies={scoredStrategies}
+          strategies={filteredStrategies}
           metricsById={metricsById}
-          liveRankedIds={liveRankedIds}
+          liveRankedIds={filteredLiveRankedIds}
           unitMode={unitMode}
           highlightedGenomeId={highlightedGenomeId}
           onHighlightGenome={handleHighlightGenome}
           onInspectGenome={(id) => onSelectGenome(id)}
           onCloneAgent={onCloneAgent}
           isLoading={isLoading}
+        />
+
+        {/* Section 1.25: Wall Street 24/7 HIP-3 Showdown & AI Consensus Oracle */}
+        <WallStreetArenaPanel
+          overview={wallStreetOverview}
+          isStaker={isStaker}
+          activeCategory={marketFilter}
+          onSelectCategory={handleSelectMarketFilter}
+          onCloneBot={handleCloneWallStreetBot}
+          onOpenEarnHype={() => {
+            if (onNavigateTab) {
+              onNavigateTab('vault');
+            } else {
+              onOpenVault();
+            }
+          }}
         />
 
         {/* Section 1.5: Live Play-by-Play Broadcast Ticker */}
@@ -428,12 +596,13 @@ export function ArenaView({
           isLoading={isLoading}
         />
 
-        {/* Section 1.75: 4-Market AI Pulse Radar + Plain-English Race Narrator */}
+        {/* Section 1.75: 8-Market AI Pulse Radar + Plain-English Race Narrator */}
         <div className="flex flex-col gap-3">
           <MarketPulseRadar
-            items={marketPulse}
+            items={filteredMarketPulse}
             activeAsset={activeAsset}
             onSelectAsset={onSelectAsset}
+            isStaker={isStaker}
             isLoading={isLoading}
           />
 
@@ -465,9 +634,9 @@ export function ArenaView({
         <div ref={stageRef} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
             <EquityCurveChart
-              strategies={scoredStrategies}
+              strategies={filteredStrategies}
               metricsById={metricsById}
-              liveRankedIds={liveRankedIds}
+              liveRankedIds={filteredLiveRankedIds}
               benchmarkLive={benchmarkLive}
               unitMode={unitMode}
               onChangeUnitMode={setUnitMode}
@@ -717,9 +886,9 @@ export function ArenaView({
           <div className="mt-5">
             {rosterTab === 'cards' && (
               <AgentBentoGrid
-                strategies={scoredStrategies}
+                strategies={filteredStrategies}
                 metricsById={metricsById}
-                liveRankedIds={liveRankedIds}
+                liveRankedIds={filteredLiveRankedIds}
                 unitMode={unitMode}
                 selectedGenomeId={selectedGenomeId}
                 highlightedGenomeId={highlightedGenomeId}
@@ -736,9 +905,9 @@ export function ArenaView({
 
             {rosterTab === 'users' && (
               <LeaderboardTable
-                strategies={scoredStrategies}
+                strategies={filteredStrategies}
                 metricsById={metricsById}
-                liveRankedIds={liveRankedIds}
+                liveRankedIds={filteredLiveRankedIds}
                 unitMode={unitMode}
                 selectedGenomeId={selectedGenomeId}
                 highlightedGenomeId={highlightedGenomeId}
@@ -752,9 +921,9 @@ export function ArenaView({
 
             {rosterTab === 'table' && (
               <LeaderboardTable
-                strategies={scoredStrategies}
+                strategies={filteredStrategies}
                 metricsById={metricsById}
-                liveRankedIds={liveRankedIds}
+                liveRankedIds={filteredLiveRankedIds}
                 unitMode={unitMode}
                 selectedGenomeId={selectedGenomeId}
                 highlightedGenomeId={highlightedGenomeId}

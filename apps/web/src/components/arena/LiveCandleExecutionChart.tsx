@@ -341,7 +341,7 @@ export function LiveCandleExecutionChart({
         <div
           role="group"
           aria-label="Candle chart market selector"
-          className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-mono text-[11px]"
+          className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#050608]/85 p-0.5 font-mono text-[11px]"
         >
           {ASSETS.map((asset) => {
             const selected = activeAsset === asset;
@@ -353,7 +353,7 @@ export function LiveCandleExecutionChart({
                   onSelectAsset(asset);
                   setHoverIdx(null);
                 }}
-                className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   selected
                     ? 'bg-[#F5A623]/20 text-[#FFD166] shadow-[inset_0_1px_0_rgba(255,209,102,0.22)]'
                     : 'text-[#8F98AD] hover:text-[#F5F2EB]'

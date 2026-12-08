@@ -465,6 +465,10 @@ describe('Ensemble Meta-Signal & 10,000 sRDMA Staker Gate (ensemble.ts)', () => 
       BTC: 1.10, // NORMAL
       ETH: 1.80, // ELEVATED
       SOL: 2.40, // STRESS
+      NVDA: 1.15, // NORMAL
+      TSLA: 1.90, // ELEVATED
+      SP500: 0.65, // CALM
+      OIL: 1.25, // NORMAL
     };
 
     const currentPositions: Record<string, number> = {

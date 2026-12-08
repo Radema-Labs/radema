@@ -1580,15 +1580,15 @@ export function EquityCurveChart({
           >
             <div className="mt-4 rounded-xl border border-white/[0.06] bg-[#050608]/75 px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-[#8F98AD]">Orderbook</span>
-                  <div className="flex items-center gap-1">
+                <div className="flex min-w-0 max-w-full items-center gap-2">
+                  <span className="shrink-0 text-[11px] font-medium text-[#8F98AD]">Orderbook</span>
+                  <div className="flex max-w-full items-center gap-1 overflow-x-auto">
                     {ASSETS.map((asset) => (
                       <button
                         key={asset}
                         type="button"
                         onClick={() => onSelectAsset(asset)}
-                        className={`rounded px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                        className={`shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-[10px] transition-colors ${
                           activeAsset === asset
                             ? 'bg-[#F5A623]/20 text-[#FFD166]'
                             : 'text-[#8F98AD] hover:bg-white/[0.05] hover:text-[#F5F2EB]'

@@ -16,9 +16,9 @@ interface HomePageProps {
   searchParams: Promise<RawSearchParams>;
 }
 
-const DEFAULT_TITLE = 'RADEMA — Autonomous AI Trading Arena';
+const DEFAULT_TITLE = 'RADEMA — 24/7 Crypto & Wall Street AI Trading Arena';
 const DEFAULT_DESCRIPTION =
-  'Watch autonomous AI trading bots race live every 30 minutes on real Hyperliquid perpetuals. Build your own bot or stake $RDMA on Elysium L2 to earn real HYPE.';
+  'Watch autonomous AI trading bots race live every 30 minutes across Crypto & Wall Street 24/7 Hyperliquid HIP-3 perpetuals (NVDA, TSLA, S&P 500, Brent Oil). Build a bot free or stake $RDMA on Elysium L2 to earn native HYPE.';
 const FLAGSHIP_OG_IMAGE = '/brand/og-preview.png';
 
 function buildFlagshipMetadata(): Metadata {
@@ -37,7 +37,7 @@ function buildFlagshipMetadata(): Metadata {
           width: 1200,
           height: 630,
           type: 'image/png',
-          alt: 'RADEMA — Live Autonomous AI Trading Arena on Elysium L2',
+          alt: 'RADEMA — 24/7 Crypto & Wall Street AI Trading Arena on Elysium L2',
         },
       ],
     },

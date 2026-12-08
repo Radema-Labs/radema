@@ -701,7 +701,7 @@ describe('Arena Clarity Helpers (4-Market AI Pulse Radar, Narrator & Audio FX)',
       liveAnchors,
     });
 
-    expect(pulse).toHaveLength(4);
+    expect(pulse).toHaveLength(ASSETS.length);
     const byAsset = Object.fromEntries(pulse.map((p) => [p.asset, p])) as Record<AssetSymbol, (typeof pulse)[number]>;
 
     // HYPE: live mid 25.25 vs windowStartPrice 25.0 => +1.00%; 3 public bots (user excluded!)

@@ -1,5 +1,205 @@
-export const ASSETS = ['HYPE', 'BTC', 'ETH', 'SOL'] as const;
+export const CRYPTO_ASSETS = ['HYPE', 'BTC', 'ETH', 'SOL'] as const;
+export const WALL_STREET_ASSETS = ['NVDA', 'TSLA', 'SP500', 'OIL'] as const;
+export const ASSETS = [...CRYPTO_ASSETS, ...WALL_STREET_ASSETS] as const;
 export type AssetSymbol = (typeof ASSETS)[number];
+export type MarketCategory = 'crypto' | 'wallstreet';
+
+export interface MarketSpec {
+  symbol: AssetSymbol;
+  hlCoin: string;
+  dex: string | null;
+  category: MarketCategory;
+  label: string;
+  shortName: string;
+  priceDecimals: number;
+  defaultRefAsset: AssetSymbol;
+}
+
+export const MARKET_SPECS: Record<AssetSymbol, MarketSpec> = {
+  HYPE: {
+    symbol: 'HYPE',
+    hlCoin: 'HYPE',
+    dex: null,
+    category: 'crypto',
+    label: 'Hyperliquid',
+    shortName: 'HYPE',
+    priceDecimals: 3,
+    defaultRefAsset: 'BTC',
+  },
+  BTC: {
+    symbol: 'BTC',
+    hlCoin: 'BTC',
+    dex: null,
+    category: 'crypto',
+    label: 'Bitcoin',
+    shortName: 'BTC',
+    priceDecimals: 1,
+    defaultRefAsset: 'ETH',
+  },
+  ETH: {
+    symbol: 'ETH',
+    hlCoin: 'ETH',
+    dex: null,
+    category: 'crypto',
+    label: 'Ethereum',
+    shortName: 'ETH',
+    priceDecimals: 2,
+    defaultRefAsset: 'BTC',
+  },
+  SOL: {
+    symbol: 'SOL',
+    hlCoin: 'SOL',
+    dex: null,
+    category: 'crypto',
+    label: 'Solana',
+    shortName: 'SOL',
+    priceDecimals: 2,
+    defaultRefAsset: 'BTC',
+  },
+  NVDA: {
+    symbol: 'NVDA',
+    hlCoin: 'xyz:NVDA',
+    dex: 'xyz',
+    category: 'wallstreet',
+    label: 'Nvidia 24/7 Perp',
+    shortName: 'NVDA',
+    priceDecimals: 2,
+    defaultRefAsset: 'SP500',
+  },
+  TSLA: {
+    symbol: 'TSLA',
+    hlCoin: 'xyz:TSLA',
+    dex: 'xyz',
+    category: 'wallstreet',
+    label: 'Tesla 24/7 Perp',
+    shortName: 'TSLA',
+    priceDecimals: 2,
+    defaultRefAsset: 'SP500',
+  },
+  SP500: {
+    symbol: 'SP500',
+    hlCoin: 'xyz:SP500',
+    dex: 'xyz',
+    category: 'wallstreet',
+    label: 'S&P 500 24/7 Perp',
+    shortName: 'S&P 500',
+    priceDecimals: 1,
+    defaultRefAsset: 'NVDA',
+  },
+  OIL: {
+    symbol: 'OIL',
+    hlCoin: 'xyz:BRENTOIL',
+    dex: 'xyz',
+    category: 'wallstreet',
+    label: 'Brent Oil 24/7 Perp',
+    shortName: 'BRENT OIL',
+    priceDecimals: 3,
+    defaultRefAsset: 'SP500',
+  },
+};
+
+const HL_COIN_TO_ASSET: ReadonlyMap<string, AssetSymbol> = (() => {
+  const map = new Map<string, AssetSymbol>();
+  for (const asset of ASSETS) {
+    const spec = MARKET_SPECS[asset];
+    map.set(spec.symbol.toLowerCase(), asset);
+    map.set(spec.hlCoin.toLowerCase(), asset);
+    const colonIdx = spec.hlCoin.indexOf(':');
+    if (colonIdx !== -1) {
+      map.set(spec.hlCoin.slice(colonIdx + 1).toLowerCase(), asset);
+    }
+  }
+  return map;
+})();
+
+const UNIQUE_HIP3_DEXES: readonly string[] = Object.freeze(
+  Array.from(
+    new Set(
+      ASSETS.map((asset) => MARKET_SPECS[asset].dex).filter((dex): dex is string => dex !== null),
+    ),
+  ),
+);
+
+const NY_SESSION_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+export function getHyperliquidCoin(asset: AssetSymbol): string {
+  return MARKET_SPECS[asset].hlCoin;
+}
+
+export function getAssetFromHyperliquidCoin(hlCoin: string): AssetSymbol | null {
+  if (typeof hlCoin !== 'string') {
+    return null;
+  }
+  return HL_COIN_TO_ASSET.get(hlCoin.trim().toLowerCase()) ?? null;
+}
+
+export function getMarketCategory(asset: AssetSymbol): MarketCategory {
+  return MARKET_SPECS[asset].category;
+}
+
+export function isWallStreetAsset(asset: AssetSymbol): boolean {
+  return MARKET_SPECS[asset].category === 'wallstreet';
+}
+
+export function getUniqueHip3Dexes(): string[] {
+  return [...UNIQUE_HIP3_DEXES];
+}
+
+export interface WallStreetSessionStatus {
+  isNyseOpen: boolean;
+  isWeekend: boolean;
+  badge: string;
+  headline: string;
+}
+
+export function getWallStreetMarketStatus(nowMs = Date.now()): WallStreetSessionStatus {
+  const parts = NY_SESSION_FORMATTER.formatToParts(new Date(nowMs));
+  let weekday = '';
+  let hour = 0;
+  let minute = 0;
+  for (const part of parts) {
+    if (part.type === 'weekday') {
+      weekday = part.value;
+    } else if (part.type === 'hour') {
+      const parsed = Number(part.value);
+      hour = parsed === 24 ? 0 : parsed;
+    } else if (part.type === 'minute') {
+      minute = Number(part.value);
+    }
+  }
+
+  if (weekday === 'Sat' || weekday === 'Sun') {
+    return {
+      isNyseOpen: false,
+      isWeekend: true,
+      badge: 'WEEKEND GAP ORACLE · NYSE CLOSED',
+      headline: 'Wall Street Closed — AI Trading 24/7',
+    };
+  }
+
+  const minutes = hour * 60 + minute;
+  if (minutes >= 9 * 60 + 30 && minutes < 16 * 60) {
+    return {
+      isNyseOpen: true,
+      isWeekend: false,
+      badge: 'NYSE OPEN · HL HIP-3 LIVE',
+      headline: 'Wall Street & Hyperliquid Live',
+    };
+  }
+
+  return {
+    isNyseOpen: false,
+    isWeekend: false,
+    badge: 'NYSE CLOSED · HL HIP-3 24/7 LIVE',
+    headline: 'After-Hours Wall Street AI Live',
+  };
+}
 
 export const FEATURE_1N_NAMES = [
   'ret',
@@ -73,6 +273,7 @@ export interface AlignedMarketBundle {
   evalStartMs: number;
   evalEndMs: number;
   series: Record<AssetSymbol, AlignedAssetSeries>;
+  degradedAssets?: AssetSymbol[];
 }
 
 export type StrategyOrigin = 'genesis' | 'symbolic' | 'llm' | 'user';

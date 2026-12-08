@@ -76,8 +76,8 @@ describe('RademaDSL constants', () => {
 });
 
 describe('GENESIS_GENOMES', () => {
-  it('contains all 6 verified Genesis seed genomes with exact metadata', () => {
-    expect(GENESIS_GENOMES).toHaveLength(6);
+  it('contains all 10 verified Genesis seed genomes with exact metadata', () => {
+    expect(GENESIS_GENOMES).toHaveLength(10);
 
     const expected: Array<{
       id: string;
@@ -91,6 +91,10 @@ describe('GENESIS_GENOMES', () => {
       { id: 'GEN-004', asset: 'HYPE', stopLossBps: 225, cooldownBars: 4 },
       { id: 'GEN-005', asset: 'SOL', stopLossBps: 250, cooldownBars: 5 },
       { id: 'GEN-006', asset: 'ETH', stopLossBps: 150, cooldownBars: 3 },
+      { id: 'GEN-007', asset: 'NVDA', stopLossBps: 200, cooldownBars: 4 },
+      { id: 'GEN-008', asset: 'TSLA', stopLossBps: 250, cooldownBars: 4 },
+      { id: 'GEN-009', asset: 'SP500', stopLossBps: 150, cooldownBars: 5 },
+      { id: 'GEN-010', asset: 'OIL', stopLossBps: 225, cooldownBars: 4 },
     ];
 
     for (let i = 0; i < expected.length; i += 1) {
@@ -216,7 +220,16 @@ describe('parseRademaDSL & canonicalPrint grammar and round-trip', () => {
       cutoffMs: evalEndMs,
       evalStartMs,
       evalEndMs,
-      series: { HYPE: aligned, BTC: aligned, ETH: aligned, SOL: aligned },
+      series: {
+        HYPE: aligned,
+        BTC: aligned,
+        ETH: aligned,
+        SOL: aligned,
+        NVDA: aligned,
+        TSLA: aligned,
+        SP500: aligned,
+        OIL: aligned,
+      },
     };
     const ctx = createFeatureContext(bundle);
 

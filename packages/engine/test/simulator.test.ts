@@ -84,6 +84,10 @@ function makeSyntheticBundle(
     BTC: 95_000,
     ETH: 3_200,
     SOL: 180,
+    NVDA: 140,
+    TSLA: 310,
+    SP500: 6_050,
+    OIL: 74.5,
   };
 
   const seriesEntries = {} as Record<AssetSymbol, AlignedAssetSeries>;
@@ -1064,8 +1068,8 @@ describe('sanitization & numerical stability', () => {
   });
 });
 
-describe('all 6 Genesis genomes performance & validity', () => {
-  it('evaluates all 6 Genesis genomes over 30 bars + 300 warmup in < 50ms with finite outputs', () => {
+describe('all 10 Genesis genomes performance & validity', () => {
+  it('evaluates all 10 Genesis genomes over 30 bars + 300 warmup in < 50ms with finite outputs', () => {
     const bundle = makeSyntheticBundle(BASE_EVAL_START_MS, EPOCH_BARS);
     const parsedGenomes = GENESIS_GENOMES.map((g) => ({
       genome: g,
@@ -1087,7 +1091,7 @@ describe('all 6 Genesis genomes performance & validity', () => {
     );
     const elapsedMs = performance.now() - t0;
 
-    expect(results).toHaveLength(6);
+    expect(results).toHaveLength(10);
     expect(elapsedMs).toBeLessThan(50);
 
     for (const res of results) {

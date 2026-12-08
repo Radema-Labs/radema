@@ -1,7 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ASSETS, type AssetSymbol } from '@radema/engine';
+import {
+  ASSETS,
+  getHyperliquidCoin,
+  getUniqueHip3Dexes,
+  MARKET_SPECS,
+  type AssetSymbol,
+} from '@radema/engine';
 import type { MarketSnapshotSummary } from '@/lib/repo/types';
 
 export const HYPERCORE_WS_URL = 'wss://api.hyperliquid.xyz/ws';
@@ -76,13 +82,29 @@ interface WsL2BookPayload {
 
 type WsIncomingMessage = WsAllMidsPayload | WsL2BookPayload | { channel?: string; data?: unknown };
 
-function createInitialMids(): Record<AssetSymbol, AssetMidState> {
-  return {
-    HYPE: { asset: 'HYPE', price: null, openPrice: null, deltaPct: null, flash: null, updatedAtMs: null },
-    BTC: { asset: 'BTC', price: null, openPrice: null, deltaPct: null, flash: null, updatedAtMs: null },
-    ETH: { asset: 'ETH', price: null, openPrice: null, deltaPct: null, flash: null, updatedAtMs: null },
-    SOL: { asset: 'SOL', price: null, openPrice: null, deltaPct: null, flash: null, updatedAtMs: null },
-  };
+export function createInitialMids(): Record<AssetSymbol, AssetMidState> {
+  const mids = {} as Record<AssetSymbol, AssetMidState>;
+  for (const asset of ASSETS) {
+    mids[asset] = {
+      asset,
+      price: null,
+      openPrice: null,
+      deltaPct: null,
+      flash: null,
+      updatedAtMs: null,
+    };
+  }
+  return mids;
+}
+
+export function buildAllMidsSubscriptions(): Array<Record<string, unknown>> {
+  return [
+    { method: 'subscribe', subscription: { type: 'allMids' } },
+    ...getUniqueHip3Dexes().map((dex) => ({
+      method: 'subscribe',
+      subscription: { type: 'allMids', dex },
+    })),
+  ];
 }
 
 function parseRawLevels(raw: readonly RawBookLevel[] | undefined): BookLevel[] {
@@ -152,11 +174,12 @@ export function applyMidSnapshot(
   nowMs: number,
 ): { next: Record<AssetSymbol, AssetMidState>; flashedAssets: AssetSymbol[] } {
   let changed = false;
-  const flashedAssets: AssetSymbol[] = [];
+  const flashedSet = new Set<AssetSymbol>();
   const next: Record<AssetSymbol, AssetMidState> = { ...prev };
 
   for (const asset of ASSETS) {
-    const raw = rawMids[asset];
+    const hlCoin = MARKET_SPECS[asset].hlCoin;
+    const raw = Object.prototype.hasOwnProperty.call(rawMids, hlCoin) ? rawMids[hlCoin] : undefined;
     if (raw === undefined) continue;
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed <= 0) continue;
@@ -168,7 +191,7 @@ export function applyMidSnapshot(
     let flash: PriceFlashDirection = current.flash;
     if (current.price !== null && parsed !== current.price) {
       flash = parsed > current.price ? 'up' : 'down';
-      flashedAssets.push(asset);
+      flashedSet.add(asset);
     }
 
     if (
@@ -188,7 +211,7 @@ export function applyMidSnapshot(
     }
   }
 
-  return { next: changed ? next : prev, flashedAssets };
+  return { next: changed ? next : prev, flashedAssets: Array.from(flashedSet) };
 }
 
 /**
@@ -381,17 +404,16 @@ export function useHyperCoreStream(activeAsset: AssetSymbol): HyperCoreStreamSta
       setRetryExhausted(false);
       setStatus('LIVE');
 
-      sendJson(ws, {
-        method: 'subscribe',
-        subscription: { type: 'allMids' },
-      });
+      for (const sub of buildAllMidsSubscriptions()) {
+        sendJson(ws, sub);
+      }
 
-      const coin = activeAssetRef.current;
+      const active = activeAssetRef.current;
       sendJson(ws, {
         method: 'subscribe',
-        subscription: { type: 'l2Book', coin },
+        subscription: { type: 'l2Book', coin: getHyperliquidCoin(active) },
       });
-      subscribedBookAssetRef.current = coin;
+      subscribedBookAssetRef.current = active;
 
       // Hyperliquid closes idle sockets after ~60s without client ping
       clearHeartbeat();
@@ -441,7 +463,8 @@ export function useHyperCoreStream(activeAsset: AssetSymbol): HyperCoreStreamSta
 
       if (parsed.channel === 'l2Book') {
         const payload = (parsed as WsL2BookPayload).data;
-        if (!payload || payload.coin !== activeAssetRef.current || !payload.levels) return;
+        const expectedCoin = MARKET_SPECS[activeAssetRef.current].hlCoin;
+        if (!payload || payload.coin !== expectedCoin || !payload.levels) return;
         const [rawBids, rawAsks] = payload.levels;
         const micro = computeOrderbookMicrostructure(
           activeAssetRef.current,
@@ -530,13 +553,13 @@ export function useHyperCoreStream(activeAsset: AssetSymbol): HyperCoreStreamSta
     if (subscribed && subscribed !== activeAsset) {
       sendJson(ws, {
         method: 'unsubscribe',
-        subscription: { type: 'l2Book', coin: subscribed },
+        subscription: { type: 'l2Book', coin: getHyperliquidCoin(subscribed) },
       });
     }
     if (subscribed !== activeAsset) {
       sendJson(ws, {
         method: 'subscribe',
-        subscription: { type: 'l2Book', coin: activeAsset },
+        subscription: { type: 'l2Book', coin: getHyperliquidCoin(activeAsset) },
       });
       subscribedBookAssetRef.current = activeAsset;
     }

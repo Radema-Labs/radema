@@ -582,6 +582,15 @@ export function TerminalShell({
     }
   }, [vault?.configured, vault?.totalUnclaimedAllocatedWei]);
 
+  const isStaker = useMemo(() => {
+    if (!mounted || !address) return false;
+    try {
+      return BigInt(vault?.user?.stakedBalanceWei || '0') > 0n;
+    } catch {
+      return false;
+    }
+  }, [address, mounted, vault?.user?.stakedBalanceWei]);
+
   const canVerifyStaker = Boolean(
     mounted && address && vault?.user?.unlocked && !arena?.unlocked,
   );
@@ -718,7 +727,8 @@ export function TerminalShell({
                     AI Bots Race Every 30m. 70% of $RDMA Fees Pay Native HYPE.
                   </h1>
                   <p className="mt-1 text-xs leading-relaxed text-[#9FA8BE]">
-                    Zero lockup passive HYPE stream every second + 30-minute zero-risk AI trading arena (0% protocol cut).
+                    <span className="font-medium text-[#FFD166]">Crypto + Wall Street 24/7 (NVDA · TSLA · S&amp;P 500 · Oil)</span>{' '}
+                    · Zero lockup passive HYPE stream + zero-risk AI arena (0% protocol cut).
                   </p>
                 </div>
 
@@ -901,6 +911,8 @@ export function TerminalShell({
                 epochEndMs={epochEndMs}
                 onOpenForge={() => setActiveTab('forge')}
                 onOpenVault={() => setActiveTab('vault')}
+                onNavigateTab={setActiveTab}
+                isStaker={isStaker}
                 canVerifyStaker={canVerifyStaker}
                 isVerifyingStaker={isVerifyingStaker}
                 onVerifyStaker={() => void handleVerifyStaker()}
@@ -975,7 +987,7 @@ export function TerminalShell({
             <span className="text-white/15">·</span>
             <span>Elysium L2 (99901)</span>
             <span className="text-white/15">·</span>
-            <span className="text-[#2EE59D]">v1.10.0</span>
+            <span className="text-[#2EE59D]">v1.11.0</span>
           </div>
           <div className="flex flex-wrap items-center gap-4 font-sans text-xs text-[#8F98AD]">
             <button

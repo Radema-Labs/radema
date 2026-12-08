@@ -1,7 +1,8 @@
 'use client';
 
 import { motion, useReducedMotion } from 'framer-motion';
-import type { AssetSymbol } from '@radema/engine';
+import { Lock } from 'lucide-react';
+import { isWallStreetAsset, type AssetSymbol } from '@radema/engine';
 import type { MarketMood, MarketPulseItem } from '@/lib/arena-clarity';
 import { formatAssetPrice, formatSignedPct } from '@/lib/format';
 import { RADEMA_EASE } from '@/lib/motion';
@@ -10,6 +11,7 @@ export interface MarketPulseRadarProps {
   items: readonly MarketPulseItem[];
   activeAsset: AssetSymbol;
   onSelectAsset: (asset: AssetSymbol) => void;
+  isStaker?: boolean;
   isLoading?: boolean;
 }
 
@@ -42,28 +44,46 @@ export function MarketPulseRadar({
   items,
   activeAsset,
   onSelectAsset,
+  isStaker = false,
   isLoading = false,
 }: MarketPulseRadarProps) {
   const prefersReducedMotion = useReducedMotion();
 
   if (isLoading && items.every((item) => item.price === null)) {
     return (
-      <section aria-label="4-Market AI Pulse Radar" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((idx) => (
-          <div
-            key={idx}
-            className="radema-shimmer h-[112px] rounded-xl border border-white/[0.06]"
-          />
-        ))}
+      <section aria-label="8-Market AI Pulse Radar · Crypto + Wall Street 24/7">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h2 className="font-display text-xs font-semibold tracking-wide text-[#C5CCD9]">
+            8-Market AI Pulse Radar · Crypto + Wall Street 24/7
+          </h2>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+            <div
+              key={idx}
+              className="radema-shimmer h-[112px] rounded-xl border border-white/[0.06]"
+            />
+          ))}
+        </div>
       </section>
     );
   }
 
   return (
-    <section aria-label="4-Market AI Pulse Radar">
+    <section aria-label="8-Market AI Pulse Radar · Crypto + Wall Street 24/7">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-display text-xs font-semibold tracking-wide text-[#C5CCD9]">
+          8-Market AI Pulse Radar · Crypto + Wall Street 24/7
+        </h2>
+        <span className="font-mono text-[10px] text-[#8F98AD]">
+          Click any market to inspect live candles
+        </span>
+      </div>
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {items.map((item) => {
           const isSelected = item.asset === activeAsset;
+          const isWallStreet = isWallStreetAsset(item.asset);
+          const isSignalLocked = isWallStreet && item.asset !== 'NVDA' && !isStaker;
           const moodStyle = getMoodStyle(item.mood);
           const changePct = item.change30mPct;
           const isUpMove = changePct !== null && changePct >= 0;
@@ -97,15 +117,24 @@ export function MarketPulseRadar({
                 />
               )}
 
-              {/* Top Row: Asset Ticker + Plain-English Mood Pill */}
+              {/* Top Row: Asset Ticker + Market Venue Micro-Badge + Plain-English Mood Pill */}
               <div className="flex min-w-0 items-center justify-between gap-1.5">
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-display text-xs font-semibold tracking-tight text-[#F5F2EB]">
+                <span className="inline-flex min-w-0 items-center gap-1 font-display text-xs font-semibold tracking-tight text-[#F5F2EB]">
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      isSelected ? 'bg-[#F5A623]' : 'bg-[#8F98AD]/60'
+                      isSelected ? 'bg-[#F5A623]' : isWallStreet ? 'bg-[#F5A623]/60' : 'bg-[#8F98AD]/60'
                     }`}
                   />
                   <span className="truncate">{item.asset}</span>
+                  <span
+                    className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[8px] leading-none font-semibold tracking-wider uppercase ${
+                      isWallStreet
+                        ? 'border-[#F5A623]/35 bg-[#F5A623]/12 text-[#FFD166]'
+                        : 'border-white/[0.08] bg-white/[0.03] text-[#7D869B]'
+                    }`}
+                  >
+                    {isWallStreet ? 'HIP-3' : 'PERP'}
+                  </span>
                 </span>
                 <span
                   title={`${item.mood} (${item.volRatio.toFixed(2)}x volatility) — ${moodStyle.title}`}
@@ -133,54 +162,74 @@ export function MarketPulseRadar({
                 </span>
               </div>
 
-              {/* Bottom: 3-Segment Public AI Bot Consensus Bar + Crisp Label */}
+              {/* Bottom: 3-Segment Public AI Bot Consensus Bar + Crisp Label (or Staker Gate) */}
               <div className="mt-2.5 flex min-w-0 flex-col gap-1.5">
-                <div
-                  role="img"
-                  aria-label={`${item.asset} public AI bots: ${item.upPct}% up, ${item.downPct}% down, ${item.flatPct}% waiting`}
-                  title={
-                    item.totalBots > 0
-                      ? `Public AI bots on ${item.asset}: ${item.upCount} UP (${item.upPct}%), ${item.downCount} DOWN (${item.downPct}%), ${item.flatCount} Waiting (${item.flatPct}%)`
-                      : `No public AI bots currently active on ${item.asset}`
-                  }
-                  className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
-                >
-                  {item.totalBots > 0 ? (
-                    <>
-                      {item.upPct > 0 && (
-                        <span
-                          className="h-full bg-[#2EE59D]"
-                          style={{ width: `${item.upPct}%` }}
-                        />
-                      )}
-                      {item.downPct > 0 && (
-                        <span
-                          className="h-full bg-[#FF4D6D]"
-                          style={{ width: `${item.downPct}%` }}
-                        />
-                      )}
-                      {item.flatPct > 0 && (
-                        <span
-                          className="h-full bg-white/[0.14]"
-                          style={{ width: `${item.flatPct}%` }}
-                        />
-                      )}
-                    </>
-                  ) : (
-                    <span className="h-full w-full bg-white/[0.08]" />
-                  )}
-                </div>
+                {isSignalLocked ? (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+                    >
+                      <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#F5A623]/25 via-white/15 to-transparent" />
+                    </div>
 
-                <div className="flex min-w-0 items-center justify-between gap-1 font-mono text-[10px]">
-                  <span className={`truncate whitespace-nowrap font-medium ${consensusTextClass}`}>
-                    {item.consensusLabel}
-                  </span>
-                  {item.totalBots > 0 && (
-                    <span className="hidden shrink-0 whitespace-nowrap tabular-nums text-[#7D869B] sm:inline">
-                      {item.totalBots} AI
-                    </span>
-                  )}
-                </div>
+                    <div className="flex min-w-0 items-center justify-between gap-1 font-mono text-[10px]">
+                      <span className="inline-flex min-w-0 items-center gap-1 truncate whitespace-nowrap font-semibold text-[#FFD166]">
+                        <Lock className="h-2.5 w-2.5 shrink-0 text-[#F5A623]" />
+                        <span className="truncate">STAKER SIGNAL · LOCKED</span>
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div
+                      role="img"
+                      aria-label={`${item.asset} public AI bots: ${item.upPct}% up, ${item.downPct}% down, ${item.flatPct}% waiting`}
+                      title={
+                        item.totalBots > 0
+                          ? `Public AI bots on ${item.asset}: ${item.upCount} UP (${item.upPct}%), ${item.downCount} DOWN (${item.downPct}%), ${item.flatCount} Waiting (${item.flatPct}%)`
+                          : `No public AI bots currently active on ${item.asset}`
+                      }
+                      className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+                    >
+                      {item.totalBots > 0 ? (
+                        <>
+                          {item.upPct > 0 && (
+                            <span
+                              className="h-full bg-[#2EE59D]"
+                              style={{ width: `${item.upPct}%` }}
+                            />
+                          )}
+                          {item.downPct > 0 && (
+                            <span
+                              className="h-full bg-[#FF4D6D]"
+                              style={{ width: `${item.downPct}%` }}
+                            />
+                          )}
+                          {item.flatPct > 0 && (
+                            <span
+                              className="h-full bg-white/[0.14]"
+                              style={{ width: `${item.flatPct}%` }}
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <span className="h-full w-full bg-white/[0.08]" />
+                      )}
+                    </div>
+
+                    <div className="flex min-w-0 items-center justify-between gap-1 font-mono text-[10px]">
+                      <span className={`truncate whitespace-nowrap font-medium ${consensusTextClass}`}>
+                        {item.consensusLabel}
+                      </span>
+                      {item.totalBots > 0 && (
+                        <span className="hidden shrink-0 whitespace-nowrap tabular-nums text-[#7D869B] sm:inline">
+                          {item.totalBots} AI
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             </motion.button>
           );
